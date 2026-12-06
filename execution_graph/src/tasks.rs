@@ -16,6 +16,27 @@ use core::{
 };
 use hashbrown::HashMap;
 
+/// Coarse, unit-agnostic progress reported by a [`NodeTask`].
+///
+/// Units are defined by the task (for example, tiles rendered, bytes decoded, or iterations
+/// completed). `total` may be `None` for indeterminate work.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TaskProgress {
+    /// Work units completed so far.
+    pub completed: u64,
+    /// Total expected work units, if known.
+    pub total: Option<u64>,
+}
+
+impl TaskProgress {
+    /// Constructs a progress snapshot.
+    #[must_use]
+    #[inline]
+    pub const fn new(completed: u64, total: Option<u64>) -> Self {
+        Self { completed, total }
+    }
+}
+
 /// One owned continuation. The graph drops it on cancellation, supersession or node removal.
 ///
 /// Polling continues this attempt rather than starting its effects again. Keep inputs and
@@ -35,6 +56,20 @@ pub trait NodeTask<V, E>: fmt::Debug {
 
     /// Optional concise description of the work currently awaited, without allocating a label.
     fn description(&self) -> Option<&str> {
+        None
+    }
+
+    /// Optional unit-agnostic progress of the work currently awaited.
+    fn progress(&self) -> Option<TaskProgress> {
+        None
+    }
+
+    /// Optional advisory provisional outputs while this task is still waiting (for example,
+    /// progressive previews).
+    ///
+    /// Provisional outputs are never visible to downstream nodes and do not replace committed
+    /// outputs until the task finishes and passes publication validation.
+    fn provisional_outputs(&self) -> Option<&[V]> {
         None
     }
 }
@@ -59,6 +94,8 @@ pub struct TaskInfo<'a> {
     pub abandoned: bool,
     /// Optional description supplied by the task.
     pub description: Option<&'a str>,
+    /// Optional progress reported by the task (`None` when not reported or after abandonment).
+    pub progress: Option<TaskProgress>,
 }
 
 /// Why an owned attempt was discarded without publishing a new result.

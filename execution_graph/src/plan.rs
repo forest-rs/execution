@@ -113,7 +113,9 @@ impl RunPlan {
     #[inline]
     pub(crate) fn with_trace(mut self, trace: RunPlanTrace) -> Self {
         self.trace = Some(trace);
-        self.detail = crate::ReportDetailMask::FULL;
+        self.detail = crate::ReportDetailMask::BECAUSE_OF
+            | crate::ReportDetailMask::WHY_PATH
+            | crate::ReportDetailMask::NODE_LABEL;
         self
     }
 
@@ -164,6 +166,7 @@ mod tests {
             because_of: Some(ResourceKey::node_output(node, crate::OutputId::new(0))),
             why_path: Some(alloc::vec![ResourceKey::input("in")]),
             why_path_traced: Some(true),
+            changed_outputs: None,
         };
 
         let mut trace =

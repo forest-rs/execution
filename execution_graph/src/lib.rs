@@ -424,6 +424,7 @@ mod lifecycle_tests;
 mod native;
 mod node_access;
 mod nodes;
+mod observer;
 mod plan;
 mod ports;
 mod pretty;
@@ -439,6 +440,7 @@ mod tasks;
 pub use graph::{ExecutionGraph, GraphError, RemovedNode};
 pub use native::{FnExecutor, FnNode, NodeFn, ValueEq};
 pub use node_access::{NodeAccess, OutputReadError};
+pub use observer::{GraphObserver, NoGraphObserver, PublishView, StepControl};
 pub use ports::{InputId, InputSource, NodeOutputs, OutputId};
 pub use report::{
     GraphStorageStats, NodeRunDetail, NodeStatus, PendingInfo, ReportDetailMask, RunDetailReport,
@@ -448,7 +450,9 @@ pub use report::{
 pub use tape::{NoTapeObserver, TapeError, TapeExecutor, TapeInvocation, TapeNode, TapeObserver};
 #[cfg(feature = "tape")]
 pub use tape_value::{TapeValue, TapeValueDomain};
-pub use tasks::{NodeAttempt, NodeTask, TaskCancelReason, TaskEvent, TaskEventKind, TaskInfo};
+pub use tasks::{
+    NodeAttempt, NodeTask, TaskCancelReason, TaskEvent, TaskEventKind, TaskInfo, TaskProgress,
+};
 
 #[cfg(test)]
 mod dynamic_tests;
@@ -456,5 +460,7 @@ mod dynamic_tests;
 mod eviction_tests;
 #[cfg(test)]
 mod introspection_tests;
+#[cfg(test)]
+mod observer_tests;
 #[cfg(test)]
 mod task_tests;
