@@ -95,6 +95,19 @@ impl<V> NodeOutputs<V> {
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
+    /// Published values in declaration order. Empty before the first successful execution or
+    /// after eviction.
+    #[must_use]
+    #[inline]
+    pub fn values(&self) -> &[V] {
+        &self.values
+    }
+    /// Consumes this container and returns the published values in declaration order.
+    #[must_use]
+    #[inline]
+    pub fn into_values(self) -> Box<[V]> {
+        self.values
+    }
     /// Published names and values in declaration order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &V)> {
         self.names.iter().map(Box::as_ref).zip(&self.values)
