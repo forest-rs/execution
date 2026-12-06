@@ -453,6 +453,8 @@ pub use tasks::{NodeAttempt, NodeTask, TaskCancelReason, TaskEvent, TaskEventKin
 #[cfg(test)]
 mod dynamic_tests;
 #[cfg(test)]
+mod eviction_tests;
+#[cfg(test)]
 mod introspection_tests;
 #[cfg(test)]
 mod task_tests;

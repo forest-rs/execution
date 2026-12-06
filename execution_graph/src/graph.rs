@@ -37,6 +37,11 @@ pub enum GraphError<E> {
         /// Attempt whose continuation was abandoned.
         id: NodeAttempt,
     },
+    /// Outputs cannot be evicted while the node owns an active deferred task.
+    NodeTaskActive {
+        /// Node with an active deferred task.
+        node: NodeId,
+    },
     /// A node declared no output through which execution could be scheduled.
     NoOutputs,
     /// A requested dependency would create a cycle. The rejected dependencies are not installed.
@@ -178,6 +183,11 @@ impl<E: fmt::Display> fmt::Display for GraphError<E> {
                 "node {} attempt {} unwound during a task poll; its work was cancelled",
                 id.node.as_u64(),
                 id.attempt
+            ),
+            Self::NodeTaskActive { node } => write!(
+                f,
+                "node {} has an active deferred task; cancel or complete the task before evicting its outputs",
+                node.as_u64()
             ),
             Self::BadNodeId => write!(f, "bad node id"),
             Self::NoOutputs => write!(
@@ -1260,6 +1270,47 @@ impl<X: Executor> ExecutionGraph<X> {
     pub fn node_outputs(&self, node: NodeId) -> Option<&NodeOutputs<X::Value>> {
         let index = usize::try_from(node.as_u64()).ok()?;
         Some(&self.nodes.get(index)?.outputs)
+    }
+
+    /// Evicts the cached output values for `node`, returning ownership so the caller can drop or
+    /// recycle them.
+    ///
+    /// Eviction is policy-free: the graph never chooses *when* or *what* to evict. When cached
+    /// values exist, this clears `node`'s output cache and marks all of its output keys pending
+    /// (and forced) so future demand recomputes `node` on demand. Input bindings, advisory labels,
+    /// declared port names, committed dependencies, and run/attempt counts are preserved.
+    ///
+    /// Because the evicted previous values are no longer retained by the graph, `node`'s next
+    /// publication treats every output as changed; retained downstream caches can still stop
+    /// further propagation via early cutoff once they verify their own outputs.
+    ///
+    /// Returns `Ok(None)` if `node` exists and has no cached output values (for example, before
+    /// its first publication or if already evicted). Returns [`GraphError::BadNodeId`] if `node`
+    /// does not exist, or [`GraphError::NodeTaskActive`] if `node` currently owns an active
+    /// deferred task (call [`Self::cancel_task`] first to discard active work before evicting).
+    pub fn evict_node_outputs(
+        &mut self,
+        node: NodeId,
+    ) -> Result<Option<NodeOutputs<X::Value>>, GraphError<X::Error>> {
+        let index = usize::try_from(node.as_u64()).map_err(|_| GraphError::BadNodeId)?;
+        if self.nodes.get(index).is_none() {
+            return Err(GraphError::BadNodeId);
+        }
+        if self.tasks.active.contains_key(&node) {
+            return Err(GraphError::NodeTaskActive { node });
+        }
+        let n = &mut self.nodes[index];
+        if n.outputs.values.is_empty() {
+            return Ok(None);
+        }
+        let evicted = NodeOutputs {
+            names: n.outputs.names.clone(),
+            values: core::mem::take(&mut n.outputs.values),
+        };
+        for &id in &n.output_ids {
+            self.dirty.mark_dirty(id);
+        }
+        Ok(Some(evicted))
     }
 
     /// Returns cache freshness, or `Waiting` / `Blocked` when deferred work is in progress.
