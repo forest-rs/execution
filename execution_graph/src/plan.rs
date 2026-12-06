@@ -20,6 +20,8 @@ pub(crate) enum PlanScope {
     All,
     /// Plan produced from draining only within the dependency closure of `node`.
     WithinDependenciesOf(NodeId),
+    /// Plan produced from draining within the dependency closure of multiple target nodes.
+    WithinDependenciesOfMany,
 }
 
 /// Optional traced payload attached to a [`RunPlan`].
@@ -88,6 +90,18 @@ impl RunPlan {
     pub(crate) fn within_dependencies_of(node: NodeId, nodes: Vec<NodeId>) -> Self {
         Self {
             scope: PlanScope::WithinDependenciesOf(node),
+            nodes,
+            trace: None,
+            detail: crate::ReportDetailMask::NONE,
+        }
+    }
+
+    /// Creates a plan for work within the dependency closure of multiple targets.
+    #[must_use]
+    #[inline]
+    pub(crate) fn within_dependencies_of_many(nodes: Vec<NodeId>) -> Self {
+        Self {
+            scope: PlanScope::WithinDependenciesOfMany,
             nodes,
             trace: None,
             detail: crate::ReportDetailMask::NONE,

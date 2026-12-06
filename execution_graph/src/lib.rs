@@ -441,7 +441,8 @@ pub use native::{FnExecutor, FnNode, NodeFn, ValueEq};
 pub use node_access::{NodeAccess, OutputReadError};
 pub use ports::{InputId, InputSource, NodeOutputs, OutputId};
 pub use report::{
-    GraphStorageStats, NodeRunDetail, NodeStatus, ReportDetailMask, RunDetailReport, RunSummary,
+    GraphStorageStats, NodeRunDetail, NodeStatus, PendingInfo, ReportDetailMask, RunDetailReport,
+    RunSummary,
 };
 #[cfg(feature = "tape")]
 pub use tape::{NoTapeObserver, TapeError, TapeExecutor, TapeInvocation, TapeNode, TapeObserver};
@@ -451,5 +452,7 @@ pub use tasks::{NodeAttempt, NodeTask, TaskCancelReason, TaskEvent, TaskEventKin
 
 #[cfg(test)]
 mod dynamic_tests;
+#[cfg(test)]
+mod introspection_tests;
 #[cfg(test)]
 mod task_tests;
