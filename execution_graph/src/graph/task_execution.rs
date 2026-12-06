@@ -37,7 +37,23 @@ impl<X: Executor> ExecutionGraph<X> {
             polls: task.polls,
             abandoned: task.poisoned,
             description: task.task.description(),
+            progress: (!task.poisoned).then(|| task.task.progress()).flatten(),
         })
+    }
+
+    /// Borrows advisory provisional outputs reported by an owned deferred task, if any.
+    ///
+    /// Provisional outputs (such as progressive preview frames) are never visible to downstream
+    /// nodes and do not replace [`Self::node_outputs`] until the task completes and passes
+    /// publication validation. Returns `None` if `node` has no active task, if the task was
+    /// abandoned after unwinding, or if the task reports no provisional outputs.
+    #[must_use]
+    pub fn task_provisional_outputs(&self, node: NodeId) -> Option<&[X::Value]> {
+        let task = self.tasks.active.get(&node)?;
+        if task.poisoned {
+            return None;
+        }
+        task.task.provisional_outputs()
     }
 
     /// Borrows resources observed so far by an owned task, excluding resources it wrote.
@@ -108,7 +124,12 @@ impl<X: Executor> ExecutionGraph<X> {
         self.dirty.collect_unused();
     }
 
-    pub(super) fn poll_task(&mut self, node: NodeId) -> Result<NodeStep, GraphError<X::Error>> {
+    pub(super) fn poll_task<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        node: NodeId,
+        observer: &mut O,
+        emit_start: bool,
+    ) -> Result<NodeStep, GraphError<X::Error>> {
         let task = &self.tasks.active[&node];
         let mut pending: Vec<_> = task
             .requested
@@ -133,6 +154,9 @@ impl<X: Executor> ExecutionGraph<X> {
         pending.dedup();
         if !pending.is_empty() {
             return Ok(NodeStep::Pending(pending));
+        }
+        if emit_start {
+            observer.on_node_start(node, task.id.attempt);
         }
         self.scratch.read_ids.clear();
         self.scratch.write_ids.clear();
@@ -182,9 +206,11 @@ impl<X: Executor> ExecutionGraph<X> {
         match outcome {
             Poll::Pending => {
                 let task = &self.tasks.active[&node];
+                let attempt = task.id.attempt;
                 self.tasks.event(task.id, TaskEventKind::Waiting);
                 self.dirty.collect_unused();
                 if pending.is_empty() {
+                    observer.on_node_waiting(node, attempt);
                     Ok(NodeStep::Waiting)
                 } else {
                     Ok(NodeStep::Pending(pending))
@@ -203,15 +229,19 @@ impl<X: Executor> ExecutionGraph<X> {
                 self.scratch.read_ids.extend(task.reads.keys().copied());
                 self.scratch.write_ids.clear();
                 self.scratch.write_ids.extend(task.writes.iter().copied());
-                let result = self.finish_attempt(node, task.outputs, task.log, pending, false);
-                self.tasks.event(
-                    task.id,
-                    if matches!(result, Ok(NodeStep::Executed)) {
-                        TaskEventKind::Published
-                    } else {
-                        TaskEventKind::Cancelled(TaskCancelReason::Failed)
-                    },
+                let result = self.finish_attempt(
+                    node,
+                    task.outputs,
+                    task.log,
+                    pending,
+                    false,
+                    Some(task.id),
+                    observer,
                 );
+                if !matches!(result, Ok(NodeStep::Executed)) {
+                    self.tasks
+                        .event(task.id, TaskEventKind::Cancelled(TaskCancelReason::Failed));
+                }
                 result
             }
         }

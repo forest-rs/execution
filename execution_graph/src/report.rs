@@ -32,6 +32,11 @@ pub struct RunSummary {
     pub waiting_nodes: usize,
     /// Nodes not executed because a prerequisite still had unpublished work.
     pub blocked_nodes: usize,
+    /// Whether the run halted cleanly before completing the plan because the observer returned
+    /// [`StepControl::Pause`](crate::StepControl::Pause).
+    pub paused: bool,
+    /// Number of scheduled nodes left unexecuted when [`Self::paused`] is `true` (`0` otherwise).
+    pub remaining_nodes: usize,
 }
 
 /// Bitmask that controls which optional fields are populated in [`NodeRunDetail`].
@@ -50,8 +55,11 @@ impl ReportDetailMask {
     pub const WHY_PATH: Self = Self(1 << 1);
     /// Include the node's advisory debug label, if one was set.
     pub const NODE_LABEL: Self = Self(1 << 2);
+    /// Include per-output change flags for executed nodes.
+    pub const CHANGED_OUTPUTS: Self = Self(1 << 3);
     /// Include all optional fields.
-    pub const FULL: Self = Self(Self::BECAUSE_OF.0 | Self::WHY_PATH.0 | Self::NODE_LABEL.0);
+    pub const FULL: Self =
+        Self(Self::BECAUSE_OF.0 | Self::WHY_PATH.0 | Self::NODE_LABEL.0 | Self::CHANGED_OUTPUTS.0);
 
     /// Returns a mask with the bits from `self` and `other`.
     #[must_use]
@@ -146,6 +154,9 @@ pub struct NodeRunDetail {
     /// Lightweight cause links survive scoped calls even when an earlier call did not request
     /// a report. Consumers should still handle `Some(false)` for reports without an exact path.
     pub why_path_traced: Option<bool>,
+    /// Per-output change flags for executed nodes when [`ReportDetailMask::CHANGED_OUTPUTS`] is
+    /// requested; `None` when not requested or for cut-off nodes.
+    pub changed_outputs: Option<Box<[bool]>>,
 }
 
 /// Detail report for a graph run.
@@ -169,6 +180,11 @@ pub struct RunDetailReport {
     /// Each record carries the same optional detail as an executed one; its cause path shows
     /// how the node was scheduled, and early cutoff then found that nothing it read changed.
     pub cut_off: Vec<NodeRunDetail>,
+    /// Whether the run halted cleanly before completing the plan because the observer returned
+    /// [`StepControl::Pause`](crate::StepControl::Pause).
+    pub paused: bool,
+    /// Number of scheduled nodes left unexecuted when [`Self::paused`] is `true` (`0` otherwise).
+    pub remaining_nodes: usize,
 }
 
 #[cfg(test)]
@@ -179,7 +195,8 @@ mod tests {
     fn report_detail_mask_composes_with_methods_and_operators() {
         const FULL_FROM_UNION: ReportDetailMask = ReportDetailMask::BECAUSE_OF
             .union(ReportDetailMask::WHY_PATH)
-            .union(ReportDetailMask::NODE_LABEL);
+            .union(ReportDetailMask::NODE_LABEL)
+            .union(ReportDetailMask::CHANGED_OUTPUTS);
 
         assert_eq!(ReportDetailMask::default(), ReportDetailMask::NONE);
         assert!(ReportDetailMask::NONE.is_empty());
@@ -187,7 +204,8 @@ mod tests {
         assert_eq!(
             ReportDetailMask::BECAUSE_OF
                 | ReportDetailMask::WHY_PATH
-                | ReportDetailMask::NODE_LABEL,
+                | ReportDetailMask::NODE_LABEL
+                | ReportDetailMask::CHANGED_OUTPUTS,
             ReportDetailMask::FULL
         );
         assert_eq!(
@@ -202,6 +220,7 @@ mod tests {
             ReportDetailMask::BECAUSE_OF | ReportDetailMask::WHY_PATH
         );
         mask |= ReportDetailMask::NODE_LABEL;
+        mask |= ReportDetailMask::CHANGED_OUTPUTS;
         assert_eq!(mask, ReportDetailMask::FULL);
         mask &= ReportDetailMask::WHY_PATH;
         assert_eq!(mask, ReportDetailMask::WHY_PATH);

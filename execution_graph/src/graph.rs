@@ -24,6 +24,7 @@ use crate::dirty::{DirtyEngine, DirtyKey};
 use crate::dispatch::{Dispatcher, InlineDispatcher};
 use crate::executor::Executor;
 use crate::node_access::NodeAccess;
+use crate::observer::{GraphObserver, NoGraphObserver, PublishView};
 use crate::plan::{PlanScope, RunPlan, RunPlanTrace};
 use crate::report::{NodeRunDetail, PendingInfo, ReportDetailMask, RunDetailReport, RunSummary};
 
@@ -376,6 +377,7 @@ struct Scratch<V> {
     write_ids: Vec<DirtyKey>,
     args: Vec<V>,
     outputs: Vec<V>,
+    changed: Vec<bool>,
 }
 
 impl<V> Default for Scratch<V> {
@@ -387,6 +389,7 @@ impl<V> Default for Scratch<V> {
             write_ids: Vec::new(),
             args: Vec::new(),
             outputs: Vec::new(),
+            changed: Vec::new(),
         }
     }
 }
@@ -1415,6 +1418,9 @@ impl<X: Executor> ExecutionGraph<X> {
         detail: ReportDetailMask,
     ) -> RunPlan {
         self.scratch.start_drain();
+        let needs_trace = detail.contains(ReportDetailMask::BECAUSE_OF)
+            || detail.contains(ReportDetailMask::WHY_PATH)
+            || detail.contains(ReportDetailMask::NODE_LABEL);
         let mut reports = Vec::new();
         for key in keys {
             let ResourceKey::NodeOutput { node, .. } = self.dirty.key(key) else {
@@ -1424,7 +1430,7 @@ impl<X: Executor> ExecutionGraph<X> {
             if !self.scratch.take_node(node) {
                 continue;
             }
-            if !detail.is_empty() {
+            if needs_trace {
                 let trace = detail.contains(ReportDetailMask::WHY_PATH);
                 reports.push(Self::report_node_detail(
                     &self.nodes,
@@ -1449,11 +1455,11 @@ impl<X: Executor> ExecutionGraph<X> {
             PlanScope::WithinDependenciesOf(node) => RunPlan::within_dependencies_of(node, nodes),
             PlanScope::WithinDependenciesOfMany => RunPlan::within_dependencies_of_many(nodes),
         };
-        if detail.is_empty() {
-            plan
-        } else {
+        if needs_trace {
             plan.with_trace(RunPlanTrace::from_reports(reports))
                 .with_detail(detail)
+        } else {
+            plan.with_detail(detail)
         }
     }
 
@@ -1472,6 +1478,7 @@ impl<X: Executor> ExecutionGraph<X> {
             because_of,
             why_path,
             why_path_traced,
+            changed_outputs: None,
         }
     }
 
@@ -1485,19 +1492,24 @@ impl<X: Executor> ExecutionGraph<X> {
     }
 
     #[inline]
-    fn run_plan(&mut self, plan: RunPlan) -> Result<RunSummary, GraphError<X::Error>> {
+    fn run_plan_observed<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        plan: RunPlan,
+        observer: &mut O,
+    ) -> Result<RunSummary, GraphError<X::Error>> {
         let mut dispatcher = InlineDispatcher;
-        dispatcher.dispatch(self, plan)
+        dispatcher.dispatch(self, plan, observer)
     }
 
     /// Executes a pre-built run plan and returns traced reporting data if attached.
     #[inline]
-    fn run_plan_with_report(
+    fn run_plan_observed_with_report<O: GraphObserver<X::Value, X::Error> + ?Sized>(
         &mut self,
         plan: RunPlan,
+        observer: &mut O,
     ) -> Result<RunDetailReport, GraphError<X::Error>> {
         let mut dispatcher = InlineDispatcher;
-        dispatcher.dispatch_with_report(self, plan)
+        dispatcher.dispatch_with_report(self, plan, observer)
     }
 
     /// Runs all currently dirty work in dependency order and returns a cheap summary.
@@ -1506,11 +1518,20 @@ impl<X: Executor> ExecutionGraph<X> {
     /// dirty state of any not-yet-executed scheduled work is preserved so a subsequent run
     /// re-attempts it.
     pub fn run_all(&mut self) -> Result<RunSummary, GraphError<X::Error>> {
+        self.run_all_observed(&mut NoGraphObserver)
+    }
+
+    /// Runs all currently dirty work while delivering lifecycle callbacks to `observer` and
+    /// honoring cooperative [`StepControl::Pause`](crate::StepControl::Pause) requests.
+    pub fn run_all_observed<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        observer: &mut O,
+    ) -> Result<RunSummary, GraphError<X::Error>> {
         if self.dirty.is_clean() {
             return Ok(RunSummary::default());
         }
         let plan = self.plan_all();
-        self.run_plan(plan)
+        self.run_plan_observed(plan, observer)
     }
 
     /// Runs all currently dirty work and returns a structured report.
@@ -1524,8 +1545,20 @@ impl<X: Executor> ExecutionGraph<X> {
         &mut self,
         detail_mask: ReportDetailMask,
     ) -> Result<RunDetailReport, GraphError<X::Error>> {
+        self.run_all_observed_with_report(detail_mask, &mut NoGraphObserver)
+    }
+
+    /// Runs all currently dirty work with `observer` and returns a structured report.
+    ///
+    /// If execution fails after some nodes complete, this returns
+    /// [`GraphError::RunReportFailed`] with the original error and the partial report.
+    pub fn run_all_observed_with_report<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        detail_mask: ReportDetailMask,
+        observer: &mut O,
+    ) -> Result<RunDetailReport, GraphError<X::Error>> {
         let plan = self.plan_all_report(detail_mask);
-        self.run_plan_with_report(plan)
+        self.run_plan_observed_with_report(plan, observer)
     }
 
     /// Runs the subgraph needed to (re)compute `node`, executing only what is currently dirty.
@@ -1542,8 +1575,17 @@ impl<X: Executor> ExecutionGraph<X> {
     /// Execution is fail-fast: if a node errors, the run stops and returns that error, but the
     /// dirty state of not-yet-executed work in the closure is preserved for a subsequent run.
     pub fn run_node(&mut self, node: NodeId) -> Result<RunSummary, GraphError<X::Error>> {
+        self.run_node_observed(node, &mut NoGraphObserver)
+    }
+
+    /// Runs the subgraph needed to (re)compute `node` while observing execution with `observer`.
+    pub fn run_node_observed<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        node: NodeId,
+        observer: &mut O,
+    ) -> Result<RunSummary, GraphError<X::Error>> {
         let plan = self.plan_within_dependencies_of(node)?;
-        self.run_plan(plan)
+        self.run_plan_observed(plan, observer)
     }
 
     /// Runs the subgraph needed to (re)compute `node` and returns a structured report.
@@ -1558,8 +1600,22 @@ impl<X: Executor> ExecutionGraph<X> {
         node: NodeId,
         detail_mask: ReportDetailMask,
     ) -> Result<RunDetailReport, GraphError<X::Error>> {
+        self.run_node_observed_with_report(node, detail_mask, &mut NoGraphObserver)
+    }
+
+    /// Runs the subgraph needed to (re)compute `node` with `observer` and returns a structured
+    /// report.
+    ///
+    /// If execution fails after some nodes complete, this returns
+    /// [`GraphError::RunReportFailed`] with the original error and the partial report.
+    pub fn run_node_observed_with_report<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        node: NodeId,
+        detail_mask: ReportDetailMask,
+        observer: &mut O,
+    ) -> Result<RunDetailReport, GraphError<X::Error>> {
         let plan = self.plan_within_dependencies_of_report(node, detail_mask)?;
-        self.run_plan_with_report(plan)
+        self.run_plan_observed_with_report(plan, observer)
     }
 
     /// Runs the combined dependency closure of `targets`, executing only what is currently dirty.
@@ -1569,8 +1625,18 @@ impl<X: Executor> ExecutionGraph<X> {
     /// Duplicate target IDs are deduplicated. Returns [`GraphError::BadNodeId`] without executing
     /// any work if any entry in `targets` does not refer to a live node.
     pub fn run_nodes(&mut self, targets: &[NodeId]) -> Result<RunSummary, GraphError<X::Error>> {
+        self.run_nodes_observed(targets, &mut NoGraphObserver)
+    }
+
+    /// Runs the combined dependency closure of `targets` while observing execution with
+    /// `observer`.
+    pub fn run_nodes_observed<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        targets: &[NodeId],
+        observer: &mut O,
+    ) -> Result<RunSummary, GraphError<X::Error>> {
         let plan = self.plan_within_dependencies_of_many_report(targets, ReportDetailMask::NONE)?;
-        self.run_plan(plan)
+        self.run_plan_observed(plan, observer)
     }
 
     /// Runs the combined dependency closure of `targets` and returns a structured report.
@@ -1586,12 +1652,30 @@ impl<X: Executor> ExecutionGraph<X> {
         targets: &[NodeId],
         detail_mask: ReportDetailMask,
     ) -> Result<RunDetailReport, GraphError<X::Error>> {
+        self.run_nodes_observed_with_report(targets, detail_mask, &mut NoGraphObserver)
+    }
+
+    /// Runs the combined dependency closure of `targets` with `observer` and returns a structured
+    /// report.
+    ///
+    /// If execution fails after some nodes complete, this returns
+    /// [`GraphError::RunReportFailed`] with the original error and the partial report.
+    pub fn run_nodes_observed_with_report<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        targets: &[NodeId],
+        detail_mask: ReportDetailMask,
+        observer: &mut O,
+    ) -> Result<RunDetailReport, GraphError<X::Error>> {
         let plan = self.plan_within_dependencies_of_many_report(targets, detail_mask)?;
-        self.run_plan_with_report(plan)
+        self.run_plan_observed_with_report(plan, observer)
     }
 
     pub(crate) fn execution_attempts(&self) -> u64 {
         self.execution_attempts
+    }
+
+    pub(crate) fn last_changed_outputs(&self) -> &[bool] {
+        &self.scratch.changed
     }
 
     /// Internal dispatch hook: executes one already-scheduled node, unless it is cut off.
@@ -1599,9 +1683,10 @@ impl<X: Executor> ExecutionGraph<X> {
     /// Distinguishes publication, cutoff, and an explicit request to update producers before
     /// retrying. Pending attempts do not install values or dependencies.
     #[inline]
-    pub(crate) fn execute_scheduled_node(
+    pub(crate) fn execute_scheduled_node<O: GraphObserver<X::Value, X::Error> + ?Sized>(
         &mut self,
         node: NodeId,
+        observer: &mut O,
     ) -> Result<NodeStep, GraphError<X::Error>> {
         if let Some(task) = self.tasks.active.get(&node) {
             if task.poisoned {
@@ -1627,15 +1712,17 @@ impl<X: Executor> ExecutionGraph<X> {
             }) { return Ok(NodeStep::Blocked); }
         }
         if self.tasks.active.contains_key(&node) {
-            return self.poll_task(node);
+            return self.poll_task(node, observer, true);
         }
         if self.is_cut_off(node) {
             let n = &mut self.nodes[usize::try_from(node.as_u64()).expect("validated node id")];
             self.dirty.complete(&n.output_ids);
-            n.verified_at = self.dirty.revision();
+            let revision = self.dirty.revision();
+            n.verified_at = revision;
+            observer.on_node_cut_off(node, revision);
             return Ok(NodeStep::CutOff);
         }
-        self.run_node_internal(node)
+        self.run_node_internal(node, observer)
     }
 
     /// Returns whether scheduled `node` can be skipped because none of its causes changed.
@@ -1667,7 +1754,11 @@ impl<X: Executor> ExecutionGraph<X> {
         self.scratch.to_run = buf;
     }
 
-    fn run_node_internal(&mut self, node: NodeId) -> Result<NodeStep, GraphError<X::Error>> {
+    fn run_node_internal<O: GraphObserver<X::Value, X::Error> + ?Sized>(
+        &mut self,
+        node: NodeId,
+        observer: &mut O,
+    ) -> Result<NodeStep, GraphError<X::Error>> {
         let node_index = usize::try_from(node.as_u64()).map_err(|_| GraphError::BadNodeId)?;
         let Some(n) = self.nodes.get(node_index) else {
             return Err(GraphError::BadNodeId);
@@ -1733,19 +1824,23 @@ impl<X: Executor> ExecutionGraph<X> {
             }
         }
 
-        // Temporarily move the body out so output inspection can borrow all node metadata
-        // without reentrant execution or aliased mutable borrows.
-        let mut body = self.nodes[node_index].body.take().expect("idle node body");
         self.nodes[node_index].attempt_count = self.nodes[node_index]
             .attempt_count
             .checked_add(1)
             .expect("node attempt identity exhausted");
+        let attempt = self.nodes[node_index].attempt_count;
         self.execution_attempts = self.execution_attempts.saturating_add(1);
+        // Notify the observer before taking the node body so an unwinding callback cannot lose it.
+        observer.on_node_start(node, attempt);
+
+        // Temporarily move the body out so output inspection can borrow all node metadata
+        // without reentrant execution or aliased mutable borrows.
+        let mut body = self.nodes[node_index].body.take().expect("idle node body");
         let mut pending = Vec::new();
         let result = {
             let mut access = NodeAccess::new(
                 node,
-                self.nodes[node_index].attempt_count,
+                attempt,
                 &mut self.dirty,
                 &mut self.scratch.read_ids,
                 &mut self.scratch.write_ids,
@@ -1775,10 +1870,7 @@ impl<X: Executor> ExecutionGraph<X> {
 
         match outcome {
             NodeOutcome::Deferred(task) => {
-                let id = NodeAttempt {
-                    node,
-                    attempt: self.nodes[node_index].attempt_count,
-                };
+                let id = NodeAttempt { node, attempt };
                 let mut task = ActiveTask {
                     id,
                     task,
@@ -1799,20 +1891,26 @@ impl<X: Executor> ExecutionGraph<X> {
                 task.requested = pending;
                 self.tasks.active.insert(node, task);
                 self.tasks.event(id, TaskEventKind::Started);
-                self.poll_task(node)
+                self.poll_task(node, observer, false)
             }
-            NodeOutcome::Pending => self.finish_attempt(node, outputs, log, pending, true),
-            NodeOutcome::Complete => self.finish_attempt(node, outputs, log, pending, false),
+            NodeOutcome::Pending => {
+                self.finish_attempt(node, outputs, log, pending, true, None, observer)
+            }
+            NodeOutcome::Complete => {
+                self.finish_attempt(node, outputs, log, pending, false, None, observer)
+            }
         }
     }
 
-    fn finish_attempt(
+    fn finish_attempt<O: GraphObserver<X::Value, X::Error> + ?Sized>(
         &mut self,
         node: NodeId,
         mut outputs: Vec<X::Value>,
         mut log: Option<AccessLog>,
         mut pending: Vec<NodeId>,
         restart: bool,
+        task_id: Option<NodeAttempt>,
+        observer: &mut O,
     ) -> Result<NodeStep, GraphError<X::Error>> {
         let node_index = usize::try_from(node.as_u64()).expect("validated node");
         // A later host write may invalidate a producer that was current when read. Never
@@ -1875,9 +1973,13 @@ impl<X: Executor> ExecutionGraph<X> {
             self.nodes[node_index].deps_initialized = true;
         }
 
-        // Compare and publish indexed values. The old buffer becomes scratch for the next run.
-        {
+        // Compare and atomically commit all graph state before notifying the observer so an
+        // unwinding callback cannot leave clean dirty keys paired with stale cached values.
+        // After swapping, `n.outputs.values` holds the new outputs and `outputs` holds any
+        // replaced previous values (or is empty on first publication / after eviction).
+        let revision = {
             let n = &mut self.nodes[node_index];
+            self.scratch.changed.clear();
             for (slot, value) in outputs.iter().enumerate() {
                 if let Some(log) = log.as_mut() {
                     log.push(Access::Write(self.dirty.key(n.output_ids[slot]).clone()));
@@ -1887,6 +1989,7 @@ impl<X: Executor> ExecutionGraph<X> {
                     .values
                     .get(slot)
                     .is_none_or(|old| !self.executor.values_equal(old, value));
+                self.scratch.changed.push(changed);
                 self.dirty.publish(n.output_ids[slot], changed);
             }
             if n.outputs.values.len() == outputs.len() {
@@ -1896,17 +1999,35 @@ impl<X: Executor> ExecutionGraph<X> {
             } else {
                 n.outputs.values = outputs.drain(..).collect();
             }
-            outputs.clear();
-        }
-        self.scratch.outputs = outputs;
-
-        self.nodes[node_index].verified_at = self.dirty.revision();
+            let revision = self.dirty.revision();
+            n.verified_at = revision;
+            n.last_access = log;
+            n.run_count = n.run_count.saturating_add(1);
+            revision
+        };
 
         self.dirty.collect_unused();
+        if let Some(id) = task_id {
+            self.tasks.event(id, TaskEventKind::Published);
+        }
 
-        // Commit log.
-        self.nodes[node_index].last_access = log;
-        self.nodes[node_index].run_count = self.nodes[node_index].run_count.saturating_add(1);
+        let previous = (!outputs.is_empty()).then_some(outputs.as_slice());
+        {
+            let n = &self.nodes[node_index];
+            observer.on_node_publish(
+                node,
+                PublishView {
+                    attempt: n.attempt_count,
+                    previous,
+                    next: &n.outputs.values,
+                    changed: &self.scratch.changed,
+                    revision,
+                },
+            );
+        }
+
+        outputs.clear();
+        self.scratch.outputs = outputs;
 
         Ok(NodeStep::Executed)
     }
@@ -2104,6 +2225,7 @@ mod tape_tests {
                 because_of: Some(ResourceKey::node_output(NodeId::new(1), OutputId::new(0))),
                 why_path: None,
                 why_path_traced: None,
+                changed_outputs: None,
             }],
             cut_off: Vec::new(),
             ..RunDetailReport::default()

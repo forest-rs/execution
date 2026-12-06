@@ -13,8 +13,9 @@ use alloc::vec::Vec;
 use crate::access::NodeId;
 use crate::executor::Executor;
 use crate::graph::{ExecutionGraph, GraphError, NodeStep};
+use crate::observer::{GraphObserver, StepControl};
 use crate::plan::{PlanScope, RunPlan};
-use crate::report::{NodeRunDetail, RunDetailReport, RunSummary};
+use crate::report::{NodeRunDetail, ReportDetailMask, RunDetailReport, RunSummary};
 use hashbrown::HashSet;
 
 /// Internal dispatcher contract.
@@ -26,19 +27,21 @@ pub(crate) trait Dispatcher<X: Executor> {
     ///
     /// The drained scheduling buffer is returned to the graph's scratch workspace (for capacity
     /// reuse on the next planning pass) on every exit path, success or error.
-    fn dispatch(
+    fn dispatch<O: GraphObserver<X::Value, X::Error> + ?Sized>(
         &mut self,
         graph: &mut ExecutionGraph<X>,
         plan: RunPlan,
+        observer: &mut O,
     ) -> Result<RunSummary, GraphError<X::Error>>;
 
     /// Executes `plan` and returns traced reporting if available.
     ///
     /// Like [`Dispatcher::dispatch`], the scheduling buffer is reclaimed on every exit path.
-    fn dispatch_with_report(
+    fn dispatch_with_report<O: GraphObserver<X::Value, X::Error> + ?Sized>(
         &mut self,
         graph: &mut ExecutionGraph<X>,
         plan: RunPlan,
+        observer: &mut O,
     ) -> Result<RunDetailReport, GraphError<X::Error>>;
 }
 
@@ -50,19 +53,21 @@ pub(crate) trait Dispatcher<X: Executor> {
 pub(crate) struct InlineDispatcher;
 
 impl<X: Executor> Dispatcher<X> for InlineDispatcher {
-    fn dispatch(
+    fn dispatch<O: GraphObserver<X::Value, X::Error> + ?Sized>(
         &mut self,
         graph: &mut ExecutionGraph<X>,
         plan: RunPlan,
+        observer: &mut O,
     ) -> Result<RunSummary, GraphError<X::Error>> {
-        run(graph, plan, false).map(|(summary, _)| summary)
+        run(graph, plan, false, observer).map(|(summary, _)| summary)
     }
-    fn dispatch_with_report(
+    fn dispatch_with_report<O: GraphObserver<X::Value, X::Error> + ?Sized>(
         &mut self,
         graph: &mut ExecutionGraph<X>,
         plan: RunPlan,
+        observer: &mut O,
     ) -> Result<RunDetailReport, GraphError<X::Error>> {
-        run(graph, plan, true).map(|(_, report)| report)
+        run(graph, plan, true, observer).map(|(_, report)| report)
     }
 }
 
@@ -72,10 +77,44 @@ enum Work {
     Resume(NodeId, Vec<NodeId>),
 }
 
-fn run<X: Executor>(
+fn count_remaining_nodes<X: Executor>(
+    graph: &ExecutionGraph<X>,
+    current: NodeId,
+    work: &[Work],
+    tail: &[NodeId],
+    blocked: &HashSet<NodeId>,
+    expanded: bool,
+) -> usize {
+    if work.is_empty() && !expanded && blocked.is_empty() {
+        return 1 + tail.len();
+    }
+    let mut remaining = HashSet::new();
+    remaining.insert(current);
+    for frame in work {
+        let node = match frame {
+            Work::Run(node) | Work::Resume(node, _) => *node,
+        };
+        if !blocked.contains(&node)
+            && (!expanded || graph.node_status(node) != Some(crate::NodeStatus::Current))
+        {
+            remaining.insert(node);
+        }
+    }
+    for &node in tail {
+        if !blocked.contains(&node)
+            && (!expanded || graph.node_status(node) != Some(crate::NodeStatus::Current))
+        {
+            remaining.insert(node);
+        }
+    }
+    remaining.len()
+}
+
+fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
     graph: &mut ExecutionGraph<X>,
     mut plan: RunPlan,
     reporting: bool,
+    observer: &mut O,
 ) -> Result<(RunSummary, RunDetailReport), GraphError<X::Error>> {
     match plan.scope() {
         PlanScope::All
@@ -119,7 +158,9 @@ fn run<X: Executor>(
                         let mut path = active.clone();
                         path.push(node);
                         graph.cancel_failed_tasks(&path);
-                        return Err(GraphError::DynamicDependencyCycle { path });
+                        let err = GraphError::DynamicDependencyCycle { path };
+                        observer.on_node_failed(node, &err);
+                        return Err(err);
                     }
                     // A runtime request may already have completed a node in the original plan.
                     if expanded && graph.node_status(node) == Some(crate::NodeStatus::Current) {
@@ -141,18 +182,29 @@ fn run<X: Executor>(
                         if reporting {
                             report.blocked.push(node);
                         }
+                        observer.on_node_blocked(node);
                         continue;
                     }
                     node
                 }
             };
+            if observer.should_continue() == StepControl::Pause {
+                let remaining =
+                    count_remaining_nodes(graph, node, &work, &to_run[next..], &blocked, expanded);
+                summary.paused = true;
+                summary.remaining_nodes = remaining;
+                report.paused = true;
+                report.remaining_nodes = remaining;
+                break;
+            }
             let before = graph.execution_attempts();
-            let step = graph.execute_scheduled_node(node);
+            let step = graph.execute_scheduled_node(node, observer);
             summary.execution_attempts +=
                 usize::try_from(graph.execution_attempts() - before).unwrap();
             match step {
                 Err(error) => {
                     graph.remark_scheduled_dirty(&[node]);
+                    observer.on_node_failed(node, &error);
                     return Err(error);
                 }
                 Ok(NodeStep::Pending(producers)) => {
@@ -180,7 +232,9 @@ fn run<X: Executor>(
                             }
                             graph.reclaim_schedule_buffer(required_nodes);
                             graph.cancel_failed_tasks(&path);
-                            return Err(GraphError::DynamicDependencyCycle { path });
+                            let err = GraphError::DynamicDependencyCycle { path };
+                            observer.on_node_failed(node, &err);
+                            return Err(err);
                         }
                         for &required_node in required_nodes.iter().rev() {
                             work.push(Work::Run(required_node));
@@ -205,17 +259,23 @@ fn run<X: Executor>(
                     if reporting {
                         report.blocked.push(node);
                     }
+                    observer.on_node_blocked(node);
                     continue;
                 }
             }
             if reporting {
-                let records = if matches!(step, Ok(NodeStep::Executed)) {
+                let executed = matches!(step, Ok(NodeStep::Executed));
+                let changed_outputs = (executed
+                    && detail.contains(ReportDetailMask::CHANGED_OUTPUTS))
+                .then(|| graph.last_changed_outputs().into());
+                let records = if executed {
                     &mut report.executed
                 } else {
                     &mut report.cut_off
                 };
                 if let Some(trace) = trace.as_mut() {
-                    if let Some(row) = trace.take_report_for(node) {
+                    if let Some(mut row) = trace.take_report_for(node) {
+                        row.changed_outputs = changed_outputs;
                         records.push(row);
                     }
                 } else {
@@ -225,6 +285,7 @@ fn run<X: Executor>(
                         because_of: None,
                         why_path: None,
                         why_path_traced: None,
+                        changed_outputs,
                     });
                 }
             }
@@ -257,6 +318,7 @@ mod tests {
     use crate::access::ResourceKey;
     use crate::graph::{ExecutionGraph, GraphError};
     use crate::native::{FnExecutor, FnNode};
+    use crate::observer::NoGraphObserver;
     use crate::plan::{RunPlan, RunPlanTrace};
     use crate::report::NodeRunDetail;
 
@@ -289,7 +351,7 @@ mod tests {
         let mut dispatcher = InlineDispatcher;
 
         assert_eq!(
-            dispatcher.dispatch(&mut g, plan),
+            dispatcher.dispatch(&mut g, plan, &mut NoGraphObserver),
             Err(GraphError::MissingInput {
                 node: n_err,
                 name: "in".into()
@@ -316,6 +378,7 @@ mod tests {
             because_of: Some(ResourceKey::node_output(n0, crate::OutputId::new(0))),
             why_path: Some(vec![ResourceKey::input("seed")]),
             why_path_traced: Some(true),
+            changed_outputs: None,
         };
         let r1 = NodeRunDetail {
             node: n1,
@@ -323,6 +386,7 @@ mod tests {
             because_of: Some(ResourceKey::node_output(n1, crate::OutputId::new(0))),
             why_path: Some(vec![ResourceKey::input("seed")]),
             why_path_traced: Some(true),
+            changed_outputs: None,
         };
 
         let mut node_reports = vec![None; 2];
@@ -333,7 +397,7 @@ mod tests {
             RunPlan::all(vec![n1, n0]).with_trace(RunPlanTrace::from_node_reports(node_reports));
         let mut dispatcher = InlineDispatcher;
         let report = dispatcher
-            .dispatch_with_report(&mut g, plan)
+            .dispatch_with_report(&mut g, plan, &mut NoGraphObserver)
             .expect("dispatch should succeed");
 
         assert_eq!(report.executed.len(), 2);
@@ -357,6 +421,7 @@ mod tests {
             because_of: Some(ResourceKey::node_output(n_ok, crate::OutputId::new(0))),
             why_path: Some(vec![ResourceKey::input("seed")]),
             why_path_traced: Some(true),
+            changed_outputs: None,
         };
         let r_err = NodeRunDetail {
             node: n_err,
@@ -364,6 +429,7 @@ mod tests {
             because_of: Some(ResourceKey::node_output(n_err, crate::OutputId::new(0))),
             why_path: Some(vec![ResourceKey::input("seed")]),
             why_path_traced: Some(true),
+            changed_outputs: None,
         };
 
         let mut node_reports = vec![None; 2];
@@ -374,7 +440,7 @@ mod tests {
             .with_trace(RunPlanTrace::from_node_reports(node_reports));
         let mut dispatcher = InlineDispatcher;
         let err = dispatcher
-            .dispatch_with_report(&mut g, plan)
+            .dispatch_with_report(&mut g, plan, &mut NoGraphObserver)
             .expect_err("second node should fail");
 
         let GraphError::RunReportFailed {
@@ -409,7 +475,7 @@ mod tests {
 
         let mut dispatcher = InlineDispatcher;
         let out = dispatcher
-            .dispatch_with_report(&mut g, RunPlan::all(vec![n1, n0]))
+            .dispatch_with_report(&mut g, RunPlan::all(vec![n1, n0]), &mut NoGraphObserver)
             .expect("dispatch should succeed");
 
         assert_eq!(
@@ -421,6 +487,7 @@ mod tests {
                     because_of: None,
                     why_path: None,
                     why_path_traced: None,
+                    changed_outputs: None,
                 },
                 NodeRunDetail {
                     node: n0,
@@ -428,6 +495,7 @@ mod tests {
                     because_of: None,
                     why_path: None,
                     why_path_traced: None,
+                    changed_outputs: None,
                 },
             ]
         );
@@ -445,7 +513,11 @@ mod tests {
 
         let mut dispatcher = InlineDispatcher;
         let out = dispatcher
-            .dispatch_with_report(&mut g, RunPlan::all(vec![node]).with_trace(trace))
+            .dispatch_with_report(
+                &mut g,
+                RunPlan::all(vec![node]).with_trace(trace),
+                &mut NoGraphObserver,
+            )
             .expect("dispatch should succeed");
 
         assert_eq!(g.node_run_count(node), Some(1));
