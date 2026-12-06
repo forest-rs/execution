@@ -179,6 +179,12 @@ impl DirtyEngine {
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
+    pub(crate) fn changed_at(&self, id: DirtyKey) -> u64 {
+        self.entries[id.0].changed_at
+    }
+    pub(crate) fn consumers(&self, id: DirtyKey) -> &[DirtyKey] {
+        self.edges.get(self.entries[id.0].consumers)
+    }
     pub(crate) fn is_clean(&self) -> bool {
         self.pending.is_empty()
     }

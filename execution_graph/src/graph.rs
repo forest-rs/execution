@@ -24,8 +24,8 @@ use crate::dirty::{DirtyEngine, DirtyKey};
 use crate::dispatch::{Dispatcher, InlineDispatcher};
 use crate::executor::Executor;
 use crate::node_access::NodeAccess;
-use crate::plan::{RunPlan, RunPlanTrace};
-use crate::report::{NodeRunDetail, ReportDetailMask, RunDetailReport, RunSummary};
+use crate::plan::{PlanScope, RunPlan, RunPlanTrace};
+use crate::report::{NodeRunDetail, PendingInfo, ReportDetailMask, RunDetailReport, RunSummary};
 
 /// Graph errors, parameterized by the executor's node error type.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -521,6 +521,216 @@ impl<X: Executor> ExecutionGraph<X> {
         let index = usize::try_from(node.as_u64()).ok()?;
         self.executor
             .describe(self.nodes.get(index)?.body.as_ref()?)
+    }
+
+    /// Iterates over all live node identities in the graph in unspecified order.
+    #[inline]
+    pub fn nodes(&self) -> impl Iterator<Item = NodeId> {
+        self.nodes.iter().map(|n| n.id)
+    }
+
+    /// Borrows the executor-defined body of `node`, if `node` exists.
+    #[must_use]
+    #[inline]
+    pub fn node_body(&self, node: NodeId) -> Option<&X::Node> {
+        let index = usize::try_from(node.as_u64()).ok()?;
+        self.nodes.get(index)?.body.as_ref()
+    }
+
+    /// Returns the declared input port names of `node` in positional ([`InputId`]) order.
+    #[must_use]
+    #[inline]
+    pub fn node_input_names(&self, node: NodeId) -> Option<&[Box<str>]> {
+        let index = usize::try_from(node.as_u64()).ok()?;
+        Some(&self.nodes.get(index)?.input_names)
+    }
+
+    /// Returns the declared output port names of `node` in positional ([`OutputId`]) order.
+    #[must_use]
+    #[inline]
+    pub fn node_output_names(&self, node: NodeId) -> Option<&[Box<str>]> {
+        let index = usize::try_from(node.as_u64()).ok()?;
+        Some(&self.nodes.get(index)?.outputs.names)
+    }
+
+    /// Returns deduplicated consumer nodes that currently depend on `(node, output)` in ascending
+    /// [`NodeId`] order.
+    ///
+    /// This reflects the graph's reverse dependency index, which includes both committed readers
+    /// and pending authored wiring until replaced by publication. Returns `None` if `node` or
+    /// `output` does not exist.
+    #[must_use]
+    pub fn node_consumers(
+        &self,
+        node: NodeId,
+        output: OutputId,
+    ) -> Option<impl Iterator<Item = NodeId>> {
+        let index = usize::try_from(node.as_u64()).ok()?;
+        let output_key = *self
+            .nodes
+            .get(index)?
+            .output_ids
+            .get(output.index() as usize)?;
+        let mut consumers: Vec<NodeId> = self
+            .dirty
+            .consumers(output_key)
+            .iter()
+            .filter_map(|&key| match self.dirty.key(key) {
+                ResourceKey::NodeOutput { node: consumer, .. } => Some(*consumer),
+                _ => None,
+            })
+            .collect();
+        consumers.sort_unstable();
+        consumers.dedup();
+        Some(consumers.into_iter())
+    }
+
+    /// Returns the graph's monotonic logical revision counter.
+    ///
+    /// Starts at `0` and advances whenever an external input or host resource is invalidated or a
+    /// node publishes a changed output.
+    #[must_use]
+    #[inline]
+    pub fn revision(&self) -> u64 {
+        self.dirty.revision()
+    }
+
+    /// Returns the logical revision at which `node` was last published or verified by early
+    /// cutoff.
+    ///
+    /// Returns `Some(0)` for a live node that has not yet published, and `None` if `node` does
+    /// not exist.
+    #[must_use]
+    #[inline]
+    pub fn node_verified_at(&self, node: NodeId) -> Option<u64> {
+        let index = usize::try_from(node.as_u64()).ok()?;
+        Some(self.nodes.get(index)?.verified_at)
+    }
+
+    /// Returns the logical revision at which `(node, output)` last published a changed value.
+    ///
+    /// Returns `Some(0)` for a declared output that has never published a value, and `None` if
+    /// `node` or `output` does not exist.
+    #[must_use]
+    #[inline]
+    pub fn output_changed_at(&self, node: NodeId, output: OutputId) -> Option<u64> {
+        let index = usize::try_from(node.as_u64()).ok()?;
+        let output_key = *self
+            .nodes
+            .get(index)?
+            .output_ids
+            .get(output.index() as usize)?;
+        Some(self.dirty.changed_at(output_key))
+    }
+
+    /// Explains why `node` is currently pending without executing any work.
+    ///
+    /// Returns `None` if `node` does not exist or is currently clean ([`NodeStatus::Current`]).
+    #[must_use]
+    pub fn explain_pending(&self, node: NodeId) -> Option<PendingInfo> {
+        let index = usize::try_from(node.as_u64()).ok()?;
+        let n = self.nodes.get(index)?;
+        let pending_key = n
+            .output_ids
+            .iter()
+            .copied()
+            .find(|&key| self.dirty.is_pending(key))?;
+        let because_of = self.dirty.key(pending_key).clone();
+        let why_path = self.dirty.explain_path(pending_key).unwrap_or_default();
+        let forced = n.output_ids.iter().any(|&key| self.dirty.is_forced(key));
+        Some(PendingInfo {
+            because_of,
+            why_path,
+            forced,
+        })
+    }
+
+    /// Returns the upstream nodes currently holding active deferred tasks that block `node`, in
+    /// ascending [`NodeId`] order.
+    ///
+    /// Returns `Some` with an empty iterator when `node` exists and is not blocked by any
+    /// upstream waiting task (including when `node` is [`NodeStatus::Current`] or is itself
+    /// waiting only on external work). Returns `None` if `node` does not exist.
+    #[must_use]
+    pub fn node_blockers(&self, node: NodeId) -> Option<impl Iterator<Item = NodeId>> {
+        let n = self.nodes.get(usize::try_from(node.as_u64()).ok()?)?;
+        let mut blockers = Vec::new();
+        if !self.tasks.active.is_empty()
+            && (self.tasks.active.contains_key(&node)
+                || n.output_ids.iter().any(|&key| self.dirty.is_pending(key)))
+        {
+            let mut visited = HashSet::new();
+            let mut stack = Vec::new();
+            self.push_pending_upstream(node, node, &mut stack);
+            while let Some(curr) = stack.pop() {
+                if !visited.insert(curr) {
+                    continue;
+                }
+                if self.tasks.active.contains_key(&curr) {
+                    blockers.push(curr);
+                }
+                self.push_pending_upstream(curr, node, &mut stack);
+            }
+            blockers.sort_unstable();
+        }
+        Some(blockers.into_iter())
+    }
+
+    fn is_node_pending(&self, node: NodeId) -> bool {
+        usize::try_from(node.as_u64())
+            .ok()
+            .and_then(|idx| self.nodes.get(idx))
+            .is_some_and(|n| n.output_ids.iter().any(|&key| self.dirty.is_pending(key)))
+    }
+
+    fn push_pending_upstream(&self, node: NodeId, target: NodeId, stack: &mut Vec<NodeId>) {
+        if let Some(n) = usize::try_from(node.as_u64())
+            .ok()
+            .and_then(|idx| self.nodes.get(idx))
+        {
+            for &dep in self.dirty.effective_dependencies(n.output_ids[0]) {
+                if let ResourceKey::NodeOutput { node: producer, .. } = self.dirty.key(dep)
+                    && *producer != target
+                    && self.is_node_pending(*producer)
+                {
+                    stack.push(*producer);
+                }
+            }
+        }
+        if let Some(task) = self.tasks.active.get(&node) {
+            for &producer in &task.requested {
+                if producer != target && self.is_node_pending(producer) {
+                    stack.push(producer);
+                }
+            }
+            for &dep in task.reads.keys() {
+                if let ResourceKey::NodeOutput { node: producer, .. } = self.dirty.key(dep)
+                    && *producer != target
+                    && self.is_node_pending(*producer)
+                {
+                    stack.push(*producer);
+                }
+            }
+        }
+    }
+
+    fn has_node_blocker(&self, node: NodeId) -> bool {
+        if self.tasks.active.is_empty() {
+            return false;
+        }
+        let mut visited = HashSet::new();
+        let mut stack = Vec::new();
+        self.push_pending_upstream(node, node, &mut stack);
+        while let Some(curr) = stack.pop() {
+            if !visited.insert(curr) {
+                continue;
+            }
+            if self.tasks.active.contains_key(&curr) {
+                return true;
+            }
+            self.push_pending_upstream(curr, node, &mut stack);
+        }
+        false
     }
 
     /// Adds a node and returns its [`NodeId`].
@@ -1052,17 +1262,22 @@ impl<X: Executor> ExecutionGraph<X> {
         Some(&self.nodes.get(index)?.outputs)
     }
 
-    /// Returns cache freshness, or `Waiting` when an owned attempt is in progress.
+    /// Returns cache freshness, or `Waiting` / `Blocked` when deferred work is in progress.
     ///
     /// This reflects changes reported to the graph. Unreported external mutations cannot be
     /// detected. `node_outputs` always exposes the last committed cache, even while pending.
     pub fn node_status(&self, node: NodeId) -> Option<NodeStatus> {
         let n = self.nodes.get(usize::try_from(node.as_u64()).ok()?)?;
-        Some(if self.tasks.active.contains_key(&node) {
-            NodeStatus::Waiting
-        } else if n.run_count == 0 {
+        if self.tasks.active.contains_key(&node) {
+            return Some(NodeStatus::Waiting);
+        }
+        let pending = n.output_ids.iter().any(|&key| self.dirty.is_pending(key));
+        if pending && self.has_node_blocker(node) {
+            return Some(NodeStatus::Blocked);
+        }
+        Some(if n.run_count == 0 {
             NodeStatus::NeverRun
-        } else if n.output_ids.iter().any(|&key| self.dirty.is_pending(key)) {
+        } else if pending {
             NodeStatus::Pending
         } else {
             NodeStatus::Current
@@ -1095,11 +1310,12 @@ impl<X: Executor> ExecutionGraph<X> {
     }
 
     fn plan_all(&mut self) -> RunPlan {
-        self.build_plan(None, ReportDetailMask::NONE)
+        self.plan_all_report(ReportDetailMask::NONE)
     }
 
     fn plan_all_report(&mut self, detail_mask: ReportDetailMask) -> RunPlan {
-        self.build_plan(None, detail_mask)
+        let keys = self.dirty.schedule(None);
+        self.build_plan_from_keys(PlanScope::All, keys, detail_mask)
     }
 
     fn plan_within_dependencies_of(
@@ -1115,18 +1331,39 @@ impl<X: Executor> ExecutionGraph<X> {
         detail: ReportDetailMask,
     ) -> Result<RunPlan, GraphError<X::Error>> {
         let index = usize::try_from(node.as_u64()).map_err(|_| GraphError::BadNodeId)?;
-        self.nodes.get(index).ok_or(GraphError::BadNodeId)?;
-        Ok(self.build_plan(Some(node), detail))
+        let n = self.nodes.get(index).ok_or(GraphError::BadNodeId)?;
+        let keys = self.dirty.schedule(Some(n.output_ids.as_ref()));
+        Ok(self.build_plan_from_keys(PlanScope::WithinDependenciesOf(node), keys, detail))
     }
 
-    fn build_plan(&mut self, scope: Option<NodeId>, detail: ReportDetailMask) -> RunPlan {
+    fn plan_within_dependencies_of_many_report(
+        &mut self,
+        targets: &[NodeId],
+        detail: ReportDetailMask,
+    ) -> Result<RunPlan, GraphError<X::Error>> {
+        for &node in targets {
+            let index = usize::try_from(node.as_u64()).map_err(|_| GraphError::BadNodeId)?;
+            self.nodes.get(index).ok_or(GraphError::BadNodeId)?;
+        }
+        if targets.is_empty() || self.dirty.is_clean() {
+            return Ok(RunPlan::within_dependencies_of_many(Vec::new()));
+        }
+        let mut roots = Vec::new();
+        for &node in targets {
+            let n = &self.nodes[usize::try_from(node.as_u64()).expect("validated node id")];
+            roots.extend_from_slice(&n.output_ids);
+        }
+        let keys = self.dirty.schedule(Some(&roots));
+        Ok(self.build_plan_from_keys(PlanScope::WithinDependenciesOfMany, keys, detail))
+    }
+
+    fn build_plan_from_keys(
+        &mut self,
+        scope: PlanScope,
+        keys: Vec<DirtyKey>,
+        detail: ReportDetailMask,
+    ) -> RunPlan {
         self.scratch.start_drain();
-        let roots = scope.map(|node| {
-            self.nodes[usize::try_from(node.as_u64()).expect("validated node id")]
-                .output_ids
-                .as_ref()
-        });
-        let keys = self.dirty.schedule(roots);
         let mut reports = Vec::new();
         for key in keys {
             let ResourceKey::NodeOutput { node, .. } = self.dirty.key(key) else {
@@ -1157,8 +1394,9 @@ impl<X: Executor> ExecutionGraph<X> {
         }
         let nodes = core::mem::take(&mut self.scratch.to_run);
         let plan = match scope {
-            Some(node) => RunPlan::within_dependencies_of(node, nodes),
-            None => RunPlan::all(nodes),
+            PlanScope::All => RunPlan::all(nodes),
+            PlanScope::WithinDependenciesOf(node) => RunPlan::within_dependencies_of(node, nodes),
+            PlanScope::WithinDependenciesOfMany => RunPlan::within_dependencies_of_many(nodes),
         };
         if detail.is_empty() {
             plan
@@ -1270,6 +1508,34 @@ impl<X: Executor> ExecutionGraph<X> {
         detail_mask: ReportDetailMask,
     ) -> Result<RunDetailReport, GraphError<X::Error>> {
         let plan = self.plan_within_dependencies_of_report(node, detail_mask)?;
+        self.run_plan_with_report(plan)
+    }
+
+    /// Runs the combined dependency closure of `targets`, executing only what is currently dirty.
+    ///
+    /// Shared upstream dependencies are scheduled and executed once in a single deterministic
+    /// pass, while unrelated dirty work outside the union of target closures remains pending.
+    /// Duplicate target IDs are deduplicated. Returns [`GraphError::BadNodeId`] without executing
+    /// any work if any entry in `targets` does not refer to a live node.
+    pub fn run_nodes(&mut self, targets: &[NodeId]) -> Result<RunSummary, GraphError<X::Error>> {
+        let plan = self.plan_within_dependencies_of_many_report(targets, ReportDetailMask::NONE)?;
+        self.run_plan(plan)
+    }
+
+    /// Runs the combined dependency closure of `targets` and returns a structured report.
+    ///
+    /// Detail payloads are selected by `detail_mask`. Shared upstream dependencies appear at most
+    /// once in the report. Returns [`GraphError::BadNodeId`] without executing any work if any
+    /// entry in `targets` does not refer to a live node.
+    ///
+    /// If execution fails after some nodes complete, this returns
+    /// [`GraphError::RunReportFailed`] with the original error and the partial report.
+    pub fn run_nodes_with_report(
+        &mut self,
+        targets: &[NodeId],
+        detail_mask: ReportDetailMask,
+    ) -> Result<RunDetailReport, GraphError<X::Error>> {
+        let plan = self.plan_within_dependencies_of_many_report(targets, detail_mask)?;
         self.run_plan_with_report(plan)
     }
 

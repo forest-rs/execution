@@ -229,12 +229,40 @@ pub struct GraphStorageStats {
     pub dependency_capacity: usize,
 }
 
+/// Pre-run diagnostic describing why a node is currently pending.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PendingInfo {
+    /// Pending output key of the node from which this explanation was traced.
+    pub because_of: ResourceKey,
+    /// One plausible cause path from the dirty root to [`Self::because_of`] (inclusive).
+    pub why_path: Vec<ResourceKey>,
+    /// Whether the node is forced to execute rather than eligible for early cutoff.
+    ///
+    /// A node is forced before its first publication, after rewiring, after direct invalidation
+    /// of its outputs, after output eviction, or after a failed execution.
+    pub forced: bool,
+}
+
+impl PendingInfo {
+    /// Returns the root dirty key that started the cause path, if present.
+    #[must_use]
+    #[inline]
+    pub fn root_cause(&self) -> Option<&ResourceKey> {
+        self.why_path.first()
+    }
+}
+
 /// Freshness of a node's graph-owned output cache relative to reported mutations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NodeStatus {
     /// An owned continuation is held; cached outputs have not been replaced.
     /// Inspect `task_info` for poll counts and abandonment after unwinding.
     Waiting,
+    /// Pending work cannot complete yet because at least one upstream prerequisite holds an
+    /// active deferred task. Inspect [`ExecutionGraph::node_blockers`](crate::ExecutionGraph::node_blockers)
+    /// for the blocking upstream nodes.
+    Blocked,
     /// No successful publication yet; the node is awaiting its first execution.
     NeverRun,
     /// A cache exists, but execution or verification is required before using it as current.

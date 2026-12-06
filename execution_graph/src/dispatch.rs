@@ -78,7 +78,9 @@ fn run<X: Executor>(
     reporting: bool,
 ) -> Result<(RunSummary, RunDetailReport), GraphError<X::Error>> {
     match plan.scope() {
-        PlanScope::All | PlanScope::WithinDependenciesOf(_) => {}
+        PlanScope::All
+        | PlanScope::WithinDependenciesOf(_)
+        | PlanScope::WithinDependenciesOfMany => {}
     }
     let detail = plan.detail();
     let mut trace = plan.take_trace();
