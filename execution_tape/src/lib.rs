@@ -790,6 +790,7 @@ pub mod host;
 pub mod host_binding;
 pub mod host_catalog;
 pub(crate) mod instr_operands;
+pub mod kernel;
 pub mod math;
 mod num32;
 pub mod opcode;

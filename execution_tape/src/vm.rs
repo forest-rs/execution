@@ -6639,7 +6639,7 @@ fn read_value_ref_at<'a>(
 }
 
 /// Maps a failed trapping float-to-integer conversion to its trap.
-fn float_to_int_trap(e: float::FloatToIntError) -> Trap {
+pub(crate) fn float_to_int_trap(e: float::FloatToIntError) -> Trap {
     match e {
         float::FloatToIntError::Invalid => Trap::FloatToIntInvalid,
         float::FloatToIntError::Overflow => Trap::IntCastOverflow,

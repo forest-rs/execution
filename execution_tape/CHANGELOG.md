@@ -16,6 +16,19 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Evaluate a pure scalar function over many rows at once. `kernel::Kernel::new` accepts a
+  verified function whose parameters, results and instructions are scalar work (constants,
+  moves, arithmetic, comparisons, conversions, math intrinsics, `select`, branches with block
+  arguments, `trap`, `ret`) and names the first instruction that is not
+  (`KernelError::Instruction`). `Kernel::run` evaluates it for every row of typed input
+  `Column`s, with `Column::Uniform` for a value every row shares, into typed `ColumnMut`s.
+  Each row computes the bits, fuel use and trap a `Vm::run` of it would; the lowest trapping
+  row is reported (`KernelTrap`). It runs 64 rows per instruction dispatch, with no per-row
+  entry, argument or result conversion: filling a 64×64 tile in the `procedural` bench takes
+  181 µs against 991 µs through `Vm::run_into` for an `f32` formula, and 233 µs against
+  2.06 ms for a hashed-noise loop. `Kernel::instructions` exposes the function in a small
+  scalar form (`KernelOp`, typed `Slot`s, `Edge`s with ordered `Transfer`s) for other
+  executors to translate.
 - Read and store host object fields in the guest. `obj.field dst, obj, field` (`0xFC 0x27`)
   writes the value `Host::object_field(obj, field)` returns, and `obj.set_field obj, field,
   src` (`0xFC 0x28`) calls `Host::set_object_field`, so a language reads and writes an
