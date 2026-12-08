@@ -90,6 +90,14 @@ pub enum CompileError {
     },
     /// Cranelift rejected the generated code.
     Codegen(String),
+    /// [`Jit::compile_for`] was given a different number of input kinds than the kernel has
+    /// parameters.
+    InputKinds {
+        /// The kernel's parameters.
+        params: usize,
+        /// The kinds given.
+        kinds: usize,
+    },
 }
 
 impl fmt::Display for CompileError {
@@ -102,6 +110,30 @@ impl fmt::Display for CompileError {
                 opcode.mnemonic()
             ),
             Self::Codegen(why) => write!(f, "code generation failed: {why}"),
+            Self::InputKinds { params, kinds } => write!(
+                f,
+                "{kinds} input kinds for a kernel with {params} parameters"
+            ),
+        }
+    }
+}
+
+/// How a kernel compiled by [`Jit::compile_for`] receives one of its inputs.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum InputKind {
+    /// A value for each row: any [`Column`] but [`Column::Uniform`].
+    Column,
+    /// One value for every row: [`Column::Uniform`].
+    Uniform,
+}
+
+impl InputKind {
+    /// The kind of `column`.
+    #[must_use]
+    pub fn of(column: &Column<'_>) -> Self {
+        match column {
+            Column::Uniform(_) => Self::Uniform,
+            _ => Self::Column,
         }
     }
 }
@@ -155,14 +187,48 @@ impl Jit {
         self.isa.triple().to_string()
     }
 
-    /// Compiles `kernel` to native code.
+    /// Compiles `kernel` to native code that takes each input as a column or a uniform, as each
+    /// run gives it.
     ///
     /// # Errors
     ///
     /// [`CompileError::Unsupported`] when an instruction has no native translation, or
     /// [`CompileError::Codegen`] when Cranelift rejects the generated code or cannot map it.
     pub fn compile(&self, kernel: Kernel) -> Result<CompiledKernel, CompileError> {
-        let compiled = codegen::compile(&self.isa, &kernel, self.listings)?;
+        self.build(kernel, None)
+    }
+
+    /// Compiles `kernel` to native code for inputs of these kinds, one per parameter.
+    ///
+    /// Knowing them, the code reads each uniform once per run rather than once per row, and
+    /// finds each column's row from its type's size. A run whose inputs are of other kinds is
+    /// computed by [`Kernel::run`] instead, with the same results; [`CompiledKernel::fits`]
+    /// tells whether inputs are of these kinds.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::compile`], and [`CompileError::InputKinds`] when `inputs` does not have one
+    /// kind per parameter.
+    pub fn compile_for(
+        &self,
+        kernel: Kernel,
+        inputs: &[InputKind],
+    ) -> Result<CompiledKernel, CompileError> {
+        if inputs.len() != kernel.params().len() {
+            return Err(CompileError::InputKinds {
+                params: kernel.params().len(),
+                kinds: inputs.len(),
+            });
+        }
+        self.build(kernel, Some(inputs.to_vec()))
+    }
+
+    fn build(
+        &self,
+        kernel: Kernel,
+        inputs: Option<Vec<InputKind>>,
+    ) -> Result<CompiledKernel, CompileError> {
+        let compiled = codegen::compile(&self.isa, &kernel, inputs.as_deref(), self.listings)?;
         #[expect(
             unsafe_code,
             reason = "the generated function has exactly this signature"
@@ -172,6 +238,7 @@ impl Jit {
         let entry = unsafe { core::mem::transmute::<*const u8, Entry>(compiled.entry) };
         Ok(CompiledKernel {
             kernel,
+            inputs,
             entry,
             code_size: compiled.code_size,
             listing: compiled.listing,
@@ -239,6 +306,8 @@ type Entry = unsafe extern "C" fn(*const Input, *const *mut u8, u64, u64, u64) -
 /// A kernel compiled to native code.
 pub struct CompiledKernel {
     kernel: Kernel,
+    /// The kinds the code was compiled for, or `None` for code that takes either.
+    inputs: Option<Vec<InputKind>>,
     /// Points into `memory`, which lives as long as this does.
     entry: Entry,
     code_size: usize,
@@ -251,6 +320,7 @@ impl fmt::Debug for CompiledKernel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CompiledKernel")
             .field("kernel", &self.kernel)
+            .field("inputs", &self.inputs)
             .field("code_size", &self.code_size)
             .finish_non_exhaustive()
     }
@@ -276,9 +346,30 @@ impl CompiledKernel {
         self.listing.as_ref()
     }
 
+    /// The input kinds the code was compiled for, or `None` when it takes either kind of each.
+    #[must_use]
+    pub fn input_kinds(&self) -> Option<&[InputKind]> {
+        self.inputs.as_deref()
+    }
+
+    /// Whether the native code runs over `inputs`: true unless it was compiled for input kinds
+    /// ([`Jit::compile_for`]) that `inputs` are not of. Inputs it does not fit run through
+    /// [`Kernel::run`].
+    #[must_use]
+    pub fn fits(&self, inputs: &[Column<'_>]) -> bool {
+        self.inputs.as_ref().is_none_or(|kinds| {
+            kinds.len() == inputs.len()
+                && kinds
+                    .iter()
+                    .zip(inputs)
+                    .all(|(&kind, column)| kind == InputKind::of(column))
+        })
+    }
+
     /// Runs the kernel over every row, as [`Kernel::run`] does, with the same results.
     ///
-    /// `scratch` serves the interpreter, which computes the row that traps, if one does.
+    /// `scratch` serves the interpreter, which computes the row that traps, if one does, and
+    /// every row when the code does not [fit](Self::fits) `inputs`.
     ///
     /// # Errors
     ///
@@ -291,6 +382,9 @@ impl CompiledKernel {
         scratch: &mut KernelScratch,
     ) -> Result<(), KernelRunError> {
         let rows = self.kernel.check_columns(inputs, outputs)?;
+        if !self.fits(inputs) {
+            return self.kernel.run(inputs, outputs, fuel, scratch);
+        }
         // Each uniform's value in native byte order at the start of a `u64`, aligned for any
         // scalar.
         let uniforms: Vec<u64> = inputs

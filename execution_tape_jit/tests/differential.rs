@@ -14,7 +14,7 @@ use execution_tape::kernel::{
 use execution_tape::program::{SpanId, ValueType};
 use execution_tape::value::FuncId;
 use execution_tape::verifier::VerifiedProgram;
-use execution_tape_jit::{CompiledKernel, Jit};
+use execution_tape_jit::{CompileError, CompiledKernel, InputKind, Jit};
 
 const BOOL: ValueType = ValueType::Bool;
 const I32: ValueType = ValueType::I32;
@@ -142,6 +142,16 @@ fn columns(
     rows: &[Vec<Scalar>],
     run: impl FnOnce(&[Column<'_>], &mut [ColumnMut<'_>]) -> Result<(), KernelRunError>,
 ) -> Result<Vec<Vec<Scalar>>, RowTrap> {
+    columns_with(kernel, rows, &[], run)
+}
+
+/// As [`columns`], passing input `i` as a uniform of row 0's value where `uniform[i]`.
+fn columns_with(
+    kernel: &Kernel,
+    rows: &[Vec<Scalar>],
+    uniform: &[bool],
+    run: impl FnOnce(&[Column<'_>], &mut [ColumnMut<'_>]) -> Result<(), KernelRunError>,
+) -> Result<Vec<Vec<Scalar>>, RowTrap> {
     let inputs: Vec<Owned> = kernel
         .params()
         .iter()
@@ -153,7 +163,17 @@ fn columns(
         .iter()
         .map(|&ty| Owned::zeroed(ty, rows.len()))
         .collect();
-    let columns: Vec<Column<'_>> = inputs.iter().map(Owned::column).collect();
+    let columns: Vec<Column<'_>> = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, owned)| {
+            if uniform.get(i).copied().unwrap_or(false) {
+                Column::Uniform(rows[0][i])
+            } else {
+                owned.column()
+            }
+        })
+        .collect();
     let mut columns_mut: Vec<ColumnMut<'_>> = outputs.iter_mut().map(Owned::column_mut).collect();
     match run(&columns, &mut columns_mut) {
         Ok(()) => {}
@@ -972,5 +992,74 @@ fn listings_show_each_stage_marked_with_pcs() {
         10_000,
         Nans::Any,
         "listed",
+    );
+}
+
+#[test]
+fn kernels_compiled_for_input_kinds_match_the_interpreter() {
+    // Inputs of every scalar width, each passed as a column or a uniform in every combination;
+    // uniform inputs take row 0's value in every row.
+    let program = function(&[F32, F64, I32, BOOL], &[F64, I32], |a, x, r| {
+        let wide = a.alloc_register(F64);
+        a.f32_to_f64(wide, x[0])
+            .f64_mul(r[0], wide, x[1])
+            .select(r[1], x[3], x[2], x[2])
+            .i32_add(r[1], r[1], x[2]);
+    });
+    let kernel = Kernel::new(&program, FuncId(0)).unwrap();
+    let mut rows = grid(&[F32, F64, I32, BOOL]);
+    rows.truncate(300);
+    let mut scratch = KernelScratch::new();
+    for mask in 0_u32..16 {
+        let uniform: Vec<bool> = (0..4).map(|i| mask & (1 << i) != 0).collect();
+        let kinds: Vec<InputKind> = uniform
+            .iter()
+            .map(|&u| {
+                if u {
+                    InputKind::Uniform
+                } else {
+                    InputKind::Column
+                }
+            })
+            .collect();
+        let compiled = jit().compile_for(kernel.clone(), &kinds).unwrap();
+        assert_eq!(compiled.input_kinds(), Some(&kinds[..]));
+        let expected = columns_with(&kernel, &rows, &uniform, |i, o| {
+            kernel.run(i, o, 100, &mut scratch)
+        });
+        let actual = columns_with(&kernel, &rows, &uniform, |i, o| {
+            assert!(compiled.fits(i), "{kinds:?}");
+            compiled.run(i, o, 100, &mut scratch)
+        });
+        assert_eq!(
+            erase_nans(actual, Nans::Any),
+            erase_nans(expected.clone(), Nans::Any),
+            "{kinds:?}"
+        );
+        // Inputs of other kinds still compute the same results, through the interpreter.
+        let other: Vec<bool> = uniform.iter().map(|u| !u).collect();
+        let expected = columns_with(&kernel, &rows, &other, |i, o| {
+            kernel.run(i, o, 100, &mut scratch)
+        });
+        let actual = columns_with(&kernel, &rows, &other, |i, o| {
+            assert!(!compiled.fits(i), "{kinds:?}");
+            compiled.run(i, o, 100, &mut scratch)
+        });
+        assert_eq!(
+            erase_nans(actual, Nans::Any),
+            erase_nans(expected, Nans::Any),
+            "{kinds:?} given the others"
+        );
+    }
+    let error = jit().compile_for(kernel, &[InputKind::Column]).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            CompileError::InputKinds {
+                params: 4,
+                kinds: 1
+            }
+        ),
+        "{error}"
     );
 }

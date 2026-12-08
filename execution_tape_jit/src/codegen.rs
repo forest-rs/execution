@@ -34,7 +34,7 @@ use execution_tape::kernel::{
 
 use crate::helpers::{self, Ty};
 use crate::memory::CodeMemory;
-use crate::{CompileError, Listing};
+use crate::{CompileError, InputKind, Listing};
 
 /// An input column as compiled code reads it: row `r` is at `ptr + r * stride`.
 ///
@@ -108,6 +108,17 @@ pub(crate) fn size(ty: ScalarType) -> u32 {
 
 const BANKS: [Bank; 5] = [Bank::Bool, Bank::I64, Bank::U64, Bank::F64, Bank::W32];
 
+/// How the compiled code reads a parameter for each row.
+#[derive(Copy, Clone)]
+enum Feed {
+    /// From `ptr + row * stride`, with the stride read from the column descriptor.
+    Strided(Value, Value),
+    /// From `ptr + row * size`.
+    Column(Value),
+    /// The same value, read once per call.
+    Uniform(Value),
+}
+
 /// Every slot an instruction reads or writes.
 fn op_slots(kernel: &Kernel, op: &KernelOp, out: &mut Vec<Slot>) {
     match *op {
@@ -145,10 +156,12 @@ fn op_slots(kernel: &Kernel, op: &KernelOp, out: &mut Vec<Slot>) {
     }
 }
 
-/// Compiles `kernel`, keeping its [`Listing`] when `listing`.
+/// Compiles `kernel` for inputs of these kinds, or of either kind when `None`, keeping its
+/// [`Listing`] when `listing`.
 pub(crate) fn compile(
     isa: &OwnedTargetIsa,
     kernel: &Kernel,
+    inputs: Option<&[InputKind]>,
     listing: bool,
 ) -> Result<Compiled, CompileError> {
     let helpers = helpers::all();
@@ -193,7 +206,7 @@ pub(crate) fn compile(
     let mut fb_context = FunctionBuilderContext::new();
     let builder = FunctionBuilder::new(&mut context.func, &mut fb_context);
     let mut cg = Gen::new(kernel, builder, module, &helper_ids, pointer);
-    cg.function()?;
+    cg.function(inputs)?;
     cg.builder.seal_all_blocks();
     cg.builder.finalize(frontend);
 
@@ -355,7 +368,7 @@ impl<'a, 'b> Gen<'a, 'b> {
         self.builder.switch_to_block(next);
     }
 
-    fn function(&mut self) -> Result<(), CompileError> {
+    fn function(&mut self, kinds: Option<&[InputKind]>) -> Result<(), CompileError> {
         let kernel = self.kernel;
         let instructions = kernel.instructions();
 
@@ -405,7 +418,7 @@ impl<'a, 'b> Gen<'a, 'b> {
         };
         let trusted = MemFlagsData::trusted();
         let mut columns = Vec::new();
-        for i in 0..kernel.params().len() {
+        for (i, &slot) in kernel.params().iter().enumerate() {
             let at = i * size_of::<Input>();
             let ptr = self.builder.ins().load(
                 self.pointer,
@@ -413,13 +426,21 @@ impl<'a, 'b> Gen<'a, 'b> {
                 inputs,
                 offset(at + offset_of!(Input, ptr)),
             );
-            let stride = self.builder.ins().load(
-                types::I64,
-                trusted,
-                inputs,
-                offset(at + offset_of!(Input, stride)),
-            );
-            columns.push((ptr, stride));
+            columns.push(match kinds.map(|kinds| kinds[i]) {
+                None => Feed::Strided(ptr, {
+                    self.builder.ins().load(
+                        types::I64,
+                        trusted,
+                        inputs,
+                        offset(at + offset_of!(Input, stride)),
+                    )
+                }),
+                Some(InputKind::Column) => Feed::Column(ptr),
+                // Read once for every row this call runs.
+                Some(InputKind::Uniform) => {
+                    Feed::Uniform(self.builder.ins().load(clif(slot.ty()), trusted, ptr, 0))
+                }
+            });
         }
         let mut results = Vec::new();
         for i in 0..kernel.result_types().len() {
@@ -449,12 +470,25 @@ impl<'a, 'b> Gen<'a, 'b> {
         self.builder.switch_to_block(body);
         self.builder.def_var(self.fuel, fuel);
         let row = self.builder.use_var(self.row);
-        for (i, &slot) in kernel.params().iter().enumerate() {
-            let (ptr, stride) = columns[i];
-            let offset = self.builder.ins().imul(row, stride);
-            let offset = self.cast_offset(offset);
-            let addr = self.builder.ins().iadd(ptr, offset);
-            let value = self.builder.ins().load(clif(slot.ty()), trusted, addr, 0);
+        for (&slot, &feed) in kernel.params().iter().zip(&columns) {
+            let value = match feed {
+                Feed::Uniform(value) => value,
+                Feed::Strided(ptr, stride) => {
+                    let offset = self.builder.ins().imul(row, stride);
+                    let offset = self.cast_offset(offset);
+                    let addr = self.builder.ins().iadd(ptr, offset);
+                    self.builder.ins().load(clif(slot.ty()), trusted, addr, 0)
+                }
+                Feed::Column(ptr) => {
+                    let offset = self
+                        .builder
+                        .ins()
+                        .imul_imm_s(row, i64::from(size(slot.ty())));
+                    let offset = self.cast_offset(offset);
+                    let addr = self.builder.ins().iadd(ptr, offset);
+                    self.builder.ins().load(clif(slot.ty()), trusted, addr, 0)
+                }
+            };
             self.write(slot, value);
         }
         let first = self.starts[0].map(|(charge, _)| charge);
