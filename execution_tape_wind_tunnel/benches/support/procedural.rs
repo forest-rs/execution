@@ -178,11 +178,23 @@ pub(super) fn noise() -> Arc<VerifiedProgram> {
 
 /// The Rust reference for [`noise`].
 pub(super) fn noise_native(u: f32, v: f32, octaves: i32, frequency: f32) -> f32 {
+    noise_native_with(u, v, octaves, frequency, math::floor_f32)
+}
+
+/// [`noise_native`] rounding down with `floor`. With the hardware `f32::floor`, it computes the same
+/// bits on the tile's finite coordinates.
+pub(super) fn noise_native_with(
+    u: f32,
+    v: f32,
+    octaves: i32,
+    frequency: f32,
+    floor: impl Fn(f32) -> f32,
+) -> f32 {
     let (mut sum, mut amp, mut f) = (0.0_f32, 0.5_f32, frequency);
     let mut i = 0;
     loop {
-        let x = (math::floor_f32(u * f) as i32).cast_unsigned();
-        let y = (math::floor_f32(v * f) as i32).cast_unsigned();
+        let x = (floor(u * f) as i32).cast_unsigned();
+        let y = (floor(v * f) as i32).cast_unsigned();
         let mut h = x
             .wrapping_mul(374_761_393)
             .wrapping_add(y.wrapping_mul(668_265_263));
