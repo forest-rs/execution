@@ -735,8 +735,14 @@ impl Kernel {
         batch::run(self, inputs, outputs, rows, fuel, scratch)
     }
 
-    /// Checks the columns' count, types and lengths, returning the row count.
-    fn check_columns(
+    /// Checks that columns fit this kernel as [`Self::run`] requires, returning the row count.
+    ///
+    /// Another executor of the kernel checks its columns with this.
+    ///
+    /// # Errors
+    ///
+    /// The [`KernelRunError`] that describes the first misfit.
+    pub fn check_columns(
         &self,
         inputs: &[Column<'_>],
         outputs: &[ColumnMut<'_>],
