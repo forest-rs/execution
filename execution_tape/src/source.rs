@@ -142,10 +142,10 @@ impl fmt::Display for SourceError {
             Self::InvalidEncoding => f.write_str("invalid or unsupported source sidecar"),
             Self::InvalidProgram => f.write_str("source map program identity cannot be encoded or decoded"),
             Self::ProgramMismatch => f.write_str("source map belongs to a different program; regenerate it from this exact compilation"),
-            Self::InvalidLocation(loc) => write!(f, "source mapping has no instruction at f{}:{}", loc.func.0, loc.pc),
-            Self::DuplicateLocation(loc) => write!(f, "duplicate source mapping at f{}:{}", loc.func.0, loc.pc),
+            Self::InvalidLocation(loc) => write!(f, "source mapping has no instruction at f{}:{:04x}", loc.func.0, loc.pc),
+            Self::DuplicateLocation(loc) => write!(f, "duplicate source mapping at f{}:{:04x}", loc.func.0, loc.pc),
             Self::InvalidDocument(id) => write!(f, "source mapping references absent document {}", id.0),
-            Self::InvalidRange { location, document, range, document_bytes } => write!(f, "source range {}..{} at f{}:{} in document {} ({} bytes) is reversed, outside the snapshot, or not on UTF-8 boundaries", range.start, range.end, location.func.0, location.pc, document.0, document_bytes),
+            Self::InvalidRange { location, document, range, document_bytes } => write!(f, "source range {}..{} at f{}:{:04x} in document {} ({} bytes) is reversed, outside the snapshot, or not on UTF-8 boundaries", range.start, range.end, location.func.0, location.pc, document.0, document_bytes),
         }
     }
 }

@@ -54,8 +54,9 @@ pub(super) fn replay_error(error: &ReplayError) -> String {
                 ReplayBoundary::Completion => "completion".into(),
                 other => format!("{other:?}"),
             };
-            let location =
-                location.map_or_else(String::new, |loc| format!(" f{}:{:06}", loc.func.0, loc.pc));
+            let location = location.map_or_else(String::new, |loc| {
+                format!(" f{}:{:04x}", loc.func.0, loc.pc)
+            });
             let reason = match reason {
                 Divergence::Value { aggregate, index } => aggregate.map_or_else(
                     || format!("value mismatch root[{index}]"),
@@ -68,12 +69,12 @@ pub(super) fn replay_error(error: &ReplayError) -> String {
                     format!("import expected {}, got {}", expected.0, actual.0)
                 }
                 Divergence::Location { expected, actual } => format!(
-                    "PC expected f{}:{:06}, got {}",
+                    "PC expected f{}:{:04x}, got {}",
                     expected.func.0,
                     expected.pc,
                     actual.map_or_else(
                         || "missing".into(),
-                        |loc| format!("f{}:{:06}", loc.func.0, loc.pc)
+                        |loc| format!("f{}:{:04x}", loc.func.0, loc.pc)
                     )
                 ),
                 Divergence::Identity { aggregate } => {
@@ -199,7 +200,7 @@ fn title(view: &View<'_>, index: usize) -> String {
             || "No instruction attempts retained".into(),
             |step| {
                 format!(
-                    "#{index} {}:{:06} {}",
+                    "#{index} {}:{:04x} {}",
                     describe::function(view.code(step.location.unit), step.location.func),
                     step.location.pc,
                     execution_tape::opcode::Opcode::from_code(step.opcode)
@@ -419,7 +420,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, view: &mut View<'_>) {
                     step.next.map_or_else(
                         || "none".into(),
                         |loc| format!(
-                            "{}:{:06}",
+                            "{}:{:04x}",
                             describe::function(view.code(loc.unit), loc.func),
                             loc.pc
                         )
@@ -487,7 +488,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, view: &mut View<'_>) {
             view.record
                 .fault_location()
                 .map_or_else(String::new, |loc| format!(
-                    " at f{}:{:06}",
+                    " at f{}:{:04x}",
                     loc.func.0, loc.pc
                 ))
         ),
@@ -980,7 +981,7 @@ fn source(frame: &mut Frame<'_>, view: &View<'_>, mut area: Rect) {
             let current = Some(instruction.pc()) == location.map(|loc| loc.pc);
             let mut spans = vec![Span::styled(
                 format!(
-                    "{} {:06}  ",
+                    "{} {:04x}  ",
                     if current { "▸" } else { " " },
                     instruction.pc()
                 ),

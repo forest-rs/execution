@@ -193,7 +193,7 @@ fn timeline_values_and_source_follow_real_boundary_ordinals() {
     assert!(shown.contains("#0001  echo"));
     let source_row = shown
         .lines()
-        .find(|line| line.contains(&format!("▸ {:06}", location.pc)))
+        .find(|line| line.contains(&format!("▸ {:04x}", location.pc)))
         .unwrap();
     assert!(source_row.contains("r2 = host echo(r2)"));
     press(&mut view, KeyCode::BackTab);
@@ -203,7 +203,7 @@ fn timeline_values_and_source_follow_real_boundary_ordinals() {
     let shown = text(&mut view, 120, 36);
     let source_row = shown
         .lines()
-        .find(|line| line.contains(&format!("▸ {:06}", final_location.pc)))
+        .find(|line| line.contains(&format!("▸ {:04x}", final_location.pc)))
         .unwrap();
     assert!(source_row.contains("return r2"));
     press(&mut view, KeyCode::Char('r'));
@@ -400,7 +400,7 @@ fn compact_failures_keep_boundary_location_and_reason_visible() {
     });
     let shown = text(&mut view, 80, 24);
     assert!(shown.contains("host #123"));
-    assert!(shown.contains("f7:000042"));
+    assert!(shown.contains("f7:002a"));
     assert!(shown.contains("value mismatch root[3]"));
     assert!(shown.contains("entry context"));
 
@@ -414,7 +414,7 @@ fn compact_failures_keep_boundary_location_and_reason_visible() {
     let location = partial.fault_location().unwrap();
     let shown = render_text(&partial, 80, 24).unwrap();
     let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(shown.contains(&format!("at f{}:{:06}", location.func.0, location.pc)));
+    assert!(shown.contains(&format!("at f{}:{:04x}", location.func.0, location.pc)));
 }
 
 #[test]

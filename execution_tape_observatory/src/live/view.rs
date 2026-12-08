@@ -248,7 +248,7 @@ impl<H: Host> LiveExplorer<'_, '_, H> {
                         .is_some_and(|(u, f)| self.breakpoints.contains(&(u.0, f.0, pc.0)));
                 let mut spans = vec![Span::styled(
                     format!(
-                        "{}{} {:06} ",
+                        "{}{} {:04x} ",
                         if active { "▸" } else { " " },
                         if point { "●" } else { " " },
                         pc

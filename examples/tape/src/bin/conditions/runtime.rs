@@ -367,7 +367,7 @@ impl<'vm> Runtime<'vm> {
                 .function_name(frame.location.func)
                 .unwrap_or("unnamed");
             text.push_str(&format!(
-                "  activation #{} {name}:{:06}{}\n",
+                "  activation #{} {name}:{:04x}{}\n",
                 frame.activation.ordinal(),
                 frame.location.pc,
                 if frame.waiting_for_return {

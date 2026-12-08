@@ -742,6 +742,10 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- Disassembly writes pcs in hexadecimal, at least four digits wide (`001c: f32.mul`,
+  `jmp @001c`), as do source-map errors and the observatory's listings and code locations
+  (`f0:001c`), rather than as six decimal digits. `program::Pc` implements `LowerHex` and
+  `UpperHex` to write them; its `Display` stays decimal.
 - **Breaking:** a `Turn` replaces `Invocation` as the lease that drives a computation, and
   publishing what it produced is now explicit.
   - `Vm::start(callee, args, TurnOptions)` returns a `Turn`. The callee is a `FuncRef` or a

@@ -345,7 +345,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .lookup(step.location)
                     .expect("frontend maps every instruction");
                 println!(
-                    "#{index} f{}:{:06} · {:?} · {:?}",
+                    "#{index} f{}:{:04x} · {:?} · {:?}",
                     step.location.func.0,
                     step.location.pc,
                     execution_tape::opcode::Opcode::from_code(step.opcode)
