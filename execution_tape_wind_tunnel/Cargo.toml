@@ -116,3 +116,7 @@ harness = false
 [[bench]]
 name = "object_state"
 harness = false
+
+[[bench]]
+name = "procedural"
+harness = false
