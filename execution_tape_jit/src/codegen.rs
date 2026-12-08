@@ -20,8 +20,8 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    AbiParam, Block, BlockArg, FuncRef, Function, InstBuilder, MemFlagsData, Signature, Type,
-    UserFuncName, Value, types,
+    AbiParam, Block, BlockArg, FuncRef, Function, InstBuilder, MemFlagsData, Signature, SourceLoc,
+    Type, UserFuncName, Value, types,
 };
 use cranelift_codegen::isa::OwnedTargetIsa;
 use cranelift_codegen::settings::{self, Configurable};
@@ -32,9 +32,9 @@ use execution_tape::kernel::{
     Bank, BinaryOp, CompareOp, ConvertOp, Edge, Kernel, KernelOp, Scalar, ScalarType, Slot, UnaryOp,
 };
 
-use crate::CompileError;
 use crate::helpers::{self, Ty};
 use crate::memory::CodeMemory;
+use crate::{CompileError, Listing};
 
 /// An input column as compiled code reads it: row `r` is at `ptr + r * stride`.
 ///
@@ -52,6 +52,7 @@ pub(crate) struct Compiled {
     pub(crate) memory: CodeMemory,
     pub(crate) entry: *const u8,
     pub(crate) code_size: usize,
+    pub(crate) listing: Option<Listing>,
 }
 
 /// A byte offset into a Rust-laid-out array or struct, as a Cranelift immediate.
@@ -144,7 +145,12 @@ fn op_slots(kernel: &Kernel, op: &KernelOp, out: &mut Vec<Slot>) {
     }
 }
 
-pub(crate) fn compile(isa: &OwnedTargetIsa, kernel: &Kernel) -> Result<Compiled, CompileError> {
+/// Compiles `kernel`, keeping its [`Listing`] when `listing`.
+pub(crate) fn compile(
+    isa: &OwnedTargetIsa,
+    kernel: &Kernel,
+    listing: bool,
+) -> Result<Compiled, CompileError> {
     let helpers = helpers::all();
     let mut jit = JITBuilder::with_isa(isa.clone(), cranelift_module::default_libcall_names());
     for helper in &helpers {
@@ -191,9 +197,19 @@ pub(crate) fn compile(isa: &OwnedTargetIsa, kernel: &Kernel) -> Result<Compiled,
     cg.builder.seal_all_blocks();
     cg.builder.finalize(frontend);
 
+    let clif = listing.then(|| context.func.display().to_string());
+    context.set_disasm(listing);
     module
         .define_function(entry_id, &mut context)
         .map_err(|e| CompileError::Codegen(format!("{e:?}")))?;
+    let listing = clif.map(|clif| Listing {
+        clif,
+        optimized_clif: context.func.display().to_string(),
+        asm: context
+            .compiled_code()
+            .and_then(|code| code.vcode.clone())
+            .unwrap_or_default(),
+    });
     let code_size = context
         .compiled_code()
         .map_or(0, |code| code.code_buffer().len());
@@ -206,6 +222,7 @@ pub(crate) fn compile(isa: &OwnedTargetIsa, kernel: &Kernel) -> Result<Compiled,
         memory,
         entry,
         code_size,
+        listing,
     })
 }
 
@@ -456,6 +473,7 @@ impl<'a, 'b> Gen<'a, 'b> {
 
         let mut terminated = true;
         for (index, instruction) in instructions.iter().enumerate() {
+            self.builder.set_srcloc(SourceLoc::new(instruction.pc().0));
             if let Some((charge, body)) = self.starts[index] {
                 if !terminated {
                     // Falling into a block that edges also reach: its fuel is already paid.

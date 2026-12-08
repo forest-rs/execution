@@ -115,12 +115,14 @@ impl std::error::Error for CompileError {}
 #[derive(Clone)]
 pub struct Jit {
     isa: OwnedTargetIsa,
+    listings: bool,
 }
 
 impl fmt::Debug for Jit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Jit")
             .field("target", &self.isa.triple().to_string())
+            .field("listings", &self.listings)
             .finish()
     }
 }
@@ -134,7 +136,23 @@ impl Jit {
     pub fn new() -> Result<Self, CompileError> {
         Ok(Self {
             isa: codegen::host_isa()?,
+            listings: false,
         })
+    }
+
+    /// This compiler, keeping a [`Listing`] of every kernel it compiles when `keep` is true.
+    ///
+    /// Listings cost compile time and memory, so compilers keep none by default.
+    #[must_use]
+    pub fn with_listings(mut self, keep: bool) -> Self {
+        self.listings = keep;
+        self
+    }
+
+    /// The target this compiles for, as a target triple such as `aarch64-apple-darwin`.
+    #[must_use]
+    pub fn target(&self) -> String {
+        self.isa.triple().to_string()
     }
 
     /// Compiles `kernel` to native code.
@@ -144,7 +162,7 @@ impl Jit {
     /// [`CompileError::Unsupported`] when an instruction has no native translation, or
     /// [`CompileError::Codegen`] when Cranelift rejects the generated code or cannot map it.
     pub fn compile(&self, kernel: Kernel) -> Result<CompiledKernel, CompileError> {
-        let compiled = codegen::compile(&self.isa, &kernel)?;
+        let compiled = codegen::compile(&self.isa, &kernel, self.listings)?;
         #[expect(
             unsafe_code,
             reason = "the generated function has exactly this signature"
@@ -156,8 +174,62 @@ impl Jit {
             kernel,
             entry,
             code_size: compiled.code_size,
+            listing: compiled.listing,
             memory: compiled.memory,
         })
+    }
+}
+
+/// What Cranelift made of a kernel, kept when [`Jit::with_listings`] asks for it.
+///
+/// Every CLIF instruction that comes from a kernel instruction is marked with its pc, which
+/// Cranelift writes as [`execution_tape::disasm`] writes a pc (`@001c`), so the CLIF lines up
+/// with the function's bytecode disassembly; a block's fuel check carries its first
+/// instruction's pc. The row loop
+/// around the instructions is unmarked, as are values the optimizer made anew. Its
+/// [`fmt::Display`] shows all three texts under headings.
+#[derive(Clone, Debug)]
+pub struct Listing {
+    pub(crate) clif: String,
+    pub(crate) optimized_clif: String,
+    pub(crate) asm: String,
+}
+
+impl Listing {
+    /// The function as translated, in Cranelift's IR (CLIF), before any optimization.
+    #[must_use]
+    pub fn clif(&self) -> &str {
+        &self.clif
+    }
+
+    /// The function after Cranelift's optimizations, as it was lowered to machine code.
+    #[must_use]
+    pub fn optimized_clif(&self) -> &str {
+        &self.optimized_clif
+    }
+
+    /// The machine instructions Cranelift emitted, in the target's assembly syntax, by block.
+    ///
+    /// This is Cranelift's own listing, written as it emits each instruction: it shows a
+    /// conditional branch with both targets (`b.hs label6 ; b label2`) where the final code
+    /// falls through to one, its own pseudo-instructions for unwinding and stack probes, and no
+    /// byte offsets or pcs.
+    #[must_use]
+    pub fn asm(&self) -> &str {
+        &self.asm
+    }
+}
+
+impl fmt::Display for Listing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "; CLIF")?;
+        writeln!(f, "{}", self.clif.trim_end())?;
+        writeln!(f)?;
+        writeln!(f, "; optimized CLIF")?;
+        writeln!(f, "{}", self.optimized_clif.trim_end())?;
+        writeln!(f)?;
+        writeln!(f, "; machine code")?;
+        writeln!(f, "{}", self.asm.trim_end())
     }
 }
 
@@ -170,6 +242,7 @@ pub struct CompiledKernel {
     /// Points into `memory`, which lives as long as this does.
     entry: Entry,
     code_size: usize,
+    listing: Option<Listing>,
     #[expect(dead_code, reason = "held for its drop, which frees the code")]
     memory: CodeMemory,
 }
@@ -195,6 +268,12 @@ impl CompiledKernel {
     #[must_use]
     pub fn code_size(&self) -> usize {
         self.code_size
+    }
+
+    /// The CLIF and machine code this was compiled through, if its [`Jit`] kept listings.
+    #[must_use]
+    pub fn listing(&self) -> Option<&Listing> {
+        self.listing.as_ref()
     }
 
     /// Runs the kernel over every row, as [`Kernel::run`] does, with the same results.
