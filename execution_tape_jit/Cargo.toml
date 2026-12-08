@@ -1,0 +1,21 @@
+[package]
+name = "execution_tape_jit"
+version.workspace = true
+publish = false
+edition.workspace = true
+# Cranelift 0.138 requires Rust 1.97.
+rust-version = "1.97"
+license.workspace = true
+repository.workspace = true
+description = "Native code for execution_tape kernels, compiled with Cranelift."
+
+[dependencies]
+execution_tape = { workspace = true, features = ["std"] }
+cranelift-codegen = "0.138.1"
+cranelift-frontend = "0.138.1"
+cranelift-jit = "0.138.1"
+cranelift-module = "0.138.1"
+cranelift-native = "0.138.1"
+
+[lints]
+workspace = true
