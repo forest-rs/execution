@@ -6,15 +6,18 @@
 //! Each case fills a 64×64 tile. `stripes` is straight-line `f32` formula work with one branch;
 //! `noise` loops over four octaves of hashed value noise. `run_into` evaluates every texel as
 //! its own run on a parked VM with reused argument and result buffers, the way an embedding
-//! drives the VM today. `native` is the Rust reference, which computes the same bits. Program
-//! construction, installation and tile coordinates are outside timing; every case checks its
-//! tile against the reference before it is timed.
+//! drives the VM today. `kernel` evaluates the whole tile in one `Kernel::run` over coordinate
+//! columns, with the parameters as uniform columns. `native` is the Rust reference, which
+//! computes the same bits. Program construction, installation, kernel preparation and tile
+//! coordinates are outside timing; every case checks its tile against the reference before it
+//! is timed.
 
 use std::hint::black_box;
 use std::sync::Arc;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
+use execution_tape::kernel::{Column, ColumnMut, Kernel, KernelScratch, Scalar};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
 use execution_tape::verifier::VerifiedProgram;
@@ -115,6 +118,40 @@ fn bench(c: &mut Criterion) {
             black_box(&out);
         });
     });
+    let kernel = Kernel::new(&procedural::stripes(), FuncId(0)).unwrap();
+    let mut scratch = KernelScratch::new();
+    let mut channels = [
+        vec![0.0; TILE * TILE],
+        vec![0.0; TILE * TILE],
+        vec![0.0; TILE * TILE],
+    ];
+    let mut stripes_kernel = |channels: &mut [Vec<f32>; 3]| {
+        let [r, g, b] = channels;
+        kernel
+            .run(
+                &[
+                    Column::F32(&us),
+                    Column::F32(&vs),
+                    Column::Uniform(Scalar::F32(freq)),
+                    Column::Uniform(Scalar::F32(base)),
+                ],
+                &mut [ColumnMut::F32(r), ColumnMut::F32(g), ColumnMut::F32(b)],
+                1_000,
+                &mut scratch,
+            )
+            .unwrap();
+    };
+    stripes_kernel(&mut channels);
+    let interleaved: Vec<f32> = (0..TILE * TILE)
+        .flat_map(|i| channels.each_ref().map(|c| c[i]))
+        .collect();
+    assert_bits_eq(&interleaved, &expected);
+    group.bench_function("stripes/kernel", |b| {
+        b.iter(|| {
+            stripes_kernel(&mut channels);
+            black_box(&channels);
+        });
+    });
     group.bench_function("stripes/native", |b| {
         b.iter(|| black_box(stripes_native()));
     });
@@ -155,6 +192,31 @@ fn bench(c: &mut Criterion) {
                 &mut out,
             );
             black_box(&out);
+        });
+    });
+    let kernel = Kernel::new(&procedural::noise(), FuncId(0)).unwrap();
+    let mut values = vec![0.0; TILE * TILE];
+    let mut noise_kernel = |values: &mut Vec<f32>| {
+        kernel
+            .run(
+                &[
+                    Column::F32(&us),
+                    Column::F32(&vs),
+                    Column::Uniform(Scalar::I32(octaves)),
+                    Column::Uniform(Scalar::F32(frequency)),
+                ],
+                &mut [ColumnMut::F32(values)],
+                1_000,
+                &mut scratch,
+            )
+            .unwrap();
+    };
+    noise_kernel(&mut values);
+    assert_bits_eq(&values, &expected);
+    group.bench_function("noise/kernel", |b| {
+        b.iter(|| {
+            noise_kernel(&mut values);
+            black_box(&values);
         });
     });
     group.bench_function("noise/native", |b| {

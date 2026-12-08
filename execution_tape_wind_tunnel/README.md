@@ -39,19 +39,24 @@ texture generator's per-texel work. `stripes` is straight-line `f32` formula wor
 instructions, with `sin`, `pow`, `min_num`, `max_num` and `clamp`) around one branch with a
 block argument; `noise` loops over four octaves of hashed value noise (126 instructions of
 `u32` hashing, conversions and `f32` accumulation). `run_into` runs each texel on a parked VM
-with reused buffers; `native` is the Rust reference, which computes the same bits and which
+with reused buffers; `kernel` runs the whole tile through one `Kernel::run`, 64 texels per
+instruction dispatch; `native` is the Rust reference, which computes the same bits and which
 every case is checked against before timing.
 
 On macOS arm64, Rust 1.100 release builds, 2026-12-08, with 1 s warmup and 3 s measurement:
 
 | Case | Tile | Per texel |
 |---|---:|---:|
-| `stripes/run_into` | 995 µs | 243 ns |
-| `stripes/native` | 170 µs | 41 ns |
-| `noise/run_into` | 2.05 ms | 502 ns |
+| `stripes/run_into` | 991 µs | 242 ns |
+| `stripes/kernel` | 181 µs | 44 ns |
+| `stripes/native` | 169 µs | 41 ns |
+| `noise/run_into` | 2.06 ms | 502 ns |
+| `noise/kernel` | 233 µs | 57 ns |
 | `noise/native` | 86 µs | 21 ns |
 
-`stripes` is bounded by `libm`'s `sin` and `pow` even natively; `noise` is not.
+`stripes` is bounded by `libm`'s `sin` and `pow` even natively, so the kernel comes within 7% of
+Rust; `noise` is not, and the kernel stays 2.7× slower than Rust while running 8.8× faster than
+a run per texel.
 
 ```sh
 cargo bench -p execution_tape_wind_tunnel --bench procedural
