@@ -931,7 +931,7 @@ exact, before an `f64` form with no `f32` twin.
 
 #### Floating-point semantics
 - `f64_min`/`f64_max` propagate NaN: if either input is NaN, the result is NaN.
-- `f64_min_num`/`f64_max_num` are number-favoring: if exactly one input is NaN, the other is returned; if both are NaN, the result is NaN.
+- `f64_min_num`/`f64_max_num` are number-favoring (IEEE 754-2019 `minimumNumber`/`maximumNumber`, Rust's `f64::min`/`f64::max`): if exactly one input is NaN, quiet or signaling, the other is returned; if both are NaN, the result is NaN.
 - For `f64_min`/`f64_max`/`f64_min_num`/`f64_max_num`, when both inputs are zero with different signs, `min` returns `-0.0` and `max` returns `+0.0`.
 - `f64_rem` is the exact remainder of truncating division (IEEE 754 `fmod`, Rust's `%`): the
   result has the sign of `a` and a magnitude below `|b|`. `rem(a, ±inf)` is `a` for finite `a`;

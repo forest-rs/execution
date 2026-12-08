@@ -213,8 +213,10 @@ pub fn max_f32(a: f32, b: f32) -> f32 {
     num32::demote(max_f64(num32::promote(a), num32::promote(b)))
 }
 
-/// `f32.min_num`: the lesser input, favoring numbers: if exactly one input is NaN, the other is
-/// returned; if both are, the result is the canonical quiet NaN. `-0.0` is less than `+0.0`.
+/// `f32.min_num`: the lesser input, favoring numbers: if exactly one input is NaN, quiet or
+/// signaling, the other is returned; if both are, the result is the canonical quiet NaN. This is
+/// IEEE 754-2019 `minimumNumber` and Rust's `f32::min`, with signed zeros ordered: `-0.0` is
+/// less than `+0.0`.
 #[inline]
 #[must_use]
 pub fn min_num_f32(a: f32, b: f32) -> f32 {
@@ -459,8 +461,10 @@ pub fn max_f64(a: f64, b: f64) -> f64 {
     }
 }
 
-/// `f64_min_num`: the lesser input, favoring numbers: if exactly one input is NaN, the other is
-/// returned; if both are, the result is the canonical quiet NaN. `-0.0` is less than `+0.0`.
+/// `f64_min_num`: the lesser input, favoring numbers: if exactly one input is NaN, quiet or
+/// signaling, the other is returned; if both are, the result is the canonical quiet NaN. This is
+/// IEEE 754-2019 `minimumNumber` and Rust's `f64::min`, with signed zeros ordered: `-0.0` is
+/// less than `+0.0`.
 #[inline]
 #[must_use]
 pub fn min_num_f64(a: f64, b: f64) -> f64 {
