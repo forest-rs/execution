@@ -587,15 +587,15 @@ pub(super) fn instruction(program: &Program, instruction: InstrView<'_>) -> Stri
             exception_tag(program, tag),
             registers(payload.iter())
         ),
-        Operands::Jmp { pc_target } => format!("goto {pc_target:06}"),
+        Operands::Jmp { pc_target } => format!("goto {pc_target:04x}"),
         Operands::Br {
             cond,
             pc_true,
             pc_false,
-        } => format!("if {cond} goto {pc_true:06} else {pc_false:06}"),
+        } => format!("if {cond} goto {pc_true:04x} else {pc_false:04x}"),
         Operands::Block { params } => format!("join ({})", registers(params.iter())),
         Operands::JmpArgs { pc_target, args } => {
-            format!("goto {pc_target:06} ({})", registers(args.iter()))
+            format!("goto {pc_target:04x} ({})", registers(args.iter()))
         }
         Operands::BrArgs {
             cond,
@@ -603,7 +603,7 @@ pub(super) fn instruction(program: &Program, instruction: InstrView<'_>) -> Stri
             pc_false,
             ..
         } => format!(
-            "if {cond} goto {pc_true:06} ({}) else {pc_false:06} ({})",
+            "if {cond} goto {pc_true:04x} ({}) else {pc_false:04x} ({})",
             registers(
                 instruction
                     .edge(0)

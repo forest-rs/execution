@@ -269,6 +269,20 @@ impl From<Pc> for u32 {
     }
 }
 
+/// Listings and code locations write a pc in hexadecimal, at least four digits wide:
+/// `format!("{:04x}", Pc(28)) == "001c"`.
+impl core::fmt::LowerHex for Pc {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.0, f)
+    }
+}
+
+impl core::fmt::UpperHex for Pc {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.0, f)
+    }
+}
+
 /// Implements `Display` as the bare index for program-local ids, so `format!("tag {tag}")`
 /// reads the same as it did for the raw integer.
 macro_rules! display_index {

@@ -1646,7 +1646,7 @@ fn fmt_regions(
         write!(f, " covers")?;
         let mut covered = false;
         for run in runs.iter().filter(|run| run.region.0 as usize == index) {
-            write!(f, " [{:06}, {:06})", run.start_pc, run.end_pc)?;
+            write!(f, " [{:04x}, {:04x})", run.start_pc, run.end_pc)?;
             covered = true;
         }
         if !covered {
@@ -1684,7 +1684,7 @@ fn fmt_regions(
 fn fmt_label_ref(f: &mut fmt::Formatter<'_>, pc: Pc, label_pcs: &[Pc]) -> fmt::Result {
     match label_pcs.binary_search(&pc) {
         Ok(ix) => write!(f, "@L{ix}"),
-        Err(_) => write!(f, "@{:06}", pc),
+        Err(_) => write!(f, "@{:04x}", pc),
     }
 }
 
@@ -1718,7 +1718,7 @@ fn fmt_branch_args(
     if split > args.len() {
         return write!(
             f,
-            " r{cond}, @{t:06}, @{false_pc:06}, invalid split={split}, args={args:?}"
+            " r{cond}, @{t:04x}, @{false_pc:04x}, invalid split={split}, args={args:?}"
         );
     }
     write!(f, " r{cond}, ")?;
@@ -1742,7 +1742,7 @@ fn fmt_instr_with_labels(
     iv: &InstrView<'_>,
     label_pcs: &[Pc],
 ) -> fmt::Result {
-    write!(f, "  {:06}: {}", iv.pc(), iv.opcode().mnemonic())?;
+    write!(f, "  {:04x}: {}", iv.pc(), iv.opcode().mnemonic())?;
     match iv.operands() {
         Operands::Block { params } => fmt_block(f, params.raw(), iv)?,
         Operands::JmpArgs { pc_target, args } => {
@@ -1940,11 +1940,11 @@ fn fmt_const_value(f: &mut fmt::Formatter<'_>, v: ConstValue<'_>) -> fmt::Result
 
 impl fmt::Display for InstrView<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:06}: {}", self.pc(), self.opcode().mnemonic())?;
+        write!(f, "{:04x}: {}", self.pc(), self.opcode().mnemonic())?;
         match self.operands() {
             Operands::Block { params } => fmt_block(f, params.raw(), self)?,
             Operands::JmpArgs { pc_target, args } => {
-                write!(f, " @{pc_target:06}(")?;
+                write!(f, " @{pc_target:04x}(")?;
                 fmt_reg_iter(f, RegIter::slice(args))?;
                 write!(f, ")")?;
             }
@@ -2010,10 +2010,10 @@ impl fmt::Display for InstrView<'_> {
             } => {
                 write!(f, " ")?;
                 fmt_reg(f, cond)?;
-                write!(f, ", @{:06}, @{:06}", pc_true, pc_false)?;
+                write!(f, ", @{:04x}, @{:04x}", pc_true, pc_false)?;
             }
             Operands::Jmp { pc_target } => {
-                write!(f, " @{:06}", pc_target)?;
+                write!(f, " @{:04x}", pc_target)?;
             }
             Operands::Call(call) => {
                 write!(f, " eff_out=")?;

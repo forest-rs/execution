@@ -300,7 +300,7 @@ impl Evidence {
                     .ok_or("host call has no source mapping")?;
                 writeln!(
                     text,
-                    "    cook_asset f{}:{:06} -> asset.load_points at {}:{}:{}",
+                    "    cook_asset f{}:{:04x} -> asset.load_points at {}:{}:{}",
                     location.func.0,
                     location.pc,
                     source.document().name,

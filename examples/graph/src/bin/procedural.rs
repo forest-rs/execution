@@ -737,7 +737,7 @@ fn explanation(compiled: &Compiled, capture: &Captured) -> Result<String, Box<dy
             .1;
         writeln!(
             text,
-            "  #{index} f{}:{:06} parameters.expr:{}..{} {:?}",
+            "  #{index} f{}:{:04x} parameters.expr:{}..{} {:?}",
             step.location.func.0,
             step.location.pc,
             range.start,

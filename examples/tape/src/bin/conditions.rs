@@ -101,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or("unnamed");
         let source = sources.lookup(event.location);
         println!(
-            "{:?} at {name}:{:06} · activation {:?} · {}",
+            "{:?} at {name}:{:04x} · activation {:?} · {}",
             event.action,
             event.location.pc,
             event.activation,

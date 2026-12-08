@@ -122,7 +122,7 @@ pub(super) fn details(view: &Browser<'_>) -> Vec<String> {
             };
             if let Some(instruction) = source.instrs().nth(view.instruction) {
                 lines.push(format!(
-                    "f{}:{:06} · {:?}",
+                    "f{}:{:04x} · {:?}",
                     source.func().0,
                     instruction.pc(),
                     instruction.opcode()
@@ -725,7 +725,7 @@ fn code(frame: &mut Frame<'_>, view: &Browser<'_>, area: Rect) {
             let selected = index == view.instruction;
             let mut spans = vec![Span::styled(
                 format!(
-                    "{} {:06} ",
+                    "{} {:04x} ",
                     if selected { "▸" } else { " " },
                     instruction.pc()
                 ),

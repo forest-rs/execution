@@ -376,7 +376,7 @@ impl<'a> Browser<'a> {
                 self.details_offset = 0;
             } else {
                 self.message = format!(
-                    "Branch target {:06} is not a decoded instruction",
+                    "Branch target {:04x} is not a decoded instruction",
                     edge.target
                 );
             }

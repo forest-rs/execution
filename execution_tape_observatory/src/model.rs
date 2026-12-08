@@ -542,7 +542,7 @@ impl<'a> View<'a> {
                         if values.values().len() == 1 { "" } else { "s" }
                     ),
                     Ok(ReplayOutcome::Trapped(trap)) => format!(
-                        "MATCHED trap · f{}:{:06} · {}",
+                        "MATCHED trap · f{}:{:04x} · {}",
                         trap.func.0,
                         trap.pc,
                         super::render::trap_text(&trap.trap)
