@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 execution_tape = { workspace = true, features = ["std"] }
+execution_tape_jit.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

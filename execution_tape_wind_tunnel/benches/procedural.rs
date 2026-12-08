@@ -7,9 +7,12 @@
 //! `noise` loops over four octaves of hashed value noise. `run_into` evaluates every texel as
 //! its own run on a parked VM with reused argument and result buffers, the way an embedding
 //! drives the VM today. `kernel` evaluates the whole tile in one `Kernel::run` over coordinate
-//! columns, with the parameters as uniform columns. `native` is the Rust reference, which
-//! computes the same bits. Program construction, installation, kernel preparation and tile
-//! coordinates are outside timing; every case checks its tile against the reference before it
+//! columns, with the parameters as uniform columns. `jit` is the same kernel compiled to native
+//! code by `execution_tape_jit`. `native` is the Rust reference, which computes the same bits;
+//! `native_hardware_floor` is that reference rounding down with the hardware instruction.
+//! `procedural_compile` measures compiling each kernel and freeing its code.
+//! Program construction, installation, kernel preparation and compilation, and tile coordinates
+//! are outside the tile cases' timing; every tile case checks its tile against the reference before it
 //! is timed.
 
 use std::hint::black_box;
@@ -22,6 +25,7 @@ use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
 use execution_tape::verifier::VerifiedProgram;
 use execution_tape::vm::{Limits, Vm};
+use execution_tape_jit::Jit;
 
 #[path = "support/procedural.rs"]
 mod procedural;
@@ -152,6 +156,37 @@ fn bench(c: &mut Criterion) {
             black_box(&channels);
         });
     });
+    let jit = Jit::new().unwrap();
+    let stripes = kernel.clone();
+    let compiled = jit.compile(kernel.clone()).unwrap();
+    let mut stripes_jit = |channels: &mut [Vec<f32>; 3]| {
+        let [r, g, b] = channels;
+        compiled
+            .run(
+                &[
+                    Column::F32(&us),
+                    Column::F32(&vs),
+                    Column::Uniform(Scalar::F32(freq)),
+                    Column::Uniform(Scalar::F32(base)),
+                ],
+                &mut [ColumnMut::F32(r), ColumnMut::F32(g), ColumnMut::F32(b)],
+                1_000,
+                &mut scratch,
+            )
+            .unwrap();
+    };
+    channels.iter_mut().for_each(|c| c.fill(0.0));
+    stripes_jit(&mut channels);
+    let interleaved: Vec<f32> = (0..TILE * TILE)
+        .flat_map(|i| channels.each_ref().map(|c| c[i]))
+        .collect();
+    assert_bits_eq(&interleaved, &expected);
+    group.bench_function("stripes/jit", |b| {
+        b.iter(|| {
+            stripes_jit(&mut channels);
+            black_box(&channels);
+        });
+    });
     group.bench_function("stripes/native", |b| {
         b.iter(|| black_box(stripes_native()));
     });
@@ -219,9 +254,59 @@ fn bench(c: &mut Criterion) {
             black_box(&values);
         });
     });
+    let noise = kernel.clone();
+    let compiled = jit.compile(kernel.clone()).unwrap();
+    let mut noise_jit = |values: &mut Vec<f32>| {
+        compiled
+            .run(
+                &[
+                    Column::F32(&us),
+                    Column::F32(&vs),
+                    Column::Uniform(Scalar::I32(octaves)),
+                    Column::Uniform(Scalar::F32(frequency)),
+                ],
+                &mut [ColumnMut::F32(values)],
+                1_000,
+                &mut scratch,
+            )
+            .unwrap();
+    };
+    values.fill(0.0);
+    noise_jit(&mut values);
+    assert_bits_eq(&values, &expected);
+    group.bench_function("noise/jit", |b| {
+        b.iter(|| {
+            noise_jit(&mut values);
+            black_box(&values);
+        });
+    });
     group.bench_function("noise/native", |b| {
         b.iter(|| black_box(noise_native()));
     });
+    // The reference rounds down with `math::floor_f32`, in software because `core` has no `f32`
+    // floor; the same reference with the hardware instruction shows how much of its time that is.
+    let noise_hardware_floor = || -> Vec<f32> {
+        (0..TILE * TILE)
+            .map(|i| procedural::noise_native_with(us[i], vs[i], octaves, frequency, f32::floor))
+            .collect()
+    };
+    assert_bits_eq(&noise_hardware_floor(), &expected);
+    group.bench_function("noise/native_hardware_floor", |b| {
+        b.iter(|| black_box(noise_hardware_floor()));
+    });
+    group.finish();
+
+    // Compiling a kernel, and freeing its code when it drops.
+    let mut group = c.benchmark_group("procedural_compile");
+    for (name, kernel) in [("stripes", stripes), ("noise", noise)] {
+        eprintln!(
+            "procedural_compile/{name}: {} bytes of machine code",
+            jit.compile(kernel.clone()).unwrap().code_size()
+        );
+        group.bench_function(name, |b| {
+            b.iter(|| black_box(jit.compile(kernel.clone()).unwrap()));
+        });
+    }
     group.finish();
 }
 
