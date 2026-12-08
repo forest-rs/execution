@@ -22,6 +22,7 @@ env:
     --exclude execution_tape_examples
     --exclude execution_graph_wind_tunnel
     --exclude execution_tape_codegen
+    --exclude execution_tape_jit
     --exclude execution_tape_tracy
     --exclude execution_tape_observatory
     --exclude execution_tape_wind_tunnel
@@ -31,6 +32,7 @@ env:
     --exclude execution_tape_examples
     --exclude execution_graph_wind_tunnel
     --exclude execution_tape_codegen
+    --exclude execution_tape_jit
     --exclude execution_tape_tracy
     --exclude execution_tape_observatory
     --exclude execution_tape_wind_tunnel
@@ -40,6 +42,7 @@ env:
     --exclude execution_tape_examples
     --exclude execution_graph_wind_tunnel
     --exclude execution_tape_codegen
+    --exclude execution_tape_jit
     --exclude execution_tape_tracy
     --exclude execution_tape_observatory
     --exclude execution_tape_wind_tunnel

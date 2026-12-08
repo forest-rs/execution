@@ -18,6 +18,8 @@ Crates:
 - `execution_tape_wind_tunnel/` and `execution_graph_wind_tunnel/`: Criterion benchmarks and
   standalone performance, numeric-storage and layout probes.
 - `execution_tape_footfall/`: publishable `no_std + alloc` Footfall adapter for semantic VM observations.
+- `execution_tape_jit/`: unpublished `std` crate that compiles pure scalar kernels to native code
+  with Cranelift, under the VM's floating-point contract (Rust 1.97).
 
 Docs:
 

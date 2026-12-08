@@ -6,6 +6,7 @@ members = [
   "examples/tape",
   "execution_tape",
   "execution_tape_codegen",
+  "execution_tape_jit",
   "execution_tape_conformance",
   "execution_tape_footfall",
   "execution_graph_wind_tunnel",
@@ -31,6 +32,7 @@ execution_graph = { path = "execution_graph", version = "0.1.0" }
 execution_tape_observatory = { path = "execution_tape_observatory", version = "0.1.0" }
 execution_tape_footfall = { path = "execution_tape_footfall", version = "0.1.0" }
 execution_tape_tracy = { path = "execution_tape_tracy", version = "0.1.0" }
+execution_tape_jit = { path = "execution_tape_jit", version = "0.1.0" }
 
 # The adapter and its development executable share one client version.
 tracy-client = "0.19.0"
