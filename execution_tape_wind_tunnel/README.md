@@ -41,33 +41,34 @@ block argument; `noise` loops over four octaves of hashed value noise (126 instr
 `u32` hashing, conversions and `f32` accumulation). `run_into` runs each texel on a parked VM
 with reused buffers; `kernel` runs the whole tile through one `Kernel::run`, 64 texels per
 instruction dispatch; `jit` runs the same kernel compiled to native code by
-`execution_tape_jit`; `native` is the Rust reference, which computes the same bits and which
-every case is checked against before timing. `native_hardware_floor` is that reference rounding
-down with `f32::floor` instead of `math::floor_f32`.
+`execution_tape_jit` for coordinate columns and uniform parameters; `native` is the Rust
+reference, which computes the same bits and which every case is checked against before timing.
+`native_hardware_floor` is that reference rounding down with `f32::floor` instead of
+`math::floor_f32`.
 
 On macOS arm64, Rust 1.100 release builds, 2026-12-08, with 1 s warmup and 3 s measurement:
 
 | Case | Tile | Per texel |
 |---|---:|---:|
-| `stripes/run_into` | 983 µs | 240 ns |
-| `stripes/kernel` | 176 µs | 43 ns |
-| `stripes/jit` | 176 µs | 43 ns |
-| `stripes/native` | 166 µs | 41 ns |
-| `noise/run_into` | 2.03 ms | 496 ns |
-| `noise/kernel` | 229 µs | 56 ns |
-| `noise/jit` | 22 µs | 5.4 ns |
-| `noise/native` | 85 µs | 21 ns |
+| `stripes/run_into` | 1.01 ms | 246 ns |
+| `stripes/kernel` | 180 µs | 44 ns |
+| `stripes/jit` | 169 µs | 41 ns |
+| `stripes/native` | 168 µs | 41 ns |
+| `noise/run_into` | 2.04 ms | 499 ns |
+| `noise/kernel` | 234 µs | 57 ns |
+| `noise/jit` | 22 µs | 5.3 ns |
+| `noise/native` | 86 µs | 21 ns |
 | `noise/native_hardware_floor` | 13 µs | 3.2 ns |
 
-`stripes` is bounded by `libm`'s `sin` and `pow` in every form, so the kernel and compiled code
-both come within 6% of Rust. `noise` is not: the kernel runs 9× faster than a run per texel and
-compiled code 10× faster again. The Rust reference rounds down with `math::floor_f32`, which
-computes in software because `core` has no `f32` floor; compiled code uses the hardware
-instruction, which IEEE 754 makes exact, so it beats that reference 4× but stays 1.7× behind
-Rust that uses the hardware instruction too.
+`stripes` is bounded by `libm`'s `sin` and `pow` in every form, so the kernel comes within 7% of
+Rust and compiled code matches it. `noise` is not: the kernel runs 9× faster than a run per
+texel and compiled code 11× faster again. The Rust reference rounds down with
+`math::floor_f32`, which computes in software because `core` has no `f32` floor; compiled code
+uses the hardware instruction, which IEEE 754 makes exact, so it beats that reference 4× but
+stays 1.6× behind Rust that uses the hardware instruction too.
 
-`procedural_compile` compiles each kernel and frees its code: 200 µs for `stripes` (596 bytes of
-machine code) and 162 µs for `noise` (324 bytes), so compiling `noise` pays for itself within a
+`procedural_compile` compiles each kernel and frees its code: 173 µs for `stripes` (536 bytes of
+machine code) and 144 µs for `noise` (256 bytes), so compiling `noise` pays for itself within a
 tile. Each compiled kernel holds at least one page of executable memory, 16 KiB here.
 
 ```sh

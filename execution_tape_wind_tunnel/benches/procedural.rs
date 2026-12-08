@@ -8,7 +8,7 @@
 //! its own run on a parked VM with reused argument and result buffers, the way an embedding
 //! drives the VM today. `kernel` evaluates the whole tile in one `Kernel::run` over coordinate
 //! columns, with the parameters as uniform columns. `jit` is the same kernel compiled to native
-//! code by `execution_tape_jit`. `native` is the Rust reference, which computes the same bits;
+//! code by `execution_tape_jit` for coordinate columns and uniform parameters. `native` is the Rust reference, which computes the same bits;
 //! `native_hardware_floor` is that reference rounding down with the hardware instruction.
 //! `procedural_compile` measures compiling each kernel and freeing its code.
 //! Program construction, installation, kernel preparation and compilation, and tile coordinates
@@ -25,7 +25,7 @@ use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
 use execution_tape::verifier::VerifiedProgram;
 use execution_tape::vm::{Limits, Vm};
-use execution_tape_jit::Jit;
+use execution_tape_jit::{InputKind, Jit};
 
 #[path = "support/procedural.rs"]
 mod procedural;
@@ -158,7 +158,7 @@ fn bench(c: &mut Criterion) {
     });
     let jit = Jit::new().unwrap();
     let stripes = kernel.clone();
-    let compiled = jit.compile(kernel.clone()).unwrap();
+    let compiled = jit.compile_for(kernel.clone(), &KINDS).unwrap();
     let mut stripes_jit = |channels: &mut [Vec<f32>; 3]| {
         let [r, g, b] = channels;
         compiled
@@ -255,7 +255,7 @@ fn bench(c: &mut Criterion) {
         });
     });
     let noise = kernel.clone();
-    let compiled = jit.compile(kernel.clone()).unwrap();
+    let compiled = jit.compile_for(kernel.clone(), &KINDS).unwrap();
     let mut noise_jit = |values: &mut Vec<f32>| {
         compiled
             .run(
@@ -301,14 +301,22 @@ fn bench(c: &mut Criterion) {
     for (name, kernel) in [("stripes", stripes), ("noise", noise)] {
         eprintln!(
             "procedural_compile/{name}: {} bytes of machine code",
-            jit.compile(kernel.clone()).unwrap().code_size()
+            jit.compile_for(kernel.clone(), &KINDS).unwrap().code_size()
         );
         group.bench_function(name, |b| {
-            b.iter(|| black_box(jit.compile(kernel.clone()).unwrap()));
+            b.iter(|| black_box(jit.compile_for(kernel.clone(), &KINDS).unwrap()));
         });
     }
     group.finish();
 }
+
+/// Both programs take the coordinates as columns and their parameters as uniforms.
+const KINDS: [InputKind; 4] = [
+    InputKind::Column,
+    InputKind::Column,
+    InputKind::Uniform,
+    InputKind::Uniform,
+];
 
 fn tile_coordinates() -> (Vec<f32>, Vec<f32>) {
     procedural::tile_coordinates()
