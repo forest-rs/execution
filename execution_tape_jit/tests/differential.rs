@@ -7,6 +7,7 @@
 use std::sync::OnceLock;
 
 use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::disasm::disassemble_verified;
 use execution_tape::kernel::{
     Column, ColumnMut, Kernel, KernelRunError, KernelScratch, Scalar, ScalarType,
 };
@@ -925,4 +926,51 @@ fn compiled_kernels_run_on_many_threads_at_once() {
             scope.spawn(|| check_compiled(&kernel, &compiled, &rows, 10_000, Nans::Any, "threads"));
         }
     });
+}
+
+#[test]
+fn listings_show_each_stage_marked_with_pcs() {
+    let (_, plain) = compile(&counting_loop());
+    assert!(
+        plain.listing().is_none(),
+        "listings are kept only on request"
+    );
+
+    let program = counting_loop();
+    let kernel = Kernel::new(&program, FuncId(0)).unwrap();
+    let jit = jit().clone().with_listings(true);
+    let compiled = jit.compile(kernel.clone()).unwrap();
+    let listing = compiled.listing().expect("a listing");
+    if std::env::var_os("SHOW_LISTING").is_some() {
+        println!("{listing}");
+    }
+    // The division traps on zero, so its pc marks the CLIF that tests the divisor, written as
+    // the bytecode disassembly writes it.
+    let division = kernel
+        .instructions()
+        .iter()
+        .find(|i| i.span_id() == Some(DIVIDE))
+        .unwrap();
+    let tape = disassemble_verified(&program).to_string();
+    let line = format!("{:04x}: {}", division.pc(), division.opcode().mnemonic());
+    assert!(tape.contains(&line), "{line} in {tape}");
+    let mark = format!("@{:04x} ", division.pc());
+    for clif in [listing.clif(), listing.optimized_clif()] {
+        assert!(clif.starts_with("function "), "{clif}");
+        assert!(clif.contains(&mark), "{mark} in {clif}");
+    }
+    assert!(!listing.asm().trim().is_empty());
+    let shown = listing.to_string();
+    for heading in ["; CLIF", "; optimized CLIF", "; machine code"] {
+        assert!(shown.contains(heading), "{heading} in {shown}");
+    }
+    // A listing does not change what runs.
+    check_compiled(
+        &kernel,
+        &compiled,
+        &counting_rows(70),
+        10_000,
+        Nans::Any,
+        "listed",
+    );
 }
