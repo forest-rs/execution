@@ -397,3 +397,113 @@ fn forcing_one_output_requires_readers_of_other_outputs_to_verify() {
     g.run_node(child).unwrap();
     assert_eq!(g.node_outputs(child).unwrap().get("out"), Some(&3));
 }
+
+struct OneStep(bool);
+
+impl crate::GraphObserver<i64, Error> for OneStep {
+    fn should_continue(&mut self) -> crate::StepControl {
+        if core::mem::take(&mut self.0) {
+            crate::StepControl::Continue
+        } else {
+            crate::StepControl::Pause
+        }
+    }
+}
+
+#[test]
+fn one_step_frames_finish_nested_dynamic_reads() {
+    let mut g = graph();
+    let source = g.add_node(constant(4), vec![], vec!["out".into()]).unwrap();
+    let middle = g
+        .add_node(reader(source), vec![], vec!["out".into()])
+        .unwrap();
+    let target = g
+        .add_node(reader(middle), vec![], vec!["out".into()])
+        .unwrap();
+    let mut published = Vec::new();
+    for frame in 0..5 {
+        let report = g
+            .run_node_observed_with_report(target, ReportDetailMask::FULL, &mut OneStep(true))
+            .unwrap();
+        assert_eq!(report.execution_attempts, 1);
+        assert_eq!(report.paused, frame < 4);
+        published.extend(report.executed.iter().map(|row| row.node));
+    }
+    assert_eq!(published, [source, middle, target]);
+    assert_eq!(g.node_outputs(target).unwrap().get("out"), Some(&6));
+}
+
+#[test]
+fn edits_between_steps_discard_uncommitted_dynamic_requests() {
+    let mut g = graph();
+    let old = g.add_node(constant(4), vec![], vec!["out".into()]).unwrap();
+    let new = g.add_node(constant(8), vec![], vec!["out".into()]).unwrap();
+    let selected = Rc::new(Cell::new(old));
+    let choice = selected.clone();
+    let target = g
+        .add_node(
+            FnNode::restartable(move |_, outputs, access| {
+                access.read_input("choice");
+                let Some(value) = access.read_node_output(choice.get(), OUT)? else {
+                    return Ok(NodeOutcome::Pending);
+                };
+                outputs.push(value);
+                Ok(NodeOutcome::Complete)
+            }),
+            vec![],
+            vec!["out".into()],
+        )
+        .unwrap();
+    assert!(
+        g.run_node_observed(target, &mut OneStep(true))
+            .unwrap()
+            .paused
+    );
+    selected.set(new);
+    g.invalidate_input("choice");
+    g.run_node(target).unwrap();
+    assert_eq!(g.node_run_count(old), Some(0));
+    assert_eq!(g.node_outputs(target).unwrap().get("out"), Some(&8));
+}
+
+#[test]
+fn a_paused_dynamic_read_can_wait_on_a_deferred_producer() {
+    use core::task::{Context, Poll};
+    #[derive(Debug)]
+    struct Producer(bool);
+    impl crate::NodeTask<i64, Error> for Producer {
+        fn poll(
+            &mut self,
+            _: &mut Context<'_>,
+            outputs: &mut Vec<i64>,
+            _: &mut crate::NodeAccess<'_, i64>,
+        ) -> Poll<Result<(), Error>> {
+            if core::mem::replace(&mut self.0, true) {
+                outputs.push(3);
+                Poll::Ready(Ok(()))
+            } else {
+                Poll::Pending
+            }
+        }
+    }
+    let mut g = graph();
+    let source = g
+        .add_node(
+            FnNode::deferred(|_, _| Ok(alloc::boxed::Box::new(Producer(false)))),
+            vec![],
+            vec!["out".into()],
+        )
+        .unwrap();
+    let target = g
+        .add_node(reader(source), vec![], vec!["out".into()])
+        .unwrap();
+    for _ in 0..5 {
+        let summary = g.run_nodes_observed(&[target], &mut OneStep(true)).unwrap();
+        assert!(summary.execution_attempts <= 1);
+        if g.node_status(target) == Some(NodeStatus::Current) {
+            break;
+        }
+    }
+    assert_eq!(g.node_outputs(target).unwrap().get("out"), Some(&4));
+    assert_eq!(g.node_attempt_count(source), Some(1));
+}

@@ -130,6 +130,10 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
         graph.reclaim_schedule_buffer(to_run);
         return Ok((summary, report));
     }
+    // Re-plan outstanding producer requests only when this query actually demands
+    // their reader. Rebuilding the plan keeps report detail, cycles and freshness
+    // checks identical to those for a newly discovered read.
+    let mut paused_reads = core::mem::take(&mut graph.paused_reads);
     let mut expanded = false;
     // Keep the ordinary schedule in its reusable buffer. Extra stack space is needed only
     // after a dynamic read asks for producers not already current.
@@ -188,19 +192,42 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                     node
                 }
             };
-            if observer.should_continue() == StepControl::Pause {
-                let remaining =
-                    count_remaining_nodes(graph, node, &work, &to_run[next..], &blocked, expanded);
-                summary.paused = true;
-                summary.remaining_nodes = remaining;
-                report.paused = true;
-                report.remaining_nodes = remaining;
-                break;
-            }
-            let before = graph.execution_attempts();
-            let step = graph.execute_scheduled_node(node, observer);
-            summary.execution_attempts +=
-                usize::try_from(graph.execution_attempts() - before).unwrap();
+            let step = if let Some(producers) = paused_reads.remove(&node) {
+                // Discovering these producers already spent a step in a previous frame.
+                Ok(NodeStep::Pending(producers))
+            } else {
+                if observer.should_continue() == StepControl::Pause {
+                    let remaining = count_remaining_nodes(
+                        graph,
+                        node,
+                        &work,
+                        &to_run[next..],
+                        &blocked,
+                        expanded,
+                    );
+                    summary.paused = true;
+                    summary.remaining_nodes = remaining;
+                    report.paused = true;
+                    report.remaining_nodes = remaining;
+                    // Only unresolved readers need to survive. The dirty graph already
+                    // retains every unexecuted node, including the one we paused before.
+                    for frame in work.drain(..) {
+                        if let Work::Resume(reader, producers) = frame {
+                            paused_reads.insert(reader, producers);
+                        }
+                    }
+                    graph.paused_reads = core::mem::take(&mut paused_reads);
+                    break;
+                }
+                let before = graph.execution_attempts();
+                let step = graph.execute_scheduled_node(node, observer);
+                summary.execution_attempts +=
+                    usize::try_from(graph.execution_attempts() - before).unwrap();
+                if matches!(step, Ok(NodeStep::Pending(_))) {
+                    summary.suspended_attempts += 1;
+                }
+                step
+            };
             match step {
                 Err(error) => {
                     graph.remark_scheduled_dirty(&[node]);
@@ -209,7 +236,6 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                 }
                 Ok(NodeStep::Pending(producers)) => {
                     expanded = true;
-                    summary.suspended_attempts += 1;
                     active.push(node);
                     active_set.insert(node);
                     work.push(Work::Resume(node, producers.clone()));

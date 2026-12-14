@@ -159,6 +159,20 @@
 //! of native effects. Reports separately list waiting and blocked nodes and count task polls;
 //! a body becoming ready does not count as publication until validation succeeds.
 //!
+//! ## Cooperative execution
+//!
+//! Use [`ExecutionGraph::run_nodes_observed`] to demand several targets with one
+//! [`GraphObserver`]. Return [`StepControl::Pause`] from [`GraphObserver::should_continue`]
+//! to stop before a scheduled step. Repeat the query to advance pending work. A dynamic
+//! reader can discover a producer in one frame and run that producer in the next, even
+//! with a one-step budget. Edits discard uncommitted requests and leave the last
+//! successful publication intact.
+//!
+//! [`ExecutionGraph::explain_pending`] and [`ExecutionGraph::node_blockers`] help diagnose
+//! pending work. [`ExecutionGraph::task_provisional_outputs`] exposes previews without
+//! publishing them to readers. [`ExecutionGraph::evict_node_outputs`] gives the embedding
+//! ownership of a cached result and schedules recomputation on future demand.
+//!
 //! ## Early cutoff
 //!
 //! A node re-runs when something it read changed, but its new output may equal the old one (a
