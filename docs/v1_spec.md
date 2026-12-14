@@ -1305,8 +1305,10 @@ guest reads and stores without a host call. A field holds an inline value
     the same field, and answers it without the host. Since host code ran, recordings treat it
     as they treat a host call when deciding which object bytes to record again.
 - No host call happens, for either: no symbol, signature, host-call count or request, even in a
-  turn that yields host calls. Fuel cost: one instruction. No resource access is recorded, so a
-  host whose fields an access sink must see answers them through host calls.
+  turn that yields host calls. Each instruction costs one unit of fuel. An attached access
+  sink receives a read for each field lookup and a write for each accepted store, keyed by
+  host type, handle and field number. A later trap does not undo the write. A refused store
+  reports no write. Hosts with aliases or other side effects must account for those separately.
 - The verifier rejects a non-object `r_obj` (`ObjectRegisterRequired`) and a value register of
   another type (`InlineRegisterRequired`).
 

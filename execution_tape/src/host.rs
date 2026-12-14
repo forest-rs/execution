@@ -31,7 +31,8 @@ use crate::value::Value;
 /// execution calls, releasing all `RefCell` borrows before executing or retiring a turn.
 ///
 /// This is an optional integration point intended for incremental execution systems (e.g.
-/// `execution_graph`). A sink is provided to host calls via [`HostContext`].
+/// `execution_graph`). Host calls receive the sink via [`HostContext`]. The VM also reports
+/// direct object-field reads and accepted stores through [`ResourceKeyRef::ObjectField`].
 ///
 /// ## Semantics
 ///
@@ -520,6 +521,9 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
 ///   structured key, or an intern id managed by the embedder). Writes that should invalidate
 ///   previous reads must use the same `(op, key)` pair those reads recorded.
 ///
+/// - [`ResourceKeyRef::ObjectField`] identifies one field by host type, handle and field
+///   number. Use this key for host operations sharing state with direct field instructions.
+///
 /// - [`ResourceKeyRef::OpaqueHost`] is a conservative escape hatch for operations that depend on
 ///   (or mutate) host state but cannot (or choose not to) produce a more precise key.
 ///   Use it when the best you can say is “this call depends on *something* behind op X”.
@@ -550,6 +554,14 @@ pub enum ResourceKeyRef<'a> {
         op: SigHash,
         /// Opaque per-op key identifying the consulted state.
         key: u64,
+    },
+    /// A numbered field on one host object. The VM reports direct field instructions
+    /// automatically. Host calls accessing the same state should report this same key.
+    ObjectField {
+        /// Object identity, including the host type.
+        object: Obj,
+        /// Field number in this object's layout.
+        field: u32,
     },
     /// Conservative dependency for opaque host operations.
     OpaqueHost {
@@ -977,8 +989,9 @@ pub trait Host {
     /// VM checks that it has the destination register's type, host type included, and traps
     /// with [`Trap::TypeMismatch`] otherwise.
     ///
-    /// No resource access is recorded, so a host whose fields an access sink must see answers
-    /// them through host calls instead. Recordings capture each answer and replay delivers it
+    /// An attached access sink receives a [`ResourceKeyRef::ObjectField`] read. If fields
+    /// alias or depend on other state, use host calls to report those dependencies too.
+    /// Recordings capture each answer and replay delivers it
     /// again, so replay does not need the host. A host that wraps another should forward this.
     ///
     /// `None` makes `obj.field` trap with [`Trap::NoObjectField`]: the compiler that emitted
@@ -1003,7 +1016,9 @@ pub trait Host {
     /// of fuel and no host call, even in a turn that yields host calls. It is the host's own
     /// store, and does whatever the host does when it stores into an object: a host that logs
     /// stores to undo them, or tells a collector about them, does so here too, exactly as it
-    /// would for a store a host call made. No resource access is recorded, as for reads.
+    /// would for a store a host call made. A successful store reports a
+    /// [`ResourceKeyRef::ObjectField`] write to an attached access sink, even if a later
+    /// instruction traps.
     ///
     /// Recordings capture each store with its value and answer, and replay checks that the
     /// guest stores the same value in the same field and answers it again without the host.

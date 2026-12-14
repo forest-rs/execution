@@ -484,3 +484,64 @@ fn replay_compares_float_fields_by_their_bits() {
         );
     }
 }
+
+#[test]
+fn field_accesses_survive_a_later_trap_and_exclude_refused_stores() {
+    use execution_tape::host::{AccessSink, ResourceKeyRef};
+
+    #[derive(Default)]
+    struct FieldsAccess {
+        reads: Vec<(Obj, u32)>,
+        writes: Vec<(Obj, u32)>,
+    }
+    impl AccessSink for FieldsAccess {
+        fn read(&mut self, key: ResourceKeyRef<'_>) {
+            let ResourceKeyRef::ObjectField { object, field } = key else {
+                panic!("field read")
+            };
+            self.reads.push((object, field));
+        }
+        fn write(&mut self, key: ResourceKeyRef<'_>) {
+            let ResourceKeyRef::ObjectField { object, field } = key else {
+                panic!("field write")
+            };
+            self.writes.push((object, field));
+        }
+    }
+    let mut builder = ProgramBuilder::new();
+    let entry = builder
+        .declare_function(FunctionSig {
+            arg_types: vec![ValueType::Obj(POINTS)],
+            ret_types: vec![],
+        })
+        .unwrap();
+    let mut body = builder.function_asm(entry).unwrap();
+    let n = body.alloc_register(ValueType::I64);
+    body.obj_field(n, Reg(1), 0)
+        .obj_set_field(Reg(1), 1, Reg(1))
+        .obj_set_field(Reg(1), 0, Reg(1))
+        .ret(Reg::EFFECT, &[]);
+    builder.define_function(entry, body).unwrap();
+
+    let mut vm = Vm::new(Points::with(2), Limits::default());
+    let unit = vm
+        .install(Arc::new(builder.build_verified().unwrap()))
+        .unwrap();
+    let Value::Obj(obj) = point(1) else {
+        unreachable!()
+    };
+    let mut accesses = FieldsAccess::default();
+    let err = vm
+        .run_into(
+            FuncRef::new(unit, entry),
+            &[Value::Obj(obj)],
+            &mut vec![],
+            TraceMask::NONE,
+            None,
+            Some(&mut accesses),
+        )
+        .unwrap_err();
+    assert!(matches!(err.trap, Trap::NoObjectField { field: 0, .. }));
+    assert_eq!(accesses.reads, [(obj, 0)]);
+    assert_eq!(accesses.writes, [(obj, 1)]);
+}

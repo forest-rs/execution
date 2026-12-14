@@ -60,14 +60,14 @@ impl<'a, V> NodeAccess<'a, V> {
     pub const fn attempt(&self) -> u64 {
         self.attempt
     }
-    fn read(&mut self, key: ResourceKey) {
+    pub(crate) fn read(&mut self, key: ResourceKey) {
         let id = self.dirty.intern(key.clone());
         self.read_ids.push(id);
         if let Some(log) = &mut self.log {
             log.push(Access::Read(key));
         }
     }
-    fn write(&mut self, key: ResourceKey) {
+    pub(crate) fn write(&mut self, key: ResourceKey) {
         let id = self.dirty.intern(key.clone());
         self.dirty.mark_dirty(id);
         self.write_ids.push(id);

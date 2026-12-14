@@ -155,6 +155,11 @@ fn fmt_key(g: &TaxGraph, key: &ResourceKey) -> String {
             format!("NodeOutput({label}:{output})")
         }
         ResourceKey::HostState { op, key } => format!("HostState(op={}, key={key})", op.as_u64()),
+        ResourceKey::ObjectField {
+            host_type,
+            handle,
+            field,
+        } => format!("ObjectField({host_type}, {handle}, {field})"),
         ResourceKey::OpaqueHost(op) => format!("OpaqueHost(op={})", op.as_u64()),
     }
 }

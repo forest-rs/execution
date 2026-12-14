@@ -101,6 +101,16 @@ pub enum ResourceKey {
         /// Opaque per-op key identifying the consulted state.
         key: u64,
     },
+    /// A numbered field on one host object. A write invalidates readers of this
+    /// exact type, handle and field combination.
+    ObjectField {
+        /// Host-defined type identifier.
+        host_type: u64,
+        /// Host-defined instance handle.
+        handle: u64,
+        /// Field number in the object's layout.
+        field: u32,
+    },
     /// Conservative dependency for opaque host operations.
     ///
     /// This is a conservative escape hatch for operations that depend on (or mutate) host state

@@ -288,7 +288,9 @@ reads, reset toggles, dependency inspection, and bitwise checks against a fresh 
 
 With the `tape` feature, [`TapeExecutor`] runs verified `execution_tape` programs as nodes.
 Host calls record dependency keys through `execution_tape::host::AccessSink`, and those keys
-are translated into graph [`ResourceKey`]s.
+are translated into graph [`ResourceKey`]s. Direct field reads and successful stores
+automatically use [`ResourceKey::ObjectField`]. Invalidate that same key when mutating
+a field outside the VM. Aliases and additional host effects require explicit reporting.
 
 Tape edges carry [`TapeValue`], which owns its immutable result storage. Clone a cached
 output to retain it across edits or removal; it remains readable after the executor drops.

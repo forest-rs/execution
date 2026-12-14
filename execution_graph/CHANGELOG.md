@@ -36,6 +36,9 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- Direct tape object-field reads and accepted writes now participate in graph invalidation.
+  Update exhaustive `ResourceKey` matches for `ObjectField { host_type, handle, field }`.
+  Use the same key to invalidate a field changed outside the VM.
 - Published functions and closures retain the program of their defining unit, including
   references inside aggregates. Separate results can have different owners. Handle
   `TapeError::MixedUnits` in exhaustive matches and split values containing code from
