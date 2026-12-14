@@ -48,8 +48,8 @@ impl HostOpId {
 ///
 /// ## Relationship to `execution_tape`
 ///
-/// Host calls in `execution_tape` can record accesses via [`execution_tape::host::AccessSink`],
-/// using borrowed keys ([`execution_tape::host::ResourceKeyRef`]).
+/// Host calls in `execution_tape` can record accesses via `execution_tape::host::AccessSink`,
+/// using borrowed keys (`execution_tape::host::ResourceKeyRef`).
 ///
 /// `execution_graph` converts those borrowed keys into this owned [`ResourceKey`] so it can store
 /// them in an [`AccessLog`] and in dirty-tracking structures. This type also includes

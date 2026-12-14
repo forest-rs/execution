@@ -9,7 +9,7 @@
 //!
 //! Two executors ship with this crate:
 //! - [`FnExecutor`](crate::FnExecutor) runs native Rust closures.
-//! - [`TapeExecutor`](crate::TapeExecutor) runs verified `execution_tape` programs (behind the
+//! - `TapeExecutor` runs verified `execution_tape` programs (behind the
 //!   `tape` feature).
 //!
 //! An embedder that needs both kinds of node in one graph writes an executor whose node type is an

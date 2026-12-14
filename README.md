@@ -24,11 +24,11 @@ Crates:
 Docs:
 
 - `docs/overview.md`: design notes for the tape VM and host boundary.
-- `docs/v1_spec.md`: current bytecode and execution specification (wire 0.5).
+- `docs/v1_spec.md`: current bytecode and execution specification (wire 0.6).
 - `execution_tape/README.md`: crate overview and quick start.
 - `execution_graph/README.md`: graph model, dependency keys, and demo.
 
-The workspace MSRV is Rust 1.88.
+The published crates support Rust 1.88. Building the full workspace, including the JIT, requires Rust 1.97 or later.
 
 ## Versions and compatibility
 
