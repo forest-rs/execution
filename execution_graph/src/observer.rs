@@ -19,7 +19,8 @@ pub enum StepControl {
     /// Halt the run cleanly before starting the next scheduled node.
     ///
     /// Unexecuted nodes stay pending. If a reader discovered a dynamic dependency,
-    /// repeating the query can spend the next step on the producer. Edits discard
+    /// repeating the query can spend the next step on the producer, even after
+    /// querying independent targets. Graph edits and reported host writes discard
     /// outstanding requests so the reader can discover its new dependencies.
     Pause,
 }

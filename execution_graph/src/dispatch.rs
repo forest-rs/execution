@@ -74,7 +74,11 @@ impl<X: Executor> Dispatcher<X> for InlineDispatcher {
 #[derive(Clone)]
 enum Work {
     Run(NodeId),
-    Resume(NodeId, Vec<NodeId>),
+    Resume {
+        reader: NodeId,
+        producers: Vec<NodeId>,
+        requested_at: u64,
+    },
 }
 
 fn count_remaining_nodes<X: Executor>(
@@ -92,7 +96,7 @@ fn count_remaining_nodes<X: Executor>(
     remaining.insert(current);
     for frame in work {
         let node = match frame {
-            Work::Run(node) | Work::Resume(node, _) => *node,
+            Work::Run(node) | Work::Resume { reader: node, .. } => *node,
         };
         if !blocked.contains(&node)
             && (!expanded || graph.node_status(node) != Some(crate::NodeStatus::Current))
@@ -172,7 +176,11 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                     }
                     node
                 }
-                Work::Resume(node, producers) => {
+                Work::Resume {
+                    reader: node,
+                    producers,
+                    ..
+                } => {
                     let completed = active.pop();
                     debug_assert_eq!(
                         completed,
@@ -212,15 +220,26 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                     // Only unresolved readers need to survive. The dirty graph already
                     // retains every unexecuted node, including the one we paused before.
                     for frame in work.drain(..) {
-                        if let Work::Resume(reader, producers) = frame {
+                        if let Work::Resume {
+                            reader,
+                            producers,
+                            requested_at,
+                        } = frame
+                            && requested_at >= graph.last_external_change()
+                        {
                             paused_reads.insert(reader, producers);
                         }
                     }
-                    graph.paused_reads = core::mem::take(&mut paused_reads);
                     break;
                 }
                 let before = graph.execution_attempts();
+                let revision = graph.revision();
                 let step = graph.execute_scheduled_node(node, observer);
+                // Unpublished reads have no committed edges to invalidate. A host
+                // write can change the choice of producer even if this step fails.
+                if graph.last_external_change() > revision {
+                    paused_reads.clear();
+                }
                 summary.execution_attempts +=
                     usize::try_from(graph.execution_attempts() - before).unwrap();
                 if matches!(step, Ok(NodeStep::Pending(_))) {
@@ -238,7 +257,11 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                     expanded = true;
                     active.push(node);
                     active_set.insert(node);
-                    work.push(Work::Resume(node, producers.clone()));
+                    work.push(Work::Resume {
+                        reader: node,
+                        producers: producers.clone(),
+                        requested_at: graph.revision(),
+                    });
                     // Append in reverse so requests and their dependency plans run in order.
                     for producer in producers.into_iter().rev() {
                         let mut required =
@@ -318,6 +341,8 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
         }
         Ok(())
     })();
+    // A scoped query only consumes requests for readers it actually visited.
+    graph.paused_reads = paused_reads;
     graph.cancel_changed_tasks();
     graph.reclaim_schedule_buffer(to_run);
     summary.task_polls = usize::try_from(graph.task_polls() - initial_polls).unwrap();
