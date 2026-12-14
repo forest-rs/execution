@@ -137,7 +137,7 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
     // Re-plan outstanding producer requests only when this query actually demands
     // their reader. Rebuilding the plan keeps report detail, cycles and freshness
     // checks identical to those for a newly discovered read.
-    let mut paused_reads = core::mem::take(&mut graph.paused_reads);
+    let mut pending_requests = core::mem::take(&mut graph.pending_requests);
     let mut expanded = false;
     // Keep the ordinary schedule in its reusable buffer. Extra stack space is needed only
     // after a dynamic read asks for producers not already current.
@@ -179,7 +179,7 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                 Work::Resume {
                     reader: node,
                     producers,
-                    ..
+                    requested_at,
                 } => {
                     let completed = active.pop();
                     debug_assert_eq!(
@@ -189,6 +189,11 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                     );
                     active_set.remove(&node);
                     if producers.iter().any(|producer| blocked.contains(producer)) {
+                        // A waiting producer can span many queries. Keep the chain
+                        // inspectable without committing a suspended reader's edges.
+                        if requested_at >= graph.last_external_change() {
+                            pending_requests.insert(node, producers);
+                        }
                         blocked.insert(node);
                         summary.blocked_nodes += 1;
                         if reporting {
@@ -200,7 +205,7 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                     node
                 }
             };
-            let step = if let Some(producers) = paused_reads.remove(&node) {
+            let step = if let Some(producers) = pending_requests.remove(&node) {
                 // Discovering these producers already spent a step in a previous frame.
                 Ok(NodeStep::Pending(producers))
             } else {
@@ -227,7 +232,7 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                         } = frame
                             && requested_at >= graph.last_external_change()
                         {
-                            paused_reads.insert(reader, producers);
+                            pending_requests.insert(reader, producers);
                         }
                     }
                     break;
@@ -238,7 +243,7 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
                 // Unpublished reads have no committed edges to invalidate. A host
                 // write can change the choice of producer even if this step fails.
                 if graph.last_external_change() > revision {
-                    paused_reads.clear();
+                    pending_requests.clear();
                 }
                 summary.execution_attempts +=
                     usize::try_from(graph.execution_attempts() - before).unwrap();
@@ -342,7 +347,7 @@ fn run<X: Executor, O: GraphObserver<X::Value, X::Error> + ?Sized>(
         Ok(())
     })();
     // A scoped query only consumes requests for readers it actually visited.
-    graph.paused_reads = paused_reads;
+    graph.pending_requests = pending_requests;
     graph.cancel_changed_tasks();
     graph.reclaim_schedule_buffer(to_run);
     summary.task_polls = usize::try_from(graph.task_polls() - initial_polls).unwrap();

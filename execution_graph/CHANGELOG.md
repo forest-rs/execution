@@ -22,7 +22,9 @@ This release has an [MSRV][] of 1.88.
   `GraphError::NodeTaskActive` and `NodeStatus::Blocked` in exhaustive matches.
 - Observe execution through `GraphObserver`, including previous and newly committed outputs.
   Return `StepControl::Pause` to stop before the next step. Repeating a query with a
-  one-step budget can advance through nested dynamic reads.
+  one-step budget can advance through nested dynamic reads, even with independent
+  queries between steps. Use `node_blockers` to find deferred tasks holding up a
+  dynamic reader before its first publication.
 
 - Own deferred node continuations through `NodeTask`, `NodeOutcome::Deferred` and
   `FnNode::deferred`. Independent work progresses while consumers wait. Provisional reads

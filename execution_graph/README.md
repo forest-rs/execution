@@ -173,7 +173,9 @@ Graph edits and reported host writes discard outstanding requests because the
 reader may now choose different producers. Its last publication stays intact.
 
 [`ExecutionGraph::explain_pending`] and [`ExecutionGraph::node_blockers`] help diagnose
-pending work. [`ExecutionGraph::task_provisional_outputs`] exposes previews without
+pending work. When a dynamic read waits on a deferred task, `node_blockers` follows
+the request to that task even before the reader publishes its first output.
+[`ExecutionGraph::task_provisional_outputs`] exposes previews without
 publishing them to readers. [`ExecutionGraph::evict_node_outputs`] gives the embedding
 ownership of a cached result and schedules recomputation on future demand.
 
