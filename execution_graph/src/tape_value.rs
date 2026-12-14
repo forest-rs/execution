@@ -13,6 +13,7 @@ use execution_tape::aggregates::{AggError, AggHeap, AggRemap, ValueSnapshot};
 use execution_tape::callable::{Callable, CallableError};
 use execution_tape::value::{AggHandle, AggType, FuncRef, ShapeId, UnitId, Value};
 use execution_tape::verifier::VerifiedProgram;
+use execution_tape::vm::{Units, Vm};
 
 use crate::TapeError;
 
@@ -81,8 +82,7 @@ enum Repr {
 struct Bundle {
     snapshot: ValueSnapshot,
     origins: Origins,
-    program: Option<Arc<VerifiedProgram>>,
-    local: Vec<bool>,
+    programs: Vec<Option<Arc<VerifiedProgram>>>,
 }
 
 // Tokens identify original immutable nodes across copies made at invocation boundaries. They
@@ -162,43 +162,51 @@ impl TapeValue {
     /// struct or array IDs, including IDs nested inside tuples. `None` admits portable roots
     /// only. Supplying a program declares how the snapshot's scoped IDs are interpreted; it
     /// does not translate IDs from another program. Sharing within the snapshot is preserved.
+    /// All callable references in the snapshot must come from one unit, including those
+    /// reachable through captured environments. Otherwise this returns [`TapeError::MixedUnits`].
     /// Shared roots retain the whole snapshot bundle, so choose retention groups deliberately.
     pub fn from_snapshot(
         snapshot: ValueSnapshot,
         program: Option<Arc<VerifiedProgram>>,
     ) -> Result<Vec<Self>, TapeError> {
         let origins = Origins::fresh(snapshot.aggregates().len_u32());
-        Self::adopt(snapshot, program, origins)
+        Self::adopt(snapshot, program.as_ref(), None, origins)
     }
 
     fn adopt(
         snapshot: ValueSnapshot,
-        program: Option<Arc<VerifiedProgram>>,
+        program: Option<&Arc<VerifiedProgram>>,
+        units: Option<Units<'_>>,
         origins: Origins,
     ) -> Result<Vec<Self>, TapeError> {
         let mut memo = BTreeMap::new();
-        let local: Vec<_> = snapshot
-            .values()
-            .iter()
-            .map(|value| is_local(value, snapshot.aggregates(), &mut memo))
-            .collect::<Result<_, _>>()
-            .map_err(TapeError::Aggregate)?;
-        if program.is_none()
-            && let Some(root) = local.iter().position(|&local| local)
-        {
-            return Err(TapeError::MissingProgram { root });
+        let mut declared = Scope::Portable;
+        let mut programs = Vec::with_capacity(snapshot.values().len());
+        for (root, value) in snapshot.values().iter().enumerate() {
+            let scope = value_scope(value, snapshot.aggregates(), &mut memo)?;
+            // An explicit snapshot supplies one owner for every root. A VM publication
+            // can resolve different roots independently through its installed units.
+            if units.is_none() {
+                declared = declared.merge(scope)?;
+            }
+            let owner = match scope {
+                Scope::Portable => None,
+                Scope::Shaped => Some(program.ok_or(TapeError::MissingProgram { root })?),
+                Scope::Code(unit) => Some(
+                    match units {
+                        Some(units) => units.program(unit),
+                        None => program,
+                    }
+                    .ok_or(TapeError::MissingProgram { root })?,
+                ),
+            };
+            programs.push(owner.cloned());
         }
-        let program = if local.iter().any(|&local| local) {
-            program
-        } else {
-            None
-        };
         let count = snapshot.values().len();
         let bundle = Arc::new(Bundle {
             snapshot,
             origins,
-            program,
-            local,
+            programs,
         });
         Ok((0..count)
             .map(|index| match &bundle.snapshot.values()[index] {
@@ -212,7 +220,9 @@ impl TapeValue {
                     repr: Repr::Program {
                         value: bundle.snapshot.values()[index].clone(),
                         program: Arc::clone(
-                            bundle.program.as_ref().expect("scoped value has program"),
+                            bundle.programs[index]
+                                .as_ref()
+                                .expect("scoped value has program"),
                         ),
                     },
                 },
@@ -278,9 +288,9 @@ impl TapeValue {
                 TapeValueDomain::Unowned
             }
             Repr::Program { program, .. } => TapeValueDomain::Program(program),
-            Repr::Shared { bundle, index } if bundle.local[*index] => {
-                TapeValueDomain::Program(bundle.program.as_ref().expect("scoped value has program"))
-            }
+            Repr::Shared { bundle, index } => bundle.programs[*index]
+                .as_ref()
+                .map_or(TapeValueDomain::Portable, TapeValueDomain::Program),
             _ => TapeValueDomain::Portable,
         }
     }
@@ -309,39 +319,41 @@ impl TapeValue {
         Ok(())
     }
 
-    pub(crate) fn plain_result(value: Value, program: &Arc<VerifiedProgram>) -> Self {
-        match value {
-            Value::Func(_) => Self {
-                repr: Repr::Program {
-                    value,
-                    program: Arc::clone(program),
-                },
-            },
-            value => value.into(),
-        }
-    }
-
     pub(crate) fn publish(
-        heap: AggHeap,
-        values: Vec<Value>,
-        program: Arc<VerifiedProgram>,
-        origins: Origins,
+        vm: &mut Vm<impl execution_tape::host::Host>,
+        values: impl Iterator<Item = Value>,
+        program: &Arc<VerifiedProgram>,
+        origins: &mut Origins,
         outputs: &mut Vec<Self>,
     ) -> Result<(), TapeError> {
         let mut shared = Vec::new();
         let mut positions = Vec::new();
-        for value in values {
-            if matches!(value, Value::Agg(_) | Value::Closure(_)) {
-                positions.push(outputs.len());
-                outputs.push(Value::Unit.into());
-                shared.push(value);
-            } else {
-                outputs.push(Self::plain_result(value, &program));
+        for (root, value) in values.enumerate() {
+            match value {
+                Value::Agg(_) | Value::Closure(_) => {
+                    positions.push(outputs.len());
+                    outputs.push(Value::Unit.into());
+                    shared.push(value);
+                }
+                Value::Func(function) => {
+                    let owner = vm
+                        .units()
+                        .program(function.unit)
+                        .ok_or(TapeError::MissingProgram { root })?;
+                    outputs.push(Self {
+                        repr: Repr::Program {
+                            value,
+                            program: Arc::clone(owner),
+                        },
+                    });
+                }
+                _ => outputs.push(value.into()),
             }
         }
         if shared.is_empty() {
             return Ok(());
         }
+        let heap = vm.aggregates_mut().take_nodes();
         // Origins index nodes by handle from zero. The executor clears its heap before every
         // run and never collects it, so the window starts at zero and handles run to its end.
         debug_assert_eq!(
@@ -351,7 +363,12 @@ impl TapeValue {
         );
         let len = heap.handle_end();
         let (snapshot, remap) = heap.into_snapshot(shared).map_err(TapeError::Aggregate)?;
-        let owned = Self::adopt(snapshot, Some(program), origins.finish(len, &remap))?;
+        let owned = Self::adopt(
+            snapshot,
+            Some(program),
+            Some(vm.units()),
+            core::mem::take(origins).finish(len, &remap),
+        )?;
         for (position, value) in positions.into_iter().zip(owned) {
             outputs[position] = value;
         }
@@ -463,50 +480,79 @@ impl Shape {
     }
 }
 
-fn is_local(
+// A shaped value keeps the existing program-domain restriction. Any executable
+// reference, including one inside a closure environment, determines its actual owner.
+#[derive(Clone, Copy)]
+enum Scope {
+    Portable,
+    Shaped,
+    Code(UnitId),
+}
+
+impl Scope {
+    fn merge(self, other: Self) -> Result<Self, TapeError> {
+        match (self, other) {
+            (Self::Code(first), Self::Code(other)) if first != other => {
+                Err(TapeError::MixedUnits { first, other })
+            }
+            (code @ Self::Code(_), _) | (_, code @ Self::Code(_)) => Ok(code),
+            (Self::Shaped, _) | (_, Self::Shaped) => Ok(Self::Shaped),
+            _ => Ok(Self::Portable),
+        }
+    }
+
+    fn of(value: &Value, memo: &BTreeMap<u32, Self>) -> Result<Self, TapeError> {
+        match value {
+            Value::Func(function) => Ok(Self::Code(function.unit)),
+            Value::Closure(closure) => Self::Code(closure.func.unit).merge(memo[&closure.env.0]),
+            Value::Agg(handle) => Ok(memo[&handle.0]),
+            _ => Ok(Self::Portable),
+        }
+    }
+}
+
+fn value_scope(
     value: &Value,
     heap: &AggHeap,
-    memo: &mut BTreeMap<u32, bool>,
-) -> Result<bool, AggError> {
-    match value {
-        Value::Func(_) | Value::Closure(_) => return Ok(true),
-        Value::Agg(_) => {}
-        _ => return Ok(false),
-    }
-    let root = aggregate(value).expect("aggregate value");
-    if let Some(&local) = memo.get(&root.0) {
-        return Ok(local);
-    }
+    memo: &mut BTreeMap<u32, Scope>,
+) -> Result<Scope, TapeError> {
+    let Some(root) = aggregate(value) else {
+        return Scope::of(value, memo);
+    };
+    // Snapshot handles need not be in dependency order. Visit children first without
+    // recursing on the native stack, sharing the result across all roots.
     let mut pending = vec![(root, false)];
     while let Some((handle, visited)) = pending.pop() {
         if memo.contains_key(&handle.0) {
             continue;
         }
-        let shape = Shape::read(heap, handle)?;
-        if !matches!(shape, Shape::Tuple(_)) {
-            memo.insert(handle.0, true);
-            continue;
-        }
+        let shape = Shape::read(heap, handle).map_err(TapeError::Aggregate)?;
         if !visited {
             pending.push((handle, true));
             for index in 0..shape.len() {
-                if let Value::Agg(child) = shape.element(heap, handle, index)? {
-                    pending.push((*child, false));
+                if let Some(child) = aggregate(
+                    shape
+                        .element(heap, handle, index)
+                        .map_err(TapeError::Aggregate)?,
+                ) {
+                    pending.push((child, false));
                 }
             }
         } else {
-            let mut local = false;
+            let mut scope = match shape {
+                Shape::Tuple(_) => Scope::Portable,
+                _ => Scope::Shaped,
+            };
             for index in 0..shape.len() {
-                local |= match shape.element(heap, handle, index)? {
-                    Value::Func(_) | Value::Closure(_) => true,
-                    Value::Agg(child) => memo[&child.0],
-                    _ => false,
-                };
+                let field = shape
+                    .element(heap, handle, index)
+                    .map_err(TapeError::Aggregate)?;
+                scope = scope.merge(Scope::of(field, memo)?)?;
             }
-            memo.insert(handle.0, local);
+            memo.insert(handle.0, scope);
         }
     }
-    Ok(memo[&root.0])
+    Scope::of(value, memo)
 }
 
 /// One invocation's identity-preserving bridge into ordinary VM storage.

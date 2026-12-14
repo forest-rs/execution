@@ -36,6 +36,12 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- Published functions and closures retain the program of their defining unit, including
+  references inside aggregates. Separate results can have different owners. Handle
+  `TapeError::MixedUnits` in exhaustive matches and split values containing code from
+  multiple units into separate results. When using `TapeValue::from_snapshot`, supply
+  separate snapshots for different units.
+
 - `TapeExecutor` installs each distinct node program in its VM on first execution and keeps that
   unit for the executor's lifetime, following `execution_tape`'s installed-unit entry. Installation
   failure reports the new `TapeError::Install`. Migration: handle `TapeError::Install` in

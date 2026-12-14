@@ -45,6 +45,13 @@ pub enum TapeError {
         /// Root index in the retained snapshot.
         root: usize,
     },
+    /// One output or explicitly single-program snapshot holds code from multiple units.
+    MixedUnits {
+        /// First defining unit.
+        first: UnitId,
+        /// Incompatible defining unit.
+        other: UnitId,
+    },
     /// A raw input handle has no ownership or program domain.
     UnownedInput {
         /// Positional node input.
@@ -90,6 +97,10 @@ impl fmt::Display for TapeError {
             Self::MissingProgram { root } => write!(
                 f,
                 "snapshot root {root} contains program-local IDs; supply its original prepared program"
+            ),
+            Self::MixedUnits { first, other } => write!(
+                f,
+                "a tape value cannot retain code from both unit {first} and unit {other}"
             ),
             Self::UnownedInput { input } => write!(
                 f,
@@ -428,7 +439,11 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
             entry: node.entry,
         };
         let mut capture = self.observer.begin(invocation);
+        let start = outputs.len();
         let result = self.execute_owned(node, unit, outputs, access, capture.as_mut());
+        if result.is_err() {
+            outputs.truncate(start);
+        }
         if let Some(capture) = capture {
             self.observer
                 .finish(invocation, capture, result.as_ref().copied());
@@ -479,23 +494,13 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
             });
         }
 
-        if !self
-            .results
-            .iter()
-            .any(|value| matches!(value, Value::Agg(_) | Value::Closure(_)))
-        {
-            outputs.extend(
-                self.results
-                    .drain(..)
-                    .map(|value| TapeValue::plain_result(value, &node.program)),
-            );
-            return Ok(());
-        }
-        let values = core::mem::take(&mut self.results);
-        let heap = self.vm.aggregates_mut().take_nodes();
-        let origins = core::mem::take(&mut self.importer.origins);
-        TapeValue::publish(heap, values, Arc::clone(&node.program), origins, outputs)?;
-        Ok(())
+        TapeValue::publish(
+            &mut self.vm,
+            self.results.drain(..),
+            &node.program,
+            &mut self.importer.origins,
+            outputs,
+        )
     }
 }
 
