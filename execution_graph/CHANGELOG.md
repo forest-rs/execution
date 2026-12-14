@@ -16,6 +16,14 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Inspect nodes, consumers, revisions and pending causes before execution. Demand several
+  targets together with `run_nodes`, evict cached outputs with `evict_node_outputs`, and
+  inspect progress and provisional outputs of a deferred task. Handle
+  `GraphError::NodeTaskActive` and `NodeStatus::Blocked` in exhaustive matches.
+- Observe execution through `GraphObserver`, including previous and newly committed outputs.
+  Return `StepControl::Pause` to stop before the next step. Repeating a query with a
+  one-step budget can advance through nested dynamic reads.
+
 - Own deferred node continuations through `NodeTask`, `NodeOutcome::Deferred` and
   `FnNode::deferred`. Independent work progresses while consumers wait. Provisional reads
   protect publication across edits; cancellation retires tentative results while published
@@ -27,6 +35,15 @@ This release has an [MSRV][] of 1.88.
   exact code and immutable captures for execution after graph edits or executor destruction. ([#211][] by [@waywardmonkeys][])
 
 ### Changed
+
+- Direct tape object-field reads and accepted writes now participate in graph invalidation.
+  Update exhaustive `ResourceKey` matches for `ObjectField { host_type, handle, field }`.
+  Use the same key to invalidate a field changed outside the VM.
+- Published functions and closures retain the program of their defining unit, including
+  references inside aggregates. Separate results can have different owners. Handle
+  `TapeError::MixedUnits` in exhaustive matches and split values containing code from
+  multiple units into separate results. When using `TapeValue::from_snapshot`, supply
+  separate snapshots for different units.
 
 - `TapeExecutor` installs each distinct node program in its VM on first execution and keeps that
   unit for the executor's lifetime, following `execution_tape`'s installed-unit entry. Installation

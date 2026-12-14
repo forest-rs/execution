@@ -2947,6 +2947,12 @@ impl<H: Host> Vm<H> {
                 } => {
                     let object = ctx.read_obj(base, *obj);
                     let value = self.host.object_field(object, *field);
+                    if let Some(sink) = access.as_deref_mut() {
+                        sink.read(crate::host::ResourceKeyRef::ObjectField {
+                            object,
+                            field: *field,
+                        });
+                    }
                     P::values(trace, program_ref, || ValueEvent::ObjectField {
                         location: TraceLocation {
                             unit: unit_id,
@@ -2980,6 +2986,12 @@ impl<H: Host> Vm<H> {
                     let object = ctx.read_obj(base, *obj);
                     let value = ctx.read_inline_value(base, *src);
                     let accepted = self.host.set_object_field(object, *field, value.clone());
+                    if accepted && let Some(sink) = access.as_deref_mut() {
+                        sink.write(crate::host::ResourceKeyRef::ObjectField {
+                            object,
+                            field: *field,
+                        });
+                    }
                     P::values(trace, program_ref, || ValueEvent::ObjectFieldSet {
                         location: TraceLocation {
                             unit: unit_id,

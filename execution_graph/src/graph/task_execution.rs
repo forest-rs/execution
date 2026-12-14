@@ -83,6 +83,7 @@ impl<X: Executor> ExecutionGraph<X> {
             .tasks
             .cancel(node, TaskCancelReason::Requested, &mut self.dirty);
         if cancelled {
+            self.paused_reads.clear();
             for &id in &n.output_ids {
                 self.dirty.mark_dirty(id);
             }

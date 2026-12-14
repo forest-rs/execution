@@ -367,6 +367,9 @@ pub struct ExecutionGraph<X: Executor> {
     collect_access: bool,
     execution_attempts: u64,
     tasks: Tasks<X::Value, X::Error>,
+    // Pending dynamic requests from a paused dispatch. These are scheduling hints,
+    // never committed edges. Edits can change even reads that have no key yet.
+    pub(crate) paused_reads: BTreeMap<NodeId, Vec<NodeId>>,
 }
 
 #[derive(Debug)]
@@ -447,6 +450,7 @@ impl<X: Executor> ExecutionGraph<X> {
             collect_access: false,
             execution_attempts: 0,
             tasks: Tasks::default(),
+            paused_reads: BTreeMap::new(),
         }
     }
 
@@ -464,6 +468,7 @@ impl<X: Executor> ExecutionGraph<X> {
     /// state.
     #[inline]
     pub fn executor_mut(&mut self) -> &mut X {
+        self.paused_reads.clear();
         &mut self.executor
     }
 
@@ -774,6 +779,7 @@ impl<X: Executor> ExecutionGraph<X> {
             }
         }
 
+        self.paused_reads.clear();
         // Intern output keys once at node creation time.
         let mut output_ids: Vec<DirtyKey> = Vec::with_capacity(output_names.len());
         for slot in 0..output_names.len() {
@@ -1151,6 +1157,7 @@ impl<X: Executor> ExecutionGraph<X> {
         }
         self.tasks
             .cancel(node, TaskCancelReason::Rebound, &mut self.dirty);
+        self.paused_reads.clear();
         self.nodes[index].inputs[slot] = binding;
         self.dirty.collect_unused();
         Ok(())
@@ -1175,6 +1182,7 @@ impl<X: Executor> ExecutionGraph<X> {
     /// together. Readers still use per-output equality for cutoff after that execution.
     #[inline]
     pub fn invalidate(&mut self, key: ResourceKey) {
+        self.paused_reads.clear();
         if let Some(id) = self.dirty.lookup(&key) {
             if let ResourceKey::NodeOutput { node, .. } = key {
                 self.tasks
@@ -1196,6 +1204,7 @@ impl<X: Executor> ExecutionGraph<X> {
     /// Unknown or unread resources require no work. Numeric input keys and named input keys
     /// occupy distinct namespaces; positional input IDs never act as external resource keys.
     pub fn invalidate_many(&mut self, keys: impl IntoIterator<Item = ResourceKey>) {
+        self.paused_reads.clear();
         let mut ids = Vec::new();
         for key in keys {
             if let Some(id) = self.dirty.lookup(&key) {
@@ -1240,6 +1249,7 @@ impl<X: Executor> ExecutionGraph<X> {
             self.tasks
                 .cancel(reader, TaskCancelReason::Removed, &mut self.dirty);
         }
+        self.paused_reads.clear();
         let n = self.nodes.remove(index).expect("validated node");
         for &id in &n.output_ids {
             self.dirty.mark_dirty(id);
@@ -1306,6 +1316,7 @@ impl<X: Executor> ExecutionGraph<X> {
         if n.outputs.values.is_empty() {
             return Ok(None);
         }
+        self.paused_reads.clear();
         let evicted = NodeOutputs {
             names: n.outputs.names.clone(),
             values: core::mem::take(&mut n.outputs.values),

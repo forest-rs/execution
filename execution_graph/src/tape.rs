@@ -45,6 +45,13 @@ pub enum TapeError {
         /// Root index in the retained snapshot.
         root: usize,
     },
+    /// One output or explicitly single-program snapshot holds code from multiple units.
+    MixedUnits {
+        /// First defining unit.
+        first: UnitId,
+        /// Incompatible defining unit.
+        other: UnitId,
+    },
     /// A raw input handle has no ownership or program domain.
     UnownedInput {
         /// Positional node input.
@@ -90,6 +97,10 @@ impl fmt::Display for TapeError {
             Self::MissingProgram { root } => write!(
                 f,
                 "snapshot root {root} contains program-local IDs; supply its original prepared program"
+            ),
+            Self::MixedUnits { first, other } => write!(
+                f,
+                "a tape value cannot retain code from both unit {first} and unit {other}"
             ),
             Self::UnownedInput { input } => write!(
                 f,
@@ -428,7 +439,11 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
             entry: node.entry,
         };
         let mut capture = self.observer.begin(invocation);
+        let start = outputs.len();
         let result = self.execute_owned(node, unit, outputs, access, capture.as_mut());
+        if result.is_err() {
+            outputs.truncate(start);
+        }
         if let Some(capture) = capture {
             self.observer
                 .finish(invocation, capture, result.as_ref().copied());
@@ -479,23 +494,13 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
             });
         }
 
-        if !self
-            .results
-            .iter()
-            .any(|value| matches!(value, Value::Agg(_) | Value::Closure(_)))
-        {
-            outputs.extend(
-                self.results
-                    .drain(..)
-                    .map(|value| TapeValue::plain_result(value, &node.program)),
-            );
-            return Ok(());
-        }
-        let values = core::mem::take(&mut self.results);
-        let heap = self.vm.aggregates_mut().take_nodes();
-        let origins = core::mem::take(&mut self.importer.origins);
-        TapeValue::publish(heap, values, Arc::clone(&node.program), origins, outputs)?;
-        Ok(())
+        TapeValue::publish(
+            &mut self.vm,
+            self.results.drain(..),
+            &node.program,
+            &mut self.importer.origins,
+            outputs,
+        )
     }
 }
 
@@ -543,6 +548,11 @@ impl From<ResourceKeyRef<'_>> for ResourceKey {
     fn from(key: ResourceKeyRef<'_>) -> Self {
         match key {
             ResourceKeyRef::Input(name) => Self::input(name),
+            ResourceKeyRef::ObjectField { object, field } => Self::ObjectField {
+                host_type: object.host_type.0,
+                handle: object.handle.0,
+                field,
+            },
             ResourceKeyRef::HostState { op, key } => Self::host_state(HostOpId::new(op.0), key),
             ResourceKeyRef::OpaqueHost { op } => Self::opaque_host(HostOpId::new(op.0)),
         }
@@ -867,30 +877,15 @@ struct TapeAccessSink<'a, 'b, V> {
 impl<V> AccessSink for TapeAccessSink<'_, '_, V> {
     fn read(&mut self, key: ResourceKeyRef<'_>) {
         self.counter.set(self.counter.get().saturating_add(1));
-        match key {
-            ResourceKeyRef::Input(name) => self.access.read_input(name),
-            ResourceKeyRef::HostState { op, key } => {
-                self.access.read_host_state(HostOpId::new(op.0), key);
-            }
-            ResourceKeyRef::OpaqueHost { op } => self.access.read_opaque_host(HostOpId::new(op.0)),
-        }
+        self.access.read(key.into());
     }
 
     fn write(&mut self, key: ResourceKeyRef<'_>) {
-        match key {
-            // Graph inputs are graph-owned: a host write to one is ignored rather than allowed to
-            // alias a node's input-binding dependency (which the self-write filter would then
-            // strip). It is not counted as a strict-deps access event either, because it reports
-            // nothing usable.
-            ResourceKeyRef::Input(_) => {}
-            ResourceKeyRef::HostState { op, key } => {
-                self.counter.set(self.counter.get().saturating_add(1));
-                self.access.write_host_state(HostOpId::new(op.0), key);
-            }
-            ResourceKeyRef::OpaqueHost { op } => {
-                self.counter.set(self.counter.get().saturating_add(1));
-                self.access.write_opaque_host(HostOpId::new(op.0));
-            }
+        // Graph inputs belong to the graph. Counting a host write to one would
+        // hide missing accesses and strip the binding's own read dependency.
+        if !matches!(key, ResourceKeyRef::Input(_)) {
+            self.counter.set(self.counter.get().saturating_add(1));
+            self.access.write(key.into());
         }
     }
 }

@@ -606,14 +606,17 @@ fn deep_shared_input_import_and_release_are_iterative() {
 #[test]
 fn scalar_payload_output_does_not_pin_unrelated_aggregate_storage() {
     let (program, _) = program(11);
-    let mut heap = AggHeap::new();
-    let root = heap.tuple_new(vec![Value::Bytes(vec![42; 65536])]).unwrap();
+    let mut vm = Vm::new(HostProbe::default(), Limits::default());
+    let root = vm
+        .aggregates_mut()
+        .tuple_new(vec![Value::Bytes(vec![42; 65536])])
+        .unwrap();
     let mut outputs = Vec::new();
     TapeValue::publish(
-        heap,
-        vec![Value::Agg(root), Value::Str("label".into())],
-        program,
-        Origins::default(),
+        &mut vm,
+        vec![Value::Agg(root), Value::Str("label".into())].into_iter(),
+        &program,
+        &mut Origins::default(),
         &mut outputs,
     )
     .unwrap();
@@ -840,4 +843,194 @@ fn returned_values<H: Host>(turn: execution_tape::vm::Turn<'_, H>) -> Vec<Value>
         Ok(execution_tape::vm::TurnOutcome::Returned(values)) => values,
         other => panic!("the computation did not return: {other:?}"),
     }
+}
+
+const FIELD_TYPE: execution_tape::program::HostTypeId = execution_tape::program::HostTypeId(22);
+
+#[derive(Default)]
+struct FieldHost(Option<Value>);
+
+impl Host for FieldHost {
+    fn call(
+        &mut self,
+        _: &str,
+        _: SigHash,
+        _: &[ValueRef<'_>],
+        _: &mut [Value],
+        _: HostContext<'_, '_>,
+    ) -> Result<u64, HostError> {
+        Err(HostError::Failed)
+    }
+    fn object_field(&self, _: execution_tape::value::Obj, _: u32) -> Option<Value> {
+        self.0.clone()
+    }
+    fn set_object_field(&mut self, _: execution_tape::value::Obj, _: u32, value: Value) -> bool {
+        self.0 = Some(value);
+        true
+    }
+}
+
+fn field_program(number: i64, store: bool, ty: ValueType) -> (Arc<VerifiedProgram>, FuncId) {
+    let mut b = ProgramBuilder::new();
+    let leaf = b
+        .declare_function(FunctionSig {
+            arg_types: vec![],
+            ret_types: vec![ValueType::I64],
+        })
+        .unwrap();
+    let entry = b
+        .declare_function(FunctionSig {
+            arg_types: vec![ValueType::Obj(FIELD_TYPE)],
+            ret_types: vec![ty],
+        })
+        .unwrap();
+    let mut a = b.function_asm(leaf).unwrap();
+    let n = a.alloc_register(ValueType::I64);
+    a.const_i64(n, number).ret(Reg::EFFECT, &[n]);
+    b.define_function(leaf, a).unwrap();
+    let mut a = b.function_asm(entry).unwrap();
+    let x = a.alloc_register(ty);
+    if store {
+        if ty == ValueType::Func {
+            a.const_func(x, leaf);
+        } else {
+            a.const_i64(x, number);
+        }
+        a.obj_set_field(Reg(1), 0, x);
+    } else {
+        a.obj_field(x, Reg(1), 0);
+    }
+    a.ret(Reg::EFFECT, &[x]);
+    b.define_function(entry, a).unwrap();
+    (Arc::new(b.build_verified().unwrap()), entry)
+}
+
+fn field_node(
+    graph: &mut ExecutionGraph<TapeExecutor<FieldHost>>,
+    (program, entry): (Arc<VerifiedProgram>, FuncId),
+) -> crate::NodeId {
+    let node = graph
+        .add_tape_node(program, entry, vec!["obj".into()])
+        .unwrap();
+    graph
+        .set_input_value(
+            node,
+            "obj",
+            Value::Obj(execution_tape::value::Obj {
+                host_type: FIELD_TYPE,
+                handle: execution_tape::value::ObjHandle(3),
+            })
+            .into(),
+        )
+        .unwrap();
+    node
+}
+
+#[test]
+fn field_function_keeps_its_defining_unit_across_graph_nodes() {
+    let mut graph = ExecutionGraph::new(TapeExecutor::new(FieldHost::default(), Limits::default()));
+    let (owner, entry) = field_program(11, true, ValueType::Func);
+    let writer = field_node(&mut graph, (owner.clone(), entry));
+    let reader = field_node(&mut graph, field_program(22, false, ValueType::Func));
+    graph.run_node(writer).unwrap();
+    graph.run_node(reader).unwrap();
+    let call = graph
+        .node_outputs(reader)
+        .unwrap()
+        .get("ret0")
+        .unwrap()
+        .retain_callable()
+        .unwrap();
+    drop(graph);
+    let mut vm = Vm::new(FieldHost::default(), Limits::default());
+    let unit = vm.install(call.program().clone()).unwrap();
+    let mut turn = vm
+        .start(call.at(unit), vec![], TurnOptions::default())
+        .unwrap();
+    turn.drive(u64::MAX).unwrap();
+    assert_eq!(returned_values(turn), vec![Value::I64(11)]);
+    assert!(Arc::ptr_eq(call.program(), &owner));
+}
+
+#[test]
+fn field_writes_invalidate_cached_graph_reads_even_without_host_calls() {
+    let mut executor = TapeExecutor::new(FieldHost(Some(Value::I64(11))), Limits::default());
+    executor.set_strict_deps(true);
+    let mut graph = ExecutionGraph::new(executor);
+    let reader = field_node(&mut graph, field_program(0, false, ValueType::I64));
+    let writer = field_node(&mut graph, field_program(22, true, ValueType::I64));
+    for (node, expected) in [(reader, 11), (writer, 22), (reader, 22)] {
+        graph.run_node(node).unwrap();
+        assert_eq!(
+            graph
+                .node_outputs(node)
+                .unwrap()
+                .get("ret0")
+                .unwrap()
+                .value(),
+            &Value::I64(expected)
+        );
+    }
+}
+
+#[test]
+fn nested_functions_resolve_per_root_and_retarget_on_import() {
+    let (a, _) = program(11);
+    let (b, _) = program(22);
+    let mut vm = Vm::new(HostProbe::default(), Limits::default());
+    let mut roots = Vec::new();
+    for owner in [&a, &b] {
+        let unit = vm.install(Arc::clone(owner)).unwrap();
+        let heap = vm.aggregates_mut();
+        let leaf = heap
+            .tuple_new(vec![Value::Func(FuncRef::new(unit, FuncId(0)))])
+            .unwrap();
+        roots.push(Value::Agg(heap.tuple_new(vec![Value::Agg(leaf)]).unwrap()));
+    }
+    let mut outputs = Vec::new();
+    TapeValue::publish(
+        &mut vm,
+        roots.into_iter(),
+        &b,
+        &mut Origins::default(),
+        &mut outputs,
+    )
+    .unwrap();
+    drop(vm);
+    for (output, owner) in outputs.iter().zip([a, b]) {
+        assert!(Arc::ptr_eq(output.program().unwrap(), &owner));
+        let mut heap = AggHeap::new();
+        let Value::Agg(wrapper) = Importer::default()
+            .import(output, UnitId(7), &mut heap)
+            .unwrap()
+        else {
+            panic!("tuple")
+        };
+        let Value::Agg(leaf) = heap.tuple_get(wrapper, 0).unwrap() else {
+            panic!("tuple")
+        };
+        assert_eq!(
+            heap.tuple_get(leaf, 0).unwrap(),
+            Value::Func(FuncRef::new(UnitId(7), FuncId(0)))
+        );
+    }
+}
+
+#[test]
+fn closure_cannot_reinterpret_a_capture_from_another_unit() {
+    let (owner, _) = program(11);
+    let mut heap = AggHeap::new();
+    let env = heap
+        .tuple_new(vec![Value::Func(FuncRef::new(UnitId(1), FuncId(0)))])
+        .unwrap();
+    let closure = Value::Closure(Closure {
+        func: FuncRef::new(UnitId(0), FuncId(0)),
+        env,
+    });
+    let wrapper = heap.tuple_new(vec![closure]).unwrap();
+    let snapshot = heap.snapshot(&[Value::Agg(wrapper)]).unwrap();
+    assert!(matches!(
+        TapeValue::from_snapshot(snapshot, Some(owner)),
+        Err(TapeError::MixedUnits { .. })
+    ));
 }
