@@ -18,7 +18,7 @@
 //!
 //! Two executors ship with the crate:
 //! - [`FnExecutor`] runs native Rust closures ([`FnNode`]).
-//! - [`TapeExecutor`] runs verified `execution_tape` programs ([`TapeNode`]); it is behind the
+//! - `TapeExecutor` runs verified `execution_tape` programs (`TapeNode`); it is behind the
 //!   default-on `tape` feature.
 //!
 //! An embedder that needs both kinds of node in one graph writes an executor whose node type is
@@ -183,7 +183,7 @@
 //!
 //! Whether an output changed is the executor's call, through [`Executor::values_equal`]. The
 //! default says "changed" for every output, so cutoff is opt-in: enable it with
-//! [`FnExecutor::with_value_eq`] or [`TapeExecutor::set_early_cutoff`]. Cutoff decisions are
+//! [`FnExecutor::with_value_eq`] or `TapeExecutor::set_early_cutoff`. Cutoff decisions are
 //! per output and across runs:
 //!
 //! - graph inputs and executor state that were invalidated count as changed;
@@ -284,19 +284,19 @@
 //!
 //! ## Tape programs
 //!
-//! With the `tape` feature, [`TapeExecutor`] runs verified `execution_tape` programs as nodes.
+//! With the `tape` feature, `TapeExecutor` runs verified `execution_tape` programs as nodes.
 //! Host calls record dependency keys through `execution_tape::host::AccessSink`, and those keys
 //! are translated into graph [`ResourceKey`]s. Direct field reads and successful stores
 //! automatically use [`ResourceKey::ObjectField`]. Invalidate that same key when mutating
 //! a field outside the VM. Aliases and additional host effects require explicit reporting.
 //!
-//! Tape edges carry [`TapeValue`], which owns its immutable result storage. Clone a cached
+//! Tape edges carry `TapeValue`, which owns its immutable result storage. Clone a cached
 //! output to retain it across edits or removal; it remains readable after the executor drops.
-//! Use [`TapeValue::value`] and [`TapeValue::aggregates`] for borrowed inspection. Native nodes
-//! can adopt portable tuple snapshots through [`TapeValue::from_snapshot`] without a program.
+//! Use `TapeValue::value` and `TapeValue::aggregates` for borrowed inspection. Native nodes
+//! can adopt portable tuple snapshots through `TapeValue::from_snapshot` without a program.
 //! Function, closure and nominal aggregate IDs require their exact original prepared program,
 //! including IDs nested inside tuples. Foreign and unowned IDs fail before VM or host execution.
-//! Use [`TapeValue::retain_callable`] to keep a published function/closure independently executable
+//! Use `TapeValue::retain_callable` to keep a published function/closure independently executable
 //! after its graph and executor disappear. It retains the exact code and copies reachable
 //! immutable captures. Each output can refer to code from one defining unit. Return code
 //! from different units in separate outputs to avoid `TapeError::MixedUnits`. Host object
@@ -309,9 +309,9 @@
 //! owners. Host-object tokens still require their host's own retention policy. Temporary payloads
 //! are cleared after attempts; reusable workspace capacity is distinct from published storage.
 //!
-//! [`TapeExecutor::with_observer`] installs a [`TapeObserver`] that selects individual invocations
-//! for any VM [`TraceSink`](execution_tape::trace::TraceSink), including recording or profiling.
-//! [`TapeInvocation`] correlates each selected body with its graph node and attempt. Observers
+//! `TapeExecutor::with_observer` installs a `TapeObserver` that selects individual invocations
+//! for any VM `execution_tape::trace::TraceSink`, including recording or profiling.
+//! `TapeInvocation` correlates each selected body with its graph node and attempt. Observers
 //! receive adapter completion before graph publication validation, so a successful recording
 //! does not prove that the graph committed the output. Cache hits produce no VM invocation.
 //!
@@ -372,7 +372,7 @@
 //! # fn main() {}
 //! ```
 //!
-//! [`TapeExecutor::set_strict_deps`] enables a debugging mode that rejects host calls which
+//! `TapeExecutor::set_strict_deps` enables a debugging mode that rejects host calls which
 //! record no access keys, so missing dependency reporting fails loudly instead of silently
 //! reusing stale results.
 //!
@@ -418,7 +418,7 @@
 //! - The built-in tape adapter still executes synchronously. A deferred custom executor can
 //!   own native work; this task boundary alone does not turn borrowed VM invocations into
 //!   independently owned continuations or choose an external scheduling policy.
-//! - The tape executor collapses VM traps to [`TapeError::Trap`] at the graph boundary rather
+//! - The tape executor collapses VM traps to `TapeError::Trap` at the graph boundary rather
 //!   than source-language diagnostics.
 
 #![no_std]
