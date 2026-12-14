@@ -556,11 +556,10 @@ fn edits_between_steps_discard_uncommitted_dynamic_requests() {
     assert_eq!(g.node_outputs(target).unwrap().get("out"), Some(&8));
 }
 
-#[test]
-fn a_paused_dynamic_read_can_wait_on_a_deferred_producer() {
+fn deferred_producer(waits: usize) -> FnNode<i64, Error> {
     use core::task::{Context, Poll};
     #[derive(Debug)]
-    struct Producer(bool);
+    struct Producer(usize);
     impl crate::NodeTask<i64, Error> for Producer {
         fn poll(
             &mut self,
@@ -568,32 +567,83 @@ fn a_paused_dynamic_read_can_wait_on_a_deferred_producer() {
             outputs: &mut Vec<i64>,
             _: &mut crate::NodeAccess<'_, i64>,
         ) -> Poll<Result<(), Error>> {
-            if core::mem::replace(&mut self.0, true) {
+            if self.0 == 0 {
                 outputs.push(3);
                 Poll::Ready(Ok(()))
             } else {
+                self.0 -= 1;
                 Poll::Pending
             }
         }
     }
+    FnNode::deferred(move |_, _| Ok(alloc::boxed::Box::new(Producer(waits))))
+}
+
+#[test]
+fn a_paused_dynamic_read_can_wait_on_a_deferred_producer() {
     let mut g = graph();
     let source = g
-        .add_node(
-            FnNode::deferred(|_, _| Ok(alloc::boxed::Box::new(Producer(false)))),
-            vec![],
-            vec!["out".into()],
-        )
+        .add_node(deferred_producer(1), vec![], vec!["out".into()])
         .unwrap();
     let target = g
         .add_node(reader(source), vec![], vec!["out".into()])
         .unwrap();
-    for _ in 0..5 {
+    for frame in 0..4 {
         let summary = g.run_nodes_observed(&[target], &mut OneStep(true)).unwrap();
         assert!(summary.execution_attempts <= 1);
+        if frame == 1 {
+            assert_eq!((summary.waiting_nodes, summary.blocked_nodes), (1, 1));
+            assert_eq!(g.node_status(target), Some(NodeStatus::Blocked));
+            assert_eq!(
+                g.node_blockers(target).unwrap().collect::<Vec<_>>(),
+                [source]
+            );
+            assert!(reads(&g, target).is_empty());
+        }
         if g.node_status(target) == Some(NodeStatus::Current) {
             break;
         }
     }
     assert_eq!(g.node_outputs(target).unwrap().get("out"), Some(&4));
     assert_eq!(g.node_attempt_count(source), Some(1));
+    assert_eq!(g.node_attempt_count(target), Some(2));
+    assert!(g.node_blockers(target).unwrap().next().is_none());
+}
+
+#[test]
+fn nested_dynamic_blockers_are_visible_until_cancellation() {
+    let mut g = graph();
+    let source = g
+        .add_node(deferred_producer(2), vec![], vec!["out".into()])
+        .unwrap();
+    let middle = g
+        .add_node(reader(source), vec![], vec!["out".into()])
+        .unwrap();
+    let target = g
+        .add_node(reader(middle), vec![], vec!["out".into()])
+        .unwrap();
+
+    for attempt in 1..=2 {
+        let report = g
+            .run_node_with_report(target, ReportDetailMask::FULL)
+            .unwrap();
+        assert_eq!(report.waiting, [source]);
+        assert_eq!(report.blocked, [middle, target]);
+        assert_eq!(report.task_polls, 1);
+        assert_eq!(report.suspended_attempts, if attempt == 1 { 2 } else { 0 });
+        for reader in [middle, target] {
+            assert_eq!(g.node_status(reader), Some(NodeStatus::Blocked));
+            assert_eq!(
+                g.node_blockers(reader).unwrap().collect::<Vec<_>>(),
+                [source]
+            );
+            assert_eq!(g.node_attempt_count(reader), Some(1));
+            assert!(reads(&g, reader).is_empty());
+        }
+    }
+    assert!(g.cancel_task(source).unwrap());
+    for reader in [middle, target] {
+        assert_eq!(g.node_status(reader), Some(NodeStatus::NeverRun));
+        assert!(g.node_blockers(reader).unwrap().next().is_none());
+    }
 }

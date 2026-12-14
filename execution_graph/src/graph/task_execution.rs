@@ -83,7 +83,7 @@ impl<X: Executor> ExecutionGraph<X> {
             .tasks
             .cancel(node, TaskCancelReason::Requested, &mut self.dirty);
         if cancelled {
-            self.paused_reads.clear();
+            self.pending_requests.clear();
             for &id in &n.output_ids {
                 self.dirty.mark_dirty(id);
             }
@@ -107,6 +107,7 @@ impl<X: Executor> ExecutionGraph<X> {
             .collect();
         changed.sort_unstable_by_key(|(node, _)| *node);
         for (node, key) in changed {
+            self.pending_requests.remove(&node);
             self.tasks
                 .cancel(node, TaskCancelReason::Changed(key), &mut self.dirty);
         }
