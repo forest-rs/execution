@@ -62,6 +62,7 @@ pub(crate) struct DirtyEngine {
     prospective: BTreeMap<DirtyKey, KeyRange>,
     pending: BTreeMap<DirtyKey, Pending>,
     revision: u64,
+    pub(crate) last_external_change: u64,
     free: Vec<DirtyKey>,
     unused: Vec<DirtyKey>,
     held: HashMap<DirtyKey, usize>,
@@ -222,6 +223,7 @@ impl DirtyEngine {
                 .forced = true;
         } else {
             self.change(id);
+            self.last_external_change = self.revision;
         }
         self.propagate(id, cause);
     }

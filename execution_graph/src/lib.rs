@@ -165,8 +165,9 @@
 //! [`GraphObserver`]. Return [`StepControl::Pause`] from [`GraphObserver::should_continue`]
 //! to stop before a scheduled step. Repeat the query to advance pending work. A dynamic
 //! reader can discover a producer in one frame and run that producer in the next, even
-//! with a one-step budget. Edits discard uncommitted requests and leave the last
-//! successful publication intact.
+//! with a one-step budget. Queries for independent targets preserve this progress.
+//! Graph edits and reported host writes discard outstanding requests because the
+//! reader may now choose different producers. Its last publication stays intact.
 //!
 //! [`ExecutionGraph::explain_pending`] and [`ExecutionGraph::node_blockers`] help diagnose
 //! pending work. [`ExecutionGraph::task_provisional_outputs`] exposes previews without

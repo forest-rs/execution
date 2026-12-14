@@ -613,6 +613,10 @@ impl<X: Executor> ExecutionGraph<X> {
         self.dirty.revision()
     }
 
+    pub(crate) fn last_external_change(&self) -> u64 {
+        self.dirty.last_external_change
+    }
+
     /// Returns the logical revision at which `node` was last published or verified by early
     /// cutoff.
     ///

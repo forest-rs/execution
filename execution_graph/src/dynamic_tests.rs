@@ -434,6 +434,96 @@ fn one_step_frames_finish_nested_dynamic_reads() {
 }
 
 #[test]
+fn unrelated_queries_do_not_restart_a_paused_reader() {
+    let mut g = graph();
+    let source = g.add_node(constant(4), vec![], vec!["out".into()]).unwrap();
+    let target = g
+        .add_node(reader(source), vec![], vec!["out".into()])
+        .unwrap();
+    let other = g.add_node(constant(9), vec![], vec!["out".into()]).unwrap();
+
+    assert!(
+        g.run_node_observed(target, &mut OneStep(true))
+            .unwrap()
+            .paused
+    );
+    assert_eq!(g.run_node(other).unwrap().executed_nodes, 1);
+    let report = g
+        .run_node_observed_with_report(target, ReportDetailMask::FULL, &mut OneStep(true))
+        .unwrap();
+    assert_eq!(report.suspended_attempts, 0);
+    assert_eq!(report.executed[0].node, source);
+    assert!(reads(&g, target).is_empty());
+    assert!(
+        !g.run_node_observed(target, &mut OneStep(true))
+            .unwrap()
+            .paused
+    );
+    assert_eq!(g.node_outputs(target).unwrap().get("out"), Some(&5));
+    assert_eq!(g.node_attempt_count(target), Some(2));
+}
+
+#[test]
+fn host_writes_before_another_pause_discard_old_requests() {
+    // Exercise requests on the dispatch stack and those saved for a different query.
+    for nested in [true, false] {
+        let mut g = graph();
+        let old = g.add_node(constant(4), vec![], vec!["out".into()]).unwrap();
+        let new = g.add_node(constant(8), vec![], vec!["out".into()]).unwrap();
+        let selected = Rc::new(Cell::new(old));
+        let choice = selected.clone();
+        let op = HostOpId::new(7);
+        let writer = g
+            .add_node(
+                FnNode::new(move |_, outputs, access| {
+                    selected.set(new);
+                    access.write_host_state(op, 1);
+                    outputs.push(0);
+                    Ok(())
+                }),
+                vec![],
+                vec!["out".into()],
+            )
+            .unwrap();
+        let target = g
+            .add_node(
+                FnNode::restartable(move |_, outputs, access| {
+                    // Request both producers before restarting. The first one
+                    // changes which producer the second read should demand.
+                    let ready = access.read_node_output(writer, OUT)?;
+                    access.read_host_state(op, 1);
+                    let (Some(_), Some(value)) =
+                        (ready, access.read_node_output(choice.get(), OUT)?)
+                    else {
+                        return Ok(NodeOutcome::Pending);
+                    };
+                    outputs.push(value);
+                    Ok(NodeOutcome::Complete)
+                }),
+                vec![],
+                vec!["out".into()],
+            )
+            .unwrap();
+        let extra = g.add_node(constant(3), vec![], vec!["out".into()]).unwrap();
+        assert!(
+            g.run_node_observed(target, &mut OneStep(true))
+                .unwrap()
+                .paused
+        );
+        let targets: &[NodeId] = if nested { &[target] } else { &[writer, extra] };
+        assert!(
+            g.run_nodes_observed(targets, &mut OneStep(true))
+                .unwrap()
+                .paused
+        );
+        assert_eq!(g.node_run_count(writer), Some(1));
+        g.run_node(target).unwrap();
+        assert_eq!(g.node_run_count(old), Some(0));
+        assert_eq!(g.node_outputs(target).unwrap().get("out"), Some(&8));
+    }
+}
+
+#[test]
 fn edits_between_steps_discard_uncommitted_dynamic_requests() {
     let mut g = graph();
     let old = g.add_node(constant(4), vec![], vec!["out".into()]).unwrap();
