@@ -255,6 +255,8 @@ likes, through `Host::object_field` and `Host::set_object_field`, for about 8–
 about 47 ns through a host import in the `object_state` bench. A field holds a scalar, a host
 object or a function reference. A store is the host's own, so a host that logs stores to undo
 them does so here too. Recordings keep each read and store, so replay needs no host.
+An attached access sink receives each lookup and successful store under the object's host
+type, handle and field number. Host calls touching the same field should use the same key.
 
 ### Computation globals
 `global.set` keeps a scalar, host object or function reference in one of a unit's globals for the rest of a

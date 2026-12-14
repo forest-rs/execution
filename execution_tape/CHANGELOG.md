@@ -755,6 +755,11 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- The VM reports `obj.field` reads and successful `obj.set_field` writes to an attached
+  access sink, including stores before a later trap. Migration for exhaustive matches on
+  `ResourceKeyRef` requires an `ObjectField { object, field }` arm. Use the same key for
+  host calls that touch that field.
+
 - Disassembly writes pcs in hexadecimal, at least four digits wide (`001c: f32.mul`,
   `jmp @001c`), as do source-map errors and the observatory's listings and code locations
   (`f0:001c`), rather than as six decimal digits. `program::Pc` implements `LowerHex` and

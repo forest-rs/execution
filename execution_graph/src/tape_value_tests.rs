@@ -953,6 +953,27 @@ fn field_function_keeps_its_defining_unit_across_graph_nodes() {
 }
 
 #[test]
+fn field_writes_invalidate_cached_graph_reads_even_without_host_calls() {
+    let mut executor = TapeExecutor::new(FieldHost(Some(Value::I64(11))), Limits::default());
+    executor.set_strict_deps(true);
+    let mut graph = ExecutionGraph::new(executor);
+    let reader = field_node(&mut graph, field_program(0, false, ValueType::I64));
+    let writer = field_node(&mut graph, field_program(22, true, ValueType::I64));
+    for (node, expected) in [(reader, 11), (writer, 22), (reader, 22)] {
+        graph.run_node(node).unwrap();
+        assert_eq!(
+            graph
+                .node_outputs(node)
+                .unwrap()
+                .get("ret0")
+                .unwrap()
+                .value(),
+            &Value::I64(expected)
+        );
+    }
+}
+
+#[test]
 fn nested_functions_resolve_per_root_and_retarget_on_import() {
     let (a, _) = program(11);
     let (b, _) = program(22);
