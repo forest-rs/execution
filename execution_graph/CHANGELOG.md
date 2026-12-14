@@ -16,6 +16,14 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Inspect nodes, consumers, revisions and pending causes before execution. Demand several
+  targets together with `run_nodes`, evict cached outputs with `evict_node_outputs`, and
+  inspect progress and provisional outputs of a deferred task. Handle
+  `GraphError::NodeTaskActive` and `NodeStatus::Blocked` in exhaustive matches.
+- Observe execution through `GraphObserver`, including previous and newly committed outputs.
+  Return `StepControl::Pause` to stop before the next step. Repeating a query with a
+  one-step budget can advance through nested dynamic reads.
+
 - Own deferred node continuations through `NodeTask`, `NodeOutcome::Deferred` and
   `FnNode::deferred`. Independent work progresses while consumers wait. Provisional reads
   protect publication across edits; cancellation retires tentative results while published
