@@ -367,9 +367,9 @@ pub struct ExecutionGraph<X: Executor> {
     collect_access: bool,
     execution_attempts: u64,
     tasks: Tasks<X::Value, X::Error>,
-    // Pending dynamic requests from a paused dispatch. These are scheduling hints,
+    // Dynamic requests from paused or blocked readers. These are scheduling hints,
     // never committed edges. Edits can change even reads that have no key yet.
-    pub(crate) paused_reads: BTreeMap<NodeId, Vec<NodeId>>,
+    pub(crate) pending_requests: BTreeMap<NodeId, Vec<NodeId>>,
 }
 
 #[derive(Debug)]
@@ -450,7 +450,7 @@ impl<X: Executor> ExecutionGraph<X> {
             collect_access: false,
             execution_attempts: 0,
             tasks: Tasks::default(),
-            paused_reads: BTreeMap::new(),
+            pending_requests: BTreeMap::new(),
         }
     }
 
@@ -468,7 +468,7 @@ impl<X: Executor> ExecutionGraph<X> {
     /// state.
     #[inline]
     pub fn executor_mut(&mut self) -> &mut X {
-        self.paused_reads.clear();
+        self.pending_requests.clear();
         &mut self.executor
     }
 
@@ -613,6 +613,10 @@ impl<X: Executor> ExecutionGraph<X> {
         self.dirty.revision()
     }
 
+    pub(crate) fn last_external_change(&self) -> u64 {
+        self.dirty.last_external_change
+    }
+
     /// Returns the logical revision at which `node` was last published or verified by early
     /// cutoff.
     ///
@@ -666,6 +670,9 @@ impl<X: Executor> ExecutionGraph<X> {
     /// Returns the upstream nodes currently holding active deferred tasks that block `node`, in
     /// ascending [`NodeId`] order.
     ///
+    /// This follows outstanding dynamic requests as well as committed dependencies.
+    /// A request alone does not change [`Self::node_dependencies`].
+    ///
     /// Returns `Some` with an empty iterator when `node` exists and is not blocked by any
     /// upstream waiting task (including when `node` is [`NodeStatus::Current`] or is itself
     /// waiting only on external work). Returns `None` if `node` does not exist.
@@ -715,12 +722,18 @@ impl<X: Executor> ExecutionGraph<X> {
                 }
             }
         }
-        if let Some(task) = self.tasks.active.get(&node) {
-            for &producer in &task.requested {
+        let task = self.tasks.active.get(&node);
+        let requests = task
+            .map(|task| &task.requested)
+            .or_else(|| self.pending_requests.get(&node));
+        if let Some(producers) = requests {
+            for &producer in producers {
                 if producer != target && self.is_node_pending(producer) {
                     stack.push(producer);
                 }
             }
+        }
+        if let Some(task) = task {
             for &dep in task.reads.keys() {
                 if let ResourceKey::NodeOutput { node: producer, .. } = self.dirty.key(dep)
                     && *producer != target
@@ -779,7 +792,7 @@ impl<X: Executor> ExecutionGraph<X> {
             }
         }
 
-        self.paused_reads.clear();
+        self.pending_requests.clear();
         // Intern output keys once at node creation time.
         let mut output_ids: Vec<DirtyKey> = Vec::with_capacity(output_names.len());
         for slot in 0..output_names.len() {
@@ -1157,7 +1170,7 @@ impl<X: Executor> ExecutionGraph<X> {
         }
         self.tasks
             .cancel(node, TaskCancelReason::Rebound, &mut self.dirty);
-        self.paused_reads.clear();
+        self.pending_requests.clear();
         self.nodes[index].inputs[slot] = binding;
         self.dirty.collect_unused();
         Ok(())
@@ -1182,7 +1195,7 @@ impl<X: Executor> ExecutionGraph<X> {
     /// together. Readers still use per-output equality for cutoff after that execution.
     #[inline]
     pub fn invalidate(&mut self, key: ResourceKey) {
-        self.paused_reads.clear();
+        self.pending_requests.clear();
         if let Some(id) = self.dirty.lookup(&key) {
             if let ResourceKey::NodeOutput { node, .. } = key {
                 self.tasks
@@ -1204,7 +1217,7 @@ impl<X: Executor> ExecutionGraph<X> {
     /// Unknown or unread resources require no work. Numeric input keys and named input keys
     /// occupy distinct namespaces; positional input IDs never act as external resource keys.
     pub fn invalidate_many(&mut self, keys: impl IntoIterator<Item = ResourceKey>) {
-        self.paused_reads.clear();
+        self.pending_requests.clear();
         let mut ids = Vec::new();
         for key in keys {
             if let Some(id) = self.dirty.lookup(&key) {
@@ -1249,7 +1262,7 @@ impl<X: Executor> ExecutionGraph<X> {
             self.tasks
                 .cancel(reader, TaskCancelReason::Removed, &mut self.dirty);
         }
-        self.paused_reads.clear();
+        self.pending_requests.clear();
         let n = self.nodes.remove(index).expect("validated node");
         for &id in &n.output_ids {
             self.dirty.mark_dirty(id);
@@ -1316,7 +1329,7 @@ impl<X: Executor> ExecutionGraph<X> {
         if n.outputs.values.is_empty() {
             return Ok(None);
         }
-        self.paused_reads.clear();
+        self.pending_requests.clear();
         let evicted = NodeOutputs {
             names: n.outputs.names.clone(),
             values: core::mem::take(&mut n.outputs.values),
