@@ -56,6 +56,10 @@ pub fn disassemble_verified(program: &VerifiedProgram) -> Disassembly<'_> {
 }
 
 /// Disassembles a single function from `program`.
+///
+/// Returns [`DisasmError`] if the function is missing or its bytecode cannot be decoded.
+/// For instruction locations alone, [`VerifiedProgram::functions`] lets you iterate
+/// already verified instructions without decoding the function again.
 pub fn disassemble_function(
     program: &Program,
     func: FuncId,
@@ -220,6 +224,26 @@ pub enum DisasmError {
         /// The unassigned code: the lone byte, or `prefix << 8 | byte` (see [`Opcode::code`]).
         opcode: u16,
     },
+}
+
+impl fmt::Display for DisasmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decode(error) => write!(f, "cannot decode function: {error}"),
+            Self::UnknownOpcode { pc, opcode } => {
+                write!(f, "unknown opcode {opcode:#04x} at pc {pc:04x}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for DisasmError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Decode(error) => Some(error),
+            Self::UnknownOpcode { .. } => None,
+        }
+    }
 }
 
 impl DisasmError {
@@ -2110,6 +2134,30 @@ mod tests {
     use crate::program::ValueType;
     use alloc::string::ToString;
     use alloc::vec;
+
+    #[test]
+    fn disasm_errors_keep_decode_causes_and_opcode_locations() {
+        use core::error::Error;
+
+        fn inspect(program: &Program) -> Result<(), alloc::boxed::Box<dyn Error>> {
+            disassemble_function(program, FuncId(0))?;
+            Ok(())
+        }
+
+        let program = ProgramBuilder::new().build();
+        let error = inspect(&program).unwrap_err();
+        assert_eq!(error.to_string(), "cannot decode function: out of bounds");
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<DecodeError>(),
+            Some(&DecodeError::OutOfBounds)
+        );
+        let error = DisasmError::UnknownOpcode {
+            pc: Pc(26),
+            opcode: 0xfcff,
+        };
+        assert_eq!(error.to_string(), "unknown opcode 0xfcff at pc 001a");
+        assert!(error.source().is_none());
+    }
 
     #[test]
     fn disasm_formats_labels_for_branches() {
