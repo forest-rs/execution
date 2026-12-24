@@ -1,6 +1,6 @@
 # `execution_tape` bytecode and execution specification
 
-This document describes wire format 0.6 and the execution contract of the Rust 0.1 API.
+This document describes wire format 0.6 and the execution contract of the Rust 0.2 API.
 The filename is historical: it does not name a 1.0 format or promise durable interchange.
 Decoding requires an exact wire-version match; regenerate compiled programs when upgrading
 from an older format. The core remains `no_std + alloc`.

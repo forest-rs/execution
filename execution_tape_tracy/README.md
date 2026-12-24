@@ -2,14 +2,12 @@
 
 `execution_tape_tracy` translates VM call/host scopes into Tracy spans, keeping the core
 crate free of profiling dependencies. It requires `std` and Rust 1.88.
-Version 0.1.0 uses `execution_tape` 0.1.0 and
+Version 0.2.0 uses `execution_tape` 0.2.0 and
 [`tracy-client`](https://docs.rs/tracy-client) 0.19.0. Applications start the Tracy client.
-This crate was previously named `execution_tape_profiling` in the unpublished workspace;
-update dependency/import paths to `execution_tape_tracy`.
 
 ## Usage
 
-Then pass the sink into `Vm::run`:
+Pass the sink into `Vm::run`.
 
 ```rust,no_run
 # use execution_tape::{host::Host, trace::TraceSink, value::FuncRef, vm::{TrapInfo, Vm}};
@@ -57,6 +55,6 @@ lookup happens only when a Tracy client is running; ordinary VM execution is unc
 Active Tracy guards close inner-to-outer when the sink is dropped, including after a host panic.
 After catching a host panic, drop and recreate the sink before another run.
 
-Resumable invocations keep logical call scopes open while suspended; their span
-duration includes that waiting time. Dropping a pending invocation closes its
-scopes without claiming a successful return.
+Suspension within a turn keeps logical spans open, so elapsed time includes the wait.
+Saving a computation closes its spans. A sink attached on resume opens new spans for
+the scopes already in progress.

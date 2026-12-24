@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "execution_graph"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "execution_tape",
  "hashbrown 0.17.1",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "execution_graph_examples"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "execution_graph",
  "execution_tape",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "execution_graph_wind_tunnel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "execution_graph",
@@ -584,14 +584,14 @@ dependencies = [
 
 [[package]]
 name = "execution_tape"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "execution_tape_codegen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "execution_tape_conformance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "execution_graph",
  "execution_tape",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "execution_tape_examples"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "execution_tape",
  "execution_tape_footfall",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "execution_tape_footfall"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "execution_tape",
  "footfall",
@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "execution_tape_jit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "execution_tape_observatory"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "execution_tape",
  "ratatui",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "execution_tape_tracy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "execution_tape",
  "tracy-client",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "execution_tape_wind_tunnel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "execution_tape",
@@ -1157,9 +1157,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "plotters"
