@@ -15,20 +15,16 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
-- Follow a computation across invocations. When its invocation is saved, the sink emits an
-  `execution_tape.release` message and closes its scopes without an outcome; when a sink is
-  attached to the resumed computation, it opens a scope for each one already open, which the
-  computation's later exits close, and a run scope (with `resumed` set) when the mask delivers
-  the run's end.
-- Report cancelled resumable invocations distinctly and close logical scopes across quanta.
-  Elapsed scope time includes suspension; already performed host effects remain. ([#205][] by [@waywardmonkeys][])
+- Track a computation across turns. Cancellation closes scopes with a `cancelled`
+  message. Saving emits `execution_tape.release` and closes scopes without a terminal
+  outcome. A sink attached on resume reopens the active scopes.
+  ([#205][] and [#305][] by [@waywardmonkeys][])
 
-### Changed
+### Migrating from 0.1.0
 
-- Name the unit of every function argument. `func`, `next_func` and `entry` carry
-  `(unit << 32) | func`, since one invocation can run several installed units; captures of unit 0
-  keep plain function IDs. Migration: split those arguments into unit and function before
-  resolving them, and resolve each unit through its own program.
+- Decode `func`, `next_func` and `entry` as `(unit << 32) | func`. Use the high 32 bits
+  to select the program and the low 32 bits as its function ID. Unit zero retains the
+  previous numeric values. ([#264][] by [@waywardmonkeys][])
 
 ## [0.1.0][] (2026-10-27)
 
@@ -50,3 +46,6 @@ This release has an [MSRV][] of 1.88.
 [#199]: https://github.com/forest-rs/execution/pull/199
 [#205]: https://github.com/forest-rs/execution/pull/205
 [@waywardmonkeys]: https://github.com/waywardmonkeys
+
+[#264]: https://github.com/forest-rs/execution/pull/264
+[#305]: https://github.com/forest-rs/execution/pull/305
