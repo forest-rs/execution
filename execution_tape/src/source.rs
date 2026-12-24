@@ -26,7 +26,9 @@
 //! let mut body = builder.function_asm(function)?;
 //! let result = body.alloc_register(ValueType::I64);
 //! let location = CodeLocation { func: function, pc: body.pc() };
-//! body.const_i64(result, 42).ret(Reg::EFFECT, &[result]);
+//! body.const_i64(result, 42);
+//! let exit = CodeLocation { func: function, pc: body.pc() };
+//! body.ret(Reg::EFFECT, &[result]);
 //! builder.define_function(function, body)?;
 //! let program = builder.build_verified()?;
 //! let sources = SourceMap::new(program.program(), vec![SourceDocument {
@@ -36,6 +38,11 @@
 //! let bound = sources.bind(program.program())?;
 //! let source = bound.lookup(location).expect("frontend supplied this location");
 //! assert_eq!(source.text(), "40 + 2");
+//! // A coverage collector can treat each entry as the start of a run.
+//! assert!(bound.lookup(exit).is_none());
+//! let (start, inherited) = bound.lookup_at_or_before(exit).unwrap();
+//! assert_eq!(start, location);
+//! assert_eq!(inherited.text(), "40 + 2");
 //! assert_eq!(source.start(), SourcePosition { line: 1, byte_column: 1 });
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -49,7 +56,6 @@
 use crate::program::Pc;
 use crate::{disasm::disassemble_function, program::Program, trace::CodeLocation, value::FuncId};
 use alloc::{
-    collections::BTreeMap,
     string::{String, ToString},
     vec::Vec,
 };
@@ -221,36 +227,33 @@ impl SourceMap {
             return Err(SourceError::Limit("program identity bytes"));
         }
         mappings.sort_unstable_by_key(|m| (m.location.func.0, m.location.pc));
-        let mut previous = None;
-        let mut functions = BTreeMap::new();
-        for mapping in &mappings {
-            if previous == Some(mapping.location) {
-                return Err(SourceError::DuplicateLocation(mapping.location));
-            }
-            previous = Some(mapping.location);
-            let source = if let Some(source) = functions.get(&mapping.location.func.0) {
-                source
-            } else {
-                let source = disassemble_function(program, mapping.location.func)
-                    .map_err(|_| SourceError::InvalidLocation(mapping.location))?;
-                functions.insert(mapping.location.func.0, source);
-                &functions[&mapping.location.func.0]
-            };
-            if source.instruction(mapping.location.pc).is_none() {
-                return Err(SourceError::InvalidLocation(mapping.location));
-            }
-            let document = documents
-                .get(mapping.document.0 as usize)
-                .ok_or(SourceError::InvalidDocument(mapping.document))?;
-            if mapping.range.start > mapping.range.end
-                || document.text.get(mapping.range.clone()).is_none()
-            {
-                return Err(SourceError::InvalidRange {
-                    location: mapping.location,
-                    document: mapping.document,
-                    range: mapping.range.clone(),
-                    document_bytes: document.text.len(),
-                });
+        // Sorted mappings let us release each decoded function before decoding the next.
+        for group in mappings.chunk_by(|a, b| a.location.func == b.location.func) {
+            let first = group[0].location;
+            let source = disassemble_function(program, first.func)
+                .map_err(|_| SourceError::InvalidLocation(first))?;
+            let mut previous = None;
+            for mapping in group {
+                if previous == Some(mapping.location) {
+                    return Err(SourceError::DuplicateLocation(mapping.location));
+                }
+                previous = Some(mapping.location);
+                if source.instruction(mapping.location.pc).is_none() {
+                    return Err(SourceError::InvalidLocation(mapping.location));
+                }
+                let document = documents
+                    .get(mapping.document.0 as usize)
+                    .ok_or(SourceError::InvalidDocument(mapping.document))?;
+                if mapping.range.start > mapping.range.end
+                    || document.text.get(mapping.range.clone()).is_none()
+                {
+                    return Err(SourceError::InvalidRange {
+                        location: mapping.location,
+                        document: mapping.document,
+                        range: mapping.range.clone(),
+                        document_bytes: document.text.len(),
+                    });
+                }
             }
         }
         let line_count = documents
@@ -553,12 +556,37 @@ impl<'a> BoundSources<'a> {
                 (m.location.func.0, m.location.pc)
             })
             .ok()?;
-        let mapping = &self.map.mappings[index];
-        Some(SourceRange {
+        Some(self.resolve(&self.map.mappings[index]))
+    }
+
+    /// Finds the last explicit mapping at or before this PC in the same function.
+    ///
+    /// For frontends that emit a mapping only when the source range changes, the returned
+    /// location identifies the start of that run. Returns `None` before the first mapping.
+    /// This is an ordered search, so the query PC need not be an instruction boundary.
+    /// Use PCs from the bound program and select the correct unit before querying.
+    ///
+    /// Use [`Self::lookup`] instead if gaps represent unattributed instructions. This search
+    /// extends the final mapping through the rest of the function, including generated code.
+    #[must_use]
+    pub fn lookup_at_or_before(
+        self,
+        location: impl Into<CodeLocation>,
+    ) -> Option<(CodeLocation, SourceRange<'a>)> {
+        let location = location.into();
+        let end = self.map.mappings.partition_point(|m| {
+            (m.location.func.0, m.location.pc) <= (location.func.0, location.pc)
+        });
+        let mapping = self.map.mappings[..end].last()?;
+        (mapping.location.func == location.func).then(|| (mapping.location, self.resolve(mapping)))
+    }
+
+    fn resolve(self, mapping: &SourceMapping) -> SourceRange<'a> {
+        SourceRange {
             document: &self.map.documents[mapping.document.0 as usize],
             range: mapping.range.clone(),
             lines: &self.map.line_starts[mapping.document.0 as usize],
-        })
+        }
     }
 
     /// Selects context around the start of the exact range. Limits clamp to 1..=12 lines and
@@ -787,6 +815,79 @@ mod tests {
         assert!(bound.lookup(other).is_none());
         assert!(bound.context(other, 4, 80).is_none());
     }
+    #[test]
+    fn sparse_lookup_stays_in_one_function_and_preserves_exact_gaps() {
+        let mut builder = ProgramBuilder::new();
+        let mut emit = || {
+            let func = builder
+                .declare_function(FunctionSig {
+                    arg_types: vec![],
+                    ret_types: vec![ValueType::I64],
+                })
+                .unwrap();
+            let mut body = builder.function_asm(func).unwrap();
+            let result = body.alloc_register(ValueType::I64);
+            let start = CodeLocation {
+                func,
+                pc: body.pc(),
+            };
+            body.const_i64(result, 1);
+            let middle = CodeLocation {
+                func,
+                pc: body.pc(),
+            };
+            body.const_i64(result, 2);
+            let end = CodeLocation {
+                func,
+                pc: body.pc(),
+            };
+            body.ret(Reg::EFFECT, &[result]);
+            builder.define_function(func, body).unwrap();
+            [start, middle, end]
+        };
+        let [first, gap, last] = emit();
+        let [before, second, after] = emit();
+        let [_, _, unmapped] = emit();
+        let program = builder.build_checked().unwrap();
+        let mapping = |location, range| SourceMapping {
+            location,
+            document: SourceId(0),
+            range,
+        };
+        let map = SourceMap::new(
+            &program,
+            vec![SourceDocument {
+                name: "test".into(),
+                text: "abc".into(),
+            }],
+            vec![
+                mapping(second, 2..3),
+                mapping(last, 1..2),
+                mapping(first, 0..1),
+            ],
+            SourceLimits::default(),
+        )
+        .unwrap();
+        let decoded = SourceMap::decode(&map.encode(), SourceLimits::default()).unwrap();
+        let bound = decoded.bind(&program).unwrap();
+        for location in [gap, before, after, unmapped] {
+            assert!(bound.lookup(location).is_none());
+            assert!(bound.context(location, 1, 20).is_none());
+        }
+        for (query, expected, text) in [
+            (first, first, "a"),
+            (gap, first, "a"),
+            (last, last, "b"),
+            (after, second, "c"),
+        ] {
+            let (start, range) = bound.lookup_at_or_before(query).unwrap();
+            assert_eq!(start, expected);
+            assert_eq!(range.text(), text);
+        }
+        assert!(bound.lookup_at_or_before(before).is_none());
+        assert!(bound.lookup_at_or_before(unmapped).is_none());
+    }
+
     #[test]
     fn context_is_bounded_and_controls_are_visible() {
         let (p, loc) = fixture(42);

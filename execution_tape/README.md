@@ -247,8 +247,14 @@ Run `cargo run -p execution_tape_examples --bin typed_callable` for an indirect 
 ## Source connections
 
 [`source::SourceMap`] owns optional frontend snapshots and exact instruction-to-source ranges.
-Bind a map to the exact program, then use [`source::BoundSources::lookup`] to borrow selected
-text and named line/byte coordinates without a terminal dependency. Structured bounded
+When lowering a function, use [`asm::Asm::source`] to attribute subsequent instructions
+and [`asm::Asm::clear_source`] for generated code. Collect [`asm::Asm::source_mappings`]
+with the declared function ID before passing the body to `define_function`.
+
+Bind the map to the exact program and use [`source::BoundSources::lookup`] to borrow text
+and line/byte coordinates. This preserves gaps. If your compiler records only changes
+of source range, [`source::BoundSources::lookup_at_or_before`] returns the start location
+and range of the preceding or current mapping in the same function. Structured bounded
 context and a standalone sidecar codec are available in the same `no_std + alloc` module.
 Source snapshots are frontend-owned metadata: ordinary verification/execution never retains
 a map or performs source lookup. Observatory consumes this API for its terminal panels.

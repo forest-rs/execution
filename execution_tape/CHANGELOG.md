@@ -16,6 +16,9 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Use `BoundSources::lookup_at_or_before` for sparse source maps. Existing `lookup` and
+  `context` callers retain exact attribution and need no changes.
+
 - `DisasmError` implements `Display` and `core::error::Error`.
 - Trace sinks can import `SpanId` from `execution_tape::trace`.
 - Evaluate a pure scalar function over many rows at once. `kernel::Kernel::new` accepts a
