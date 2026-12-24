@@ -8,9 +8,13 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 # Changelog
 
-Changes for Execution Tape [0.1.0](#010-2026-10-27), dated 2026-10-27, are documented below.
+Changes for Execution Tape [0.2.0](#020-2026-12-24), dated 2026-12-24, are documented below.
 
 ## [Unreleased][]
+
+This release has an [MSRV][] of 1.88.
+
+## [0.2.0][] (2026-12-24)
 
 This release has an [MSRV][] of 1.88.
 
@@ -527,7 +531,8 @@ runtime, host-call ABI, tracing API, and disassembler.
 
 [#123]: https://github.com/forest-rs/execution/pull/123
 
-[Unreleased]: https://github.com/forest-rs/execution/compare/execution_tape-v0.1.0...HEAD
+[Unreleased]: https://github.com/forest-rs/execution/compare/execution_tape-v0.2.0...HEAD
+[0.2.0]: https://github.com/forest-rs/execution/compare/execution_tape-v0.1.0...execution_tape-v0.2.0
 [0.1.0]: https://github.com/forest-rs/execution/compare/execution_tape-v0.0.1...execution_tape-v0.1.0
 [0.0.1]: https://github.com/forest-rs/execution/releases/tag/execution_tape-v0.0.1
 

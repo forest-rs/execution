@@ -7,9 +7,13 @@ Categories: added, changed, deprecated, removed, fixed, security.
 
 # Changelog
 
-Changes for the initial Execution Tape Footfall [0.1.0](#010-2026-10-27) release, dated 2026-10-27, are documented below.
+Changes for Execution Tape Footfall [0.2.0](#020-2026-12-24), dated 2026-12-24, are documented below.
 
 ## [Unreleased][]
+
+This release has an [MSRV][] of 1.88.
+
+## [0.2.0][] (2026-12-24)
 
 This release has an [MSRV][] of 1.88.
 
@@ -40,7 +44,8 @@ This release has an [MSRV][] of 1.88.
   The adapter uses `no_std + alloc`; applications own runtime/export backends and program contexts.
   Capture-level admission and scope-token correlation preserve explicit incomplete-evidence semantics. ([#199][] by [@waywardmonkeys][])
 
-[Unreleased]: https://github.com/forest-rs/execution/compare/execution_tape_footfall-v0.1.0...HEAD
+[Unreleased]: https://github.com/forest-rs/execution/compare/execution_tape_footfall-v0.2.0...HEAD
+[0.2.0]: https://github.com/forest-rs/execution/compare/execution_tape_footfall-v0.1.0...execution_tape_footfall-v0.2.0
 [0.1.0]: https://github.com/forest-rs/execution/releases/tag/execution_tape_footfall-v0.1.0
 [MSRV]: README.md
 [#199]: https://github.com/forest-rs/execution/pull/199
