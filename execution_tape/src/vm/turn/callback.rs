@@ -402,7 +402,7 @@ pub(in crate::vm) fn return_to_host<H: Host, P: TracePolicy>(
 pub(in crate::vm) fn finish_instructions(
     control: &mut ExecutionControl,
     trace: &mut TraceCtx<'_>,
-    program: &Program,
+    units: &UnitTable,
     outcome: TraceOutcome<'_>,
 ) {
     if let Some(callbacks) = &mut control.callbacks {
@@ -410,6 +410,7 @@ pub(in crate::vm) fn finish_instructions(
         // on trap/cancellation; a child returning never fabricates a successful host outcome.
         while let Some(waiting) = callbacks.waiting.pop() {
             trace.pending = waiting.instruction.then_some(waiting.host.location);
+            let program = units.unit(waiting.host.location.unit).program.program();
             trace.instr_end(program, None, outcome);
         }
         callbacks.returned = None;

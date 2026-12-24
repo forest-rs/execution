@@ -752,13 +752,11 @@ impl<H: Host> Running<'_, '_, H> {
         {
             self.vm.close_lease();
         }
-        self.continuation
-            .trace
-            .finish(self.continuation.stack.program.program(), outcome);
+        self.continuation.trace.finish(&self.vm.units, outcome);
         callback::finish_instructions(
             &mut self.continuation.stack.control,
             &mut self.continuation.trace,
-            self.continuation.stack.program.program(),
+            &self.vm.units,
             outcome,
         );
         self.continuation
@@ -826,11 +824,11 @@ impl<H: Host> Running<'_, '_, H> {
         self.continuation.stack.ctx.clear();
         self.continuation
             .trace
-            .cancel(self.continuation.stack.program.program(), location, span);
+            .cancel(&self.vm.units, location, span);
         callback::finish_instructions(
             &mut self.continuation.stack.control,
             &mut self.continuation.trace,
-            self.continuation.stack.program.program(),
+            &self.vm.units,
             TraceOutcome::Cancelled,
         );
         self.continuation.trace.run_end(
