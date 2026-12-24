@@ -98,7 +98,9 @@ body with `ProgramBuilder::function_asm`. The body owns declarations for r0 and
 arguments in signature order. `Asm::alloc_register(kind)` appends each temporary's
 known kind and returns its register ID. The assembler does not borrow the program
 builder, so emitters can continue registering constants, imports, and contracts.
-Finish with `define_function` and `build_verified`.
+Finish with `define_function` and `build_verified`. Reserve the IDs of forward targets
+such as a shared dispatcher before lowering any bodies. Counting syntax nodes to
+predict an ID is fragile because lowering a nested expression can emit more functions.
 
 Emitters can replace an external kind vector and allocation callback with the
 assembler's register allocator. For signatures discovered during emission, start

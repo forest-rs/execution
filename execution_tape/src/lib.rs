@@ -82,6 +82,34 @@
 //! return-signature order; a trap preserves the buffer's original contents. Aggregate results
 //! belong to the VM heap and stay valid until an explicit collection.
 //!
+//! ## Sharing code and binding host operations
+//!
+//! Declare each operation once as a [`host_binding::HostImport`] constant. Pass it to
+//! [`asm::ProgramBuilder::host_import`] in the compiler and [`host_binding::HostFunctions::implement`]
+//! in the runtime. The same declaration supplies the symbol and argument and result types.
+//!
+//! Keep the result of `Arc::new(builder.build_verified()?)` with the entry function ID.
+//! Borrow `program.program()` for disassembly and source maps. Bind once with
+//! [`functions.bind(&program)`](host_binding::HostFunctions::bind), then create each VM with
+//! [`bindings.with_state(state)`](host_binding::HostBindings::with_state). Install
+//! `Arc::clone(&program)` once per VM. Bindings identify the original allocation, so a deep
+//! clone of the verified program would need its own binding.
+//!
+//! Run `cargo run -p execution_tape_examples --bin bound_host` to see two VMs reuse the
+//! same code and callbacks with independent counters.
+//!
+//! ### Native libraries
+//!
+//! The VM loads tape bytecode. An embedding application can load a trusted shared library
+//! with a C ABI and expose selected functions as host operations. Keep the library and its
+//! resolved symbols alive in host state. A Rust [`host_binding::HostCallback`] converts
+//! arguments and results between tape values and the library's types.
+//!
+//! Binding checks the tape import against the registered declaration. The adapter must
+//! ensure the native calling convention, signature, buffer lifetimes and ownership agree
+//! with the library. Native code runs with the host process's privileges, outside VM fuel
+//! and memory limits.
+//!
 //! ## Hosts that borrow per-call state
 //!
 //! A host that holds a borrow, such as `&mut Context` for one request, cannot live in a VM that

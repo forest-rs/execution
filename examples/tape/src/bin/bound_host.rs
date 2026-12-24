@@ -6,8 +6,8 @@
 //! `cargo run -p execution_tape_examples --bin bound_host`
 
 use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
-use execution_tape::host::{HostContext, HostError, HostSig, ValueRef};
-use execution_tape::host_binding::HostFunctions;
+use execution_tape::host::{HostContext, HostError, ValueRef};
+use execution_tape::host_binding::{HostFunctions, HostImport};
 use execution_tape::program::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
@@ -15,6 +15,8 @@ use execution_tape::value::Value;
 use execution_tape::vm::Trap;
 use execution_tape::vm::{Limits, Vm};
 use std::sync::Arc;
+
+const ADD: HostImport = HostImport::new("counter.add", &[ValueType::I64], &[ValueType::I64]);
 
 #[derive(Debug)]
 struct CounterOverflow {
@@ -50,14 +52,10 @@ fn add(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let signature = HostSig {
-        args: vec![ValueType::I64],
-        rets: vec![ValueType::I64],
-    };
     let mut functions = HostFunctions::new();
-    functions.register("counter.add", signature.clone(), add)?;
+    functions.implement(ADD, add)?;
     let mut builder = ProgramBuilder::new();
-    let import = builder.host_sig_for("counter.add", signature);
+    let import = builder.host_import(ADD);
     let entry = builder.declare_function(FunctionSig {
         arg_types: vec![ValueType::I64],
         ret_types: vec![ValueType::I64],
@@ -77,13 +75,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let first_unit = first.install(Arc::clone(&program))?;
     let second_unit = second.install(Arc::clone(&program))?;
     for (vm, unit) in [(&mut first, first_unit), (&mut second, second_unit)] {
-        let result = vm.run(
-            FuncRef::new(unit, entry),
-            &[Value::I64(5)],
-            TraceMask::NONE,
-            None,
-        )?;
-        println!("outputs={result:?} state={}", vm.host().state());
+        let call = FuncRef::new(unit, entry);
+        for addend in [2, 3] {
+            let result = vm.run(call, &[Value::I64(addend)], TraceMask::NONE, None)?;
+            assert_eq!(result, [Value::I64(*vm.host().state())]);
+            println!("outputs={result:?} state={}", vm.host().state());
+        }
     }
     assert_eq!(*first.host().state(), 5);
     assert_eq!(*second.host().state(), 105);
