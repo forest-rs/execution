@@ -180,7 +180,18 @@ pub(super) fn details(view: &Browser<'_>) -> Vec<String> {
                         "Required returned values:",
                     );
                 }
-                if instruction.edge(0).is_some() {
+                if let Operands::BrTable {
+                    targets, default, ..
+                } = instruction.operands()
+                {
+                    for (slot, pc) in targets.iter().take(16).enumerate() {
+                        lines.push(format!("  [{slot}] → {pc:04x}"));
+                    }
+                    if targets.len() > 16 {
+                        lines.push(format!("  … {} more entries", targets.len() - 16));
+                    }
+                    lines.push(format!("  Default → {default:04x}"));
+                } else if instruction.edge(0).is_some() {
                     lines.push("Enter: jump / true arm · f: false arm · Backspace: return".into());
                 }
                 lines.push("Storage kinds (fixed register declarations):".into());
@@ -399,11 +410,15 @@ pub(super) fn facts(
             lines.push("  Also seeded by invocation arguments and the effect token.".into());
         }
         for edge in facts.incoming_edges().take(4) {
-            let branch = source.instruction(edge.source_pc()).map(|i| i.opcode());
-            let arm = if matches!(branch, Some(Opcode::Br | Opcode::BrArgs)) {
-                if edge.arm() == 0 { "true" } else { "false" }
-            } else {
-                "jump"
+            let arm = match source.instruction(edge.source_pc()).map(|i| i.operands()) {
+                Some(Operands::BrTable { targets, .. }) if edge.arm() == targets.len() => {
+                    "default".into()
+                }
+                Some(Operands::BrTable { .. }) => format!("index {}", edge.arm()),
+                Some(Operands::Br { .. } | Operands::BrArgs { .. }) => {
+                    if edge.arm() == 0 { "true" } else { "false" }.into()
+                }
+                _ => "jump".into(),
             };
             lines.push(format!("  From byte {} · {arm} arm", edge.source_pc()));
             if edge.bindings().len() > 0 {

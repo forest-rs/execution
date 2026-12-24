@@ -22,7 +22,7 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             }
         },
         Opcode::Block => {
-            let params = crate::codec_primitives::read_reg_list(r)?;
+            let params = crate::codec_primitives::read_u32_list(r)?;
             Instr::Block {
                 params,
             }
@@ -30,7 +30,7 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
         Opcode::Throw => {
             let eff_in = crate::codec_primitives::read_reg(r)?;
             let tag = crate::codec_primitives::read_u32_uleb(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
             Instr::Throw {
                 eff_in,
                 tag,
@@ -473,7 +473,7 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
         },
         Opcode::JmpArgs => {
             let pc_target = crate::codec_primitives::read_u32_uleb(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
             Instr::JmpArgs {
                 pc_target,
                 args,
@@ -484,7 +484,7 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let pc_true = crate::codec_primitives::read_u32_uleb(r)?;
             let pc_false = crate::codec_primitives::read_u32_uleb(r)?;
             let true_arg_count = crate::codec_primitives::read_u32_uleb(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
             Instr::BrArgs {
                 cond,
                 pc_true,
@@ -493,12 +493,22 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
                 args,
             }
         },
+        Opcode::BrTable => {
+            let index = crate::codec_primitives::read_reg(r)?;
+            let targets = crate::codec_primitives::read_u32_list(r)?;
+            let pc_default = crate::codec_primitives::read_u32_uleb(r)?;
+            Instr::BrTable {
+                index,
+                targets,
+                pc_default,
+            }
+        },
         Opcode::Call => {
             let eff_out = crate::codec_primitives::read_reg(r)?;
             let func_id = FuncId(crate::codec_primitives::read_u32_uleb(r)?);
             let eff_in = crate::codec_primitives::read_reg(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::Call {
                 eff_out,
                 func_id,
@@ -509,7 +519,7 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
         },
         Opcode::Ret => {
             let eff_in = crate::codec_primitives::read_reg(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::Ret {
                 eff_in,
                 rets,
@@ -519,8 +529,8 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let eff_out = crate::codec_primitives::read_reg(r)?;
             let host_sig = HostSigId(crate::codec_primitives::read_u32_uleb(r)?);
             let eff_in = crate::codec_primitives::read_reg(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::HostCall {
                 eff_out,
                 host_sig,
@@ -542,8 +552,8 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let call_sig = crate::codec_primitives::read_u32_uleb(r)?;
             let callee = crate::codec_primitives::read_reg(r)?;
             let eff_in = crate::codec_primitives::read_reg(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::CallIndirect {
                 eff_out,
                 call_sig,
@@ -567,8 +577,8 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let eff_out = crate::codec_primitives::read_reg(r)?;
             let link = crate::codec_primitives::read_u32_uleb(r)?;
             let eff_in = crate::codec_primitives::read_reg(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::CallLink {
                 eff_out,
                 link,
@@ -581,9 +591,9 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let eff_out = crate::codec_primitives::read_reg(r)?;
             let link = crate::codec_primitives::read_u32_uleb(r)?;
             let eff_in = crate::codec_primitives::read_reg(r)?;
-            let keys = crate::codec_primitives::read_reg_list(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let keys = crate::codec_primitives::read_u32_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::CallLinkGuard {
                 eff_out,
                 link,
@@ -595,7 +605,7 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
         },
         Opcode::TupleNew => {
             let dst = crate::codec_primitives::read_reg(r)?;
-            let values = crate::codec_primitives::read_reg_list(r)?;
+            let values = crate::codec_primitives::read_u32_list(r)?;
             Instr::TupleNew {
                 dst,
                 values,
@@ -614,7 +624,7 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
         Opcode::StructNew => {
             let dst = crate::codec_primitives::read_reg(r)?;
             let type_id = TypeId(crate::codec_primitives::read_u32_uleb(r)?);
-            let values = crate::codec_primitives::read_reg_list(r)?;
+            let values = crate::codec_primitives::read_u32_list(r)?;
             Instr::StructNew {
                 dst,
                 type_id,
@@ -1338,8 +1348,8 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let call_sig = crate::codec_primitives::read_u32_uleb(r)?;
             let cont = crate::codec_primitives::read_reg(r)?;
             let eff_in = crate::codec_primitives::read_reg(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::Resume {
                 eff_out,
                 call_sig,
@@ -1353,8 +1363,8 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let eff_out = crate::codec_primitives::read_reg(r)?;
             let tag = crate::codec_primitives::read_u32_uleb(r)?;
             let eff_in = crate::codec_primitives::read_reg(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::Suspend {
                 eff_out,
                 tag,
@@ -1369,8 +1379,8 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let cont = crate::codec_primitives::read_reg(r)?;
             let eff_in = crate::codec_primitives::read_reg(r)?;
             let tag = crate::codec_primitives::read_u32_uleb(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
-            let rets = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            let rets = crate::codec_primitives::read_u32_list(r)?;
             Instr::ResumeThrow {
                 eff_out,
                 call_sig,
@@ -1386,7 +1396,7 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             let from_sig = crate::codec_primitives::read_u32_uleb(r)?;
             let to_sig = crate::codec_primitives::read_u32_uleb(r)?;
             let cont = crate::codec_primitives::read_reg(r)?;
-            let args = crate::codec_primitives::read_reg_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
             Instr::ContBind {
                 dst,
                 from_sig,

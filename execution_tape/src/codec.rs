@@ -30,6 +30,8 @@ pub enum Operand<'a> {
     Reg(Reg),
     /// A list of virtual registers.
     RegList(&'a [Reg]),
+    /// Counted list of branch target offsets.
+    PcList(&'a [Pc]),
     /// A bytecode position.
     Pc(Pc),
 
@@ -67,6 +69,7 @@ impl Operand<'_> {
         match self {
             Self::Reg(_) => OperandKind::Reg,
             Self::RegList(_) => OperandKind::RegList,
+            Self::PcList(_) => OperandKind::PcList,
             Self::Pc(_) => OperandKind::Pc,
             Self::ImmBool(_) => OperandKind::ImmBool,
             Self::ImmU8(_) => OperandKind::ImmU8,
@@ -91,6 +94,8 @@ pub enum DecodedOperand {
     Reg(Reg),
     /// A list of virtual registers.
     RegList(Vec<Reg>),
+    /// Counted list of branch target offsets.
+    PcList(Vec<Pc>),
     /// A bytecode position.
     Pc(Pc),
 
@@ -128,6 +133,7 @@ impl DecodedOperand {
         match self {
             Self::Reg(_) => OperandKind::Reg,
             Self::RegList(_) => OperandKind::RegList,
+            Self::PcList(_) => OperandKind::PcList,
             Self::Pc(_) => OperandKind::Pc,
             Self::ImmBool(_) => OperandKind::ImmBool,
             Self::ImmU8(_) => OperandKind::ImmU8,
@@ -324,6 +330,13 @@ pub fn encode_instruction(
                     write_uleb128_u64(out, u64::from(r.0));
                 }
             }
+            (Operand::PcList(pcs), OperandKind::PcList, OperandEncoding::PcListU32Uleb) => {
+                let n: u32 = pcs.len().try_into().map_err(|_| EncodeError::OutOfBounds)?;
+                write_uleb128_u64(out, u64::from(n));
+                for pc in pcs {
+                    write_uleb128_u64(out, u64::from(pc.0));
+                }
+            }
             (Operand::Pc(Pc(value)), OperandKind::Pc, OperandEncoding::U32Uleb)
             | (Operand::ImmU32(value), OperandKind::ImmU32, OperandEncoding::U32Uleb) => {
                 write_uleb128_u64(out, u64::from(value));
@@ -401,12 +414,18 @@ pub fn decode_instruction(bytes: &[u8]) -> Result<DecodedInstruction, DecodeErro
             }
             (OperandKind::RegList, OperandEncoding::RegListU32UlebCountThenRegs) => {
                 DecodedOperand::RegList(
-                    crate::codec_primitives::read_reg_list(&mut r)?
+                    crate::codec_primitives::read_u32_list(&mut r)?
                         .into_iter()
                         .map(Reg)
                         .collect(),
                 )
             }
+            (OperandKind::PcList, OperandEncoding::PcListU32Uleb) => DecodedOperand::PcList(
+                crate::codec_primitives::read_u32_list(&mut r)?
+                    .into_iter()
+                    .map(Pc)
+                    .collect(),
+            ),
             (OperandKind::Pc, OperandEncoding::U32Uleb) => {
                 DecodedOperand::Pc(Pc(read_u32_uleb(&mut r)?))
             }
@@ -502,6 +521,7 @@ pub fn canonicalize(bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
             operands.push(match o {
                 DecodedOperand::Reg(r) => Operand::Reg(*r),
                 DecodedOperand::RegList(rs) => Operand::RegList(rs.as_slice()),
+                DecodedOperand::PcList(pcs) => Operand::PcList(pcs),
                 DecodedOperand::Pc(pc) => Operand::Pc(*pc),
                 DecodedOperand::ImmBool(b) => Operand::ImmBool(*b),
                 DecodedOperand::ImmU8(v) => Operand::ImmU8(*v),
@@ -572,6 +592,26 @@ mod tests {
                 DecodedOperand::RegList(vec![Reg(2), Reg(3)])
             ]
         );
+    }
+
+    #[test]
+    fn table_offsets_are_counted_and_bounded_by_the_remaining_bytes() {
+        let mut bytes = Vec::new();
+        encode_instruction(
+            Opcode::BrTable,
+            &[
+                Operand::Reg(Reg(1)),
+                Operand::PcList(&[Pc(0), Pc(4321)]),
+                Operand::Pc(Pc(3)),
+            ],
+            &mut bytes,
+        )
+        .unwrap();
+        assert_eq!(canonicalize(&bytes).unwrap(), bytes);
+        for end in 1..bytes.len() {
+            assert!(decode_all(&bytes[..end]).is_err());
+        }
+        assert!(decode_all(&[0x44, 1, 255, 255, 255, 255, 15]).is_err());
     }
 
     #[test]

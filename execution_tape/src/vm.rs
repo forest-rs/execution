@@ -3959,6 +3959,25 @@ impl<H: Host> Vm<H> {
                     ctx.write_closure(base, *dst, out);
                 }
 
+                ExecInstr::BrTable {
+                    index,
+                    targets,
+                    default_ix,
+                } => {
+                    let slot = match *index {
+                        VReg::I32(r) => usize::try_from(ctx.read_i32(base, r)).ok(),
+                        VReg::U32(r) => usize::try_from(ctx.read_u32(base, r)).ok(),
+                        VReg::I64(r) => usize::try_from(ctx.read_i64(base, r)).ok(),
+                        VReg::U64(r) => usize::try_from(ctx.read_u64(base, r)).ok(),
+                        _ => unreachable!("verified integer index"),
+                    };
+                    let target_ix =
+                        *slot.and_then(|i| targets.get(i)).unwrap_or(default_ix) as usize;
+                    let target_pc = vf
+                        .pc_at_ix(target_ix)
+                        .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?;
+                    ctx.frames.set_position(frame_index, target_pc, target_ix);
+                }
                 ExecInstr::Br {
                     cond,
                     true_ix,

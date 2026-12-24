@@ -707,6 +707,12 @@ pub(crate) enum Instr {
         pc_true: u32,
         pc_false: u32,
     },
+    /// Zero-based branch table with a mandatory fallback.
+    BrTable {
+        index: u32,
+        targets: Vec<u32>,
+        pc_default: u32,
+    },
     /// Jump to `pc_target` (byte offset).
     Jmp { pc_target: u32 },
 
@@ -965,9 +971,29 @@ mod bytecode_encode_gen {
 use bytecode_encode_gen::encode_instr;
 
 impl Instr {
+    /// Iterate source arms in wire order, including duplicate targets and the table default.
+    pub(crate) fn edges(&self) -> impl Iterator<Item = (u32, &[u32])> {
+        (0..).map_while(|arm| self.edge(arm))
+    }
+
     /// Arm 0 is jump/true; arm 1 is false. Distinct arms keep distinct arguments even at equal targets.
     pub(crate) fn edge(&self, arm: usize) -> Option<(u32, &[u32])> {
         match (self, arm) {
+            (
+                Self::BrTable {
+                    targets,
+                    pc_default,
+                    ..
+                },
+                i,
+            ) => {
+                let pc = if i == targets.len() {
+                    *pc_default
+                } else {
+                    *targets.get(i)?
+                };
+                Some((pc, &[]))
+            }
             (Self::Jmp { pc_target }, 0) => Some((*pc_target, &[])),
             (Self::JmpArgs { pc_target, args }, 0) => Some((*pc_target, args)),
             (Self::Br { pc_true, .. }, 0) => Some((*pc_true, &[])),

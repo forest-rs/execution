@@ -10,6 +10,8 @@ pub enum OperandKind {
     Reg,
     /// A list of virtual registers.
     RegList,
+    /// A counted list of bytecode PCs.
+    PcList,
     /// A bytecode PC (byte offset).
     Pc,
     /// An immediate `bool`.
@@ -51,6 +53,10 @@ pub enum OperandRole {
     Cond,
     PcTrue,
     PcFalse,
+    /// Indexed branch targets.
+    Targets,
+    /// Default branch target.
+    PcDefault,
     PcTarget,
     Imm,
     Bits,
@@ -87,6 +93,8 @@ pub enum OperandRole {
 pub enum OperandEncoding {
     RegU32Uleb,
     RegListU32UlebCountThenRegs,
+    /// A ULEB32 count followed by ULEB32 byte offsets.
+    PcListU32Uleb,
     BoolU8,
     U8Raw,
     U32Uleb,
@@ -275,6 +283,9 @@ pub const OPERANDS: &[OperandSchema] = &[
     OperandSchema::new(OperandKind::Pc, OperandRole::PcFalse, OperandEncoding::U32Uleb, None),
     OperandSchema::new(OperandKind::ImmU32, OperandRole::Index, OperandEncoding::U32Uleb, None),
     OperandSchema::new(OperandKind::RegList, OperandRole::Args, OperandEncoding::RegListU32UlebCountThenRegs, Some(OperandAccess::Read)),
+    OperandSchema::new(OperandKind::Reg, OperandRole::Index, OperandEncoding::RegU32Uleb, Some(OperandAccess::Read)),
+    OperandSchema::new(OperandKind::PcList, OperandRole::Targets, OperandEncoding::PcListU32Uleb, None),
+    OperandSchema::new(OperandKind::Pc, OperandRole::PcDefault, OperandEncoding::U32Uleb, None),
     OperandSchema::new(OperandKind::Reg, OperandRole::EffOut, OperandEncoding::RegU32Uleb, Some(OperandAccess::Write)),
     OperandSchema::new(OperandKind::FuncId, OperandRole::Func, OperandEncoding::U32Uleb, None),
     OperandSchema::new(OperandKind::Reg, OperandRole::EffIn, OperandEncoding::RegU32Uleb, Some(OperandAccess::Read)),
@@ -1020,7 +1031,7 @@ pub const OPCODE_INFO_BY_BYTE: &[OpcodeInfo] = &[
     OpcodeInfo { mnemonic: "jmp", is_terminator: true, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 131, len: 1 } }, // 0x41 Jmp
     OpcodeInfo { mnemonic: "jmp.args", is_terminator: true, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 132, len: 2 } }, // 0x42 JmpArgs
     OpcodeInfo { mnemonic: "br.args", is_terminator: true, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 134, len: 5 } }, // 0x43 BrArgs
-    OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x44
+    OpcodeInfo { mnemonic: "br_table", is_terminator: true, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 139, len: 3 } }, // 0x44 BrTable
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x45
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x46
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x47
@@ -1032,14 +1043,14 @@ pub const OPCODE_INFO_BY_BYTE: &[OpcodeInfo] = &[
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x4D
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x4E
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x4F
-    OpcodeInfo { mnemonic: "call", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 139, len: 5 } }, // 0x50 Call
-    OpcodeInfo { mnemonic: "ret", is_terminator: true, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 144, len: 2 } }, // 0x51 Ret
-    OpcodeInfo { mnemonic: "host_call", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 146, len: 5 } }, // 0x52 HostCall
-    OpcodeInfo { mnemonic: "const.func", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 151, len: 2 } }, // 0x53 ConstFunc
-    OpcodeInfo { mnemonic: "call.indirect", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 153, len: 6 } }, // 0x54 CallIndirect
-    OpcodeInfo { mnemonic: "closure.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 159, len: 3 } }, // 0x55 ClosureNew
-    OpcodeInfo { mnemonic: "call.link", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 162, len: 5 } }, // 0x56 CallLink
-    OpcodeInfo { mnemonic: "call.link.guard", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 167, len: 6 } }, // 0x57 CallLinkGuard
+    OpcodeInfo { mnemonic: "call", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 142, len: 5 } }, // 0x50 Call
+    OpcodeInfo { mnemonic: "ret", is_terminator: true, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 147, len: 2 } }, // 0x51 Ret
+    OpcodeInfo { mnemonic: "host_call", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 149, len: 5 } }, // 0x52 HostCall
+    OpcodeInfo { mnemonic: "const.func", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 154, len: 2 } }, // 0x53 ConstFunc
+    OpcodeInfo { mnemonic: "call.indirect", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 156, len: 6 } }, // 0x54 CallIndirect
+    OpcodeInfo { mnemonic: "closure.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 162, len: 3 } }, // 0x55 ClosureNew
+    OpcodeInfo { mnemonic: "call.link", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 165, len: 5 } }, // 0x56 CallLink
+    OpcodeInfo { mnemonic: "call.link.guard", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 170, len: 6 } }, // 0x57 CallLinkGuard
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x58
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x59
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x5A
@@ -1048,103 +1059,103 @@ pub const OPCODE_INFO_BY_BYTE: &[OpcodeInfo] = &[
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x5D
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x5E
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0x5F
-    OpcodeInfo { mnemonic: "tuple.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 173, len: 2 } }, // 0x60 TupleNew
-    OpcodeInfo { mnemonic: "tuple.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 175, len: 3 } }, // 0x61 TupleGet
-    OpcodeInfo { mnemonic: "struct.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 178, len: 3 } }, // 0x62 StructNew
-    OpcodeInfo { mnemonic: "struct.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 181, len: 3 } }, // 0x63 StructGet
-    OpcodeInfo { mnemonic: "array.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 184, len: 3 } }, // 0x64 ArrayNew
-    OpcodeInfo { mnemonic: "array.len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 187, len: 2 } }, // 0x65 ArrayLen
-    OpcodeInfo { mnemonic: "array.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 189, len: 3 } }, // 0x66 ArrayGet
-    OpcodeInfo { mnemonic: "tuple.len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 192, len: 2 } }, // 0x67 TupleLen
-    OpcodeInfo { mnemonic: "struct.field_count", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 194, len: 2 } }, // 0x68 StructFieldCount
-    OpcodeInfo { mnemonic: "array.get_imm", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 196, len: 3 } }, // 0x69 ArrayGetImm
-    OpcodeInfo { mnemonic: "bytes.len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 199, len: 2 } }, // 0x6A BytesLen
-    OpcodeInfo { mnemonic: "str.len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 201, len: 2 } }, // 0x6B StrLen
-    OpcodeInfo { mnemonic: "i64.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 203, len: 3 } }, // 0x6C I64Div
-    OpcodeInfo { mnemonic: "i64.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 206, len: 3 } }, // 0x6D I64Rem
-    OpcodeInfo { mnemonic: "u64.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 209, len: 3 } }, // 0x6E U64Div
-    OpcodeInfo { mnemonic: "u64.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 212, len: 3 } }, // 0x6F U64Rem
-    OpcodeInfo { mnemonic: "i64.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 215, len: 2 } }, // 0x70 I64ToF64
-    OpcodeInfo { mnemonic: "u64.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 217, len: 2 } }, // 0x71 U64ToF64
-    OpcodeInfo { mnemonic: "f64.to_i64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 219, len: 2 } }, // 0x72 F64ToI64
-    OpcodeInfo { mnemonic: "f64.to_u64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 221, len: 2 } }, // 0x73 F64ToU64
-    OpcodeInfo { mnemonic: "dec.to_i64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 223, len: 2 } }, // 0x74 DecToI64
-    OpcodeInfo { mnemonic: "dec.to_u64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 225, len: 2 } }, // 0x75 DecToU64
-    OpcodeInfo { mnemonic: "i64.to_dec", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 227, len: 3 } }, // 0x76 I64ToDec
-    OpcodeInfo { mnemonic: "u64.to_dec", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 230, len: 3 } }, // 0x77 U64ToDec
-    OpcodeInfo { mnemonic: "bytes.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 233, len: 3 } }, // 0x78 BytesEq
-    OpcodeInfo { mnemonic: "str.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 236, len: 3 } }, // 0x79 StrEq
-    OpcodeInfo { mnemonic: "bytes.concat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 239, len: 3 } }, // 0x7A BytesConcat
-    OpcodeInfo { mnemonic: "str.concat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 242, len: 3 } }, // 0x7B StrConcat
-    OpcodeInfo { mnemonic: "bytes.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 245, len: 3 } }, // 0x7C BytesGet
-    OpcodeInfo { mnemonic: "bytes.get_imm", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 248, len: 3 } }, // 0x7D BytesGetImm
-    OpcodeInfo { mnemonic: "bytes.slice", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 251, len: 4 } }, // 0x7E BytesSlice
-    OpcodeInfo { mnemonic: "str.slice", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 255, len: 4 } }, // 0x7F StrSlice
-    OpcodeInfo { mnemonic: "str.to_bytes", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 259, len: 2 } }, // 0x80 StrToBytes
-    OpcodeInfo { mnemonic: "bytes.to_str", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 261, len: 2 } }, // 0x81 BytesToStr
-    OpcodeInfo { mnemonic: "f64.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 263, len: 3 } }, // 0x82 F64Div
-    OpcodeInfo { mnemonic: "f64.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 266, len: 3 } }, // 0x83 F64Eq
-    OpcodeInfo { mnemonic: "f64.lt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 269, len: 3 } }, // 0x84 F64Lt
-    OpcodeInfo { mnemonic: "f64.gt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 272, len: 3 } }, // 0x85 F64Gt
-    OpcodeInfo { mnemonic: "f64.le", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 275, len: 3 } }, // 0x86 F64Le
-    OpcodeInfo { mnemonic: "f64.ge", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 278, len: 3 } }, // 0x87 F64Ge
-    OpcodeInfo { mnemonic: "bool.and", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 281, len: 3 } }, // 0x88 BoolAnd
-    OpcodeInfo { mnemonic: "bool.or", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 284, len: 3 } }, // 0x89 BoolOr
-    OpcodeInfo { mnemonic: "bool.xor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 287, len: 3 } }, // 0x8A BoolXor
-    OpcodeInfo { mnemonic: "f64.neg", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 290, len: 2 } }, // 0x8B F64Neg
-    OpcodeInfo { mnemonic: "f64.abs", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 292, len: 2 } }, // 0x8C F64Abs
-    OpcodeInfo { mnemonic: "f64.min", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 294, len: 3 } }, // 0x8D F64Min
-    OpcodeInfo { mnemonic: "f64.max", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 297, len: 3 } }, // 0x8E F64Max
-    OpcodeInfo { mnemonic: "f64.min_num", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 300, len: 3 } }, // 0x8F F64MinNum
-    OpcodeInfo { mnemonic: "f64.max_num", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 303, len: 3 } }, // 0x90 F64MaxNum
-    OpcodeInfo { mnemonic: "f64.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 306, len: 3 } }, // 0x91 F64Rem
-    OpcodeInfo { mnemonic: "f64.to_bits", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 309, len: 2 } }, // 0x92 F64ToBits
-    OpcodeInfo { mnemonic: "f64.from_bits", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 311, len: 2 } }, // 0x93 F64FromBits
-    OpcodeInfo { mnemonic: "f64.floor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 313, len: 2 } }, // 0x94 F64Floor
-    OpcodeInfo { mnemonic: "f64.ceil", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 315, len: 2 } }, // 0x95 F64Ceil
-    OpcodeInfo { mnemonic: "f64.trunc", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 317, len: 2 } }, // 0x96 F64Trunc
-    OpcodeInfo { mnemonic: "f64.nearest", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 319, len: 2 } }, // 0x97 F64Nearest
-    OpcodeInfo { mnemonic: "f64.sqrt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 321, len: 2 } }, // 0x98 F64Sqrt
-    OpcodeInfo { mnemonic: "f64.copysign", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 323, len: 3 } }, // 0x99 F64CopySign
-    OpcodeInfo { mnemonic: "f64.to_i64_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 326, len: 2 } }, // 0x9A F64ToI64Sat
-    OpcodeInfo { mnemonic: "f64.to_u64_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 328, len: 2 } }, // 0x9B F64ToU64Sat
-    OpcodeInfo { mnemonic: "f64.ne", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 330, len: 3 } }, // 0x9C F64Ne
-    OpcodeInfo { mnemonic: "dec.cmp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 333, len: 3 } }, // 0x9D DecCmp
-    OpcodeInfo { mnemonic: "dec.scale", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 336, len: 2 } }, // 0x9E DecScale
-    OpcodeInfo { mnemonic: "dec.rescale", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 338, len: 4 } }, // 0x9F DecRescale
-    OpcodeInfo { mnemonic: "dec.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 342, len: 5 } }, // 0xA0 DecDiv
-    OpcodeInfo { mnemonic: "i64.add_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 347, len: 4 } }, // 0xA1 I64AddOvf
-    OpcodeInfo { mnemonic: "i64.sub_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 351, len: 4 } }, // 0xA2 I64SubOvf
-    OpcodeInfo { mnemonic: "i64.mul_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 355, len: 4 } }, // 0xA3 I64MulOvf
-    OpcodeInfo { mnemonic: "u64.add_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 359, len: 4 } }, // 0xA4 U64AddOvf
-    OpcodeInfo { mnemonic: "u64.sub_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 363, len: 4 } }, // 0xA5 U64SubOvf
-    OpcodeInfo { mnemonic: "u64.mul_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 367, len: 4 } }, // 0xA6 U64MulOvf
+    OpcodeInfo { mnemonic: "tuple.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 176, len: 2 } }, // 0x60 TupleNew
+    OpcodeInfo { mnemonic: "tuple.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 178, len: 3 } }, // 0x61 TupleGet
+    OpcodeInfo { mnemonic: "struct.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 181, len: 3 } }, // 0x62 StructNew
+    OpcodeInfo { mnemonic: "struct.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 184, len: 3 } }, // 0x63 StructGet
+    OpcodeInfo { mnemonic: "array.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 187, len: 3 } }, // 0x64 ArrayNew
+    OpcodeInfo { mnemonic: "array.len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 190, len: 2 } }, // 0x65 ArrayLen
+    OpcodeInfo { mnemonic: "array.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 192, len: 3 } }, // 0x66 ArrayGet
+    OpcodeInfo { mnemonic: "tuple.len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 195, len: 2 } }, // 0x67 TupleLen
+    OpcodeInfo { mnemonic: "struct.field_count", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 197, len: 2 } }, // 0x68 StructFieldCount
+    OpcodeInfo { mnemonic: "array.get_imm", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 199, len: 3 } }, // 0x69 ArrayGetImm
+    OpcodeInfo { mnemonic: "bytes.len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 202, len: 2 } }, // 0x6A BytesLen
+    OpcodeInfo { mnemonic: "str.len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 204, len: 2 } }, // 0x6B StrLen
+    OpcodeInfo { mnemonic: "i64.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 206, len: 3 } }, // 0x6C I64Div
+    OpcodeInfo { mnemonic: "i64.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 209, len: 3 } }, // 0x6D I64Rem
+    OpcodeInfo { mnemonic: "u64.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 212, len: 3 } }, // 0x6E U64Div
+    OpcodeInfo { mnemonic: "u64.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 215, len: 3 } }, // 0x6F U64Rem
+    OpcodeInfo { mnemonic: "i64.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 218, len: 2 } }, // 0x70 I64ToF64
+    OpcodeInfo { mnemonic: "u64.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 220, len: 2 } }, // 0x71 U64ToF64
+    OpcodeInfo { mnemonic: "f64.to_i64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 222, len: 2 } }, // 0x72 F64ToI64
+    OpcodeInfo { mnemonic: "f64.to_u64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 224, len: 2 } }, // 0x73 F64ToU64
+    OpcodeInfo { mnemonic: "dec.to_i64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 226, len: 2 } }, // 0x74 DecToI64
+    OpcodeInfo { mnemonic: "dec.to_u64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 228, len: 2 } }, // 0x75 DecToU64
+    OpcodeInfo { mnemonic: "i64.to_dec", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 230, len: 3 } }, // 0x76 I64ToDec
+    OpcodeInfo { mnemonic: "u64.to_dec", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 233, len: 3 } }, // 0x77 U64ToDec
+    OpcodeInfo { mnemonic: "bytes.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 236, len: 3 } }, // 0x78 BytesEq
+    OpcodeInfo { mnemonic: "str.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 239, len: 3 } }, // 0x79 StrEq
+    OpcodeInfo { mnemonic: "bytes.concat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 242, len: 3 } }, // 0x7A BytesConcat
+    OpcodeInfo { mnemonic: "str.concat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 245, len: 3 } }, // 0x7B StrConcat
+    OpcodeInfo { mnemonic: "bytes.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 248, len: 3 } }, // 0x7C BytesGet
+    OpcodeInfo { mnemonic: "bytes.get_imm", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 251, len: 3 } }, // 0x7D BytesGetImm
+    OpcodeInfo { mnemonic: "bytes.slice", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 254, len: 4 } }, // 0x7E BytesSlice
+    OpcodeInfo { mnemonic: "str.slice", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 258, len: 4 } }, // 0x7F StrSlice
+    OpcodeInfo { mnemonic: "str.to_bytes", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 262, len: 2 } }, // 0x80 StrToBytes
+    OpcodeInfo { mnemonic: "bytes.to_str", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 264, len: 2 } }, // 0x81 BytesToStr
+    OpcodeInfo { mnemonic: "f64.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 266, len: 3 } }, // 0x82 F64Div
+    OpcodeInfo { mnemonic: "f64.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 269, len: 3 } }, // 0x83 F64Eq
+    OpcodeInfo { mnemonic: "f64.lt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 272, len: 3 } }, // 0x84 F64Lt
+    OpcodeInfo { mnemonic: "f64.gt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 275, len: 3 } }, // 0x85 F64Gt
+    OpcodeInfo { mnemonic: "f64.le", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 278, len: 3 } }, // 0x86 F64Le
+    OpcodeInfo { mnemonic: "f64.ge", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 281, len: 3 } }, // 0x87 F64Ge
+    OpcodeInfo { mnemonic: "bool.and", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 284, len: 3 } }, // 0x88 BoolAnd
+    OpcodeInfo { mnemonic: "bool.or", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 287, len: 3 } }, // 0x89 BoolOr
+    OpcodeInfo { mnemonic: "bool.xor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 290, len: 3 } }, // 0x8A BoolXor
+    OpcodeInfo { mnemonic: "f64.neg", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 293, len: 2 } }, // 0x8B F64Neg
+    OpcodeInfo { mnemonic: "f64.abs", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 295, len: 2 } }, // 0x8C F64Abs
+    OpcodeInfo { mnemonic: "f64.min", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 297, len: 3 } }, // 0x8D F64Min
+    OpcodeInfo { mnemonic: "f64.max", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 300, len: 3 } }, // 0x8E F64Max
+    OpcodeInfo { mnemonic: "f64.min_num", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 303, len: 3 } }, // 0x8F F64MinNum
+    OpcodeInfo { mnemonic: "f64.max_num", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 306, len: 3 } }, // 0x90 F64MaxNum
+    OpcodeInfo { mnemonic: "f64.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 309, len: 3 } }, // 0x91 F64Rem
+    OpcodeInfo { mnemonic: "f64.to_bits", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 312, len: 2 } }, // 0x92 F64ToBits
+    OpcodeInfo { mnemonic: "f64.from_bits", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 314, len: 2 } }, // 0x93 F64FromBits
+    OpcodeInfo { mnemonic: "f64.floor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 316, len: 2 } }, // 0x94 F64Floor
+    OpcodeInfo { mnemonic: "f64.ceil", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 318, len: 2 } }, // 0x95 F64Ceil
+    OpcodeInfo { mnemonic: "f64.trunc", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 320, len: 2 } }, // 0x96 F64Trunc
+    OpcodeInfo { mnemonic: "f64.nearest", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 322, len: 2 } }, // 0x97 F64Nearest
+    OpcodeInfo { mnemonic: "f64.sqrt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 324, len: 2 } }, // 0x98 F64Sqrt
+    OpcodeInfo { mnemonic: "f64.copysign", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 326, len: 3 } }, // 0x99 F64CopySign
+    OpcodeInfo { mnemonic: "f64.to_i64_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 329, len: 2 } }, // 0x9A F64ToI64Sat
+    OpcodeInfo { mnemonic: "f64.to_u64_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 331, len: 2 } }, // 0x9B F64ToU64Sat
+    OpcodeInfo { mnemonic: "f64.ne", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 333, len: 3 } }, // 0x9C F64Ne
+    OpcodeInfo { mnemonic: "dec.cmp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 336, len: 3 } }, // 0x9D DecCmp
+    OpcodeInfo { mnemonic: "dec.scale", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 339, len: 2 } }, // 0x9E DecScale
+    OpcodeInfo { mnemonic: "dec.rescale", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 341, len: 4 } }, // 0x9F DecRescale
+    OpcodeInfo { mnemonic: "dec.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 345, len: 5 } }, // 0xA0 DecDiv
+    OpcodeInfo { mnemonic: "i64.add_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 350, len: 4 } }, // 0xA1 I64AddOvf
+    OpcodeInfo { mnemonic: "i64.sub_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 354, len: 4 } }, // 0xA2 I64SubOvf
+    OpcodeInfo { mnemonic: "i64.mul_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 358, len: 4 } }, // 0xA3 I64MulOvf
+    OpcodeInfo { mnemonic: "u64.add_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 362, len: 4 } }, // 0xA4 U64AddOvf
+    OpcodeInfo { mnemonic: "u64.sub_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 366, len: 4 } }, // 0xA5 U64SubOvf
+    OpcodeInfo { mnemonic: "u64.mul_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 370, len: 4 } }, // 0xA6 U64MulOvf
 ];
 
 /// Metadata for opcodes under [`OpcodePrefix::Extended`], indexed by the byte after the prefix.
 const EXTENDED_OPCODE_INFO: &[OpcodeInfo] = &[
-    OpcodeInfo { mnemonic: "u64.clz", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 371, len: 2 } }, // 0xFC 0x00 U64Clz
-    OpcodeInfo { mnemonic: "u64.ctz", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 373, len: 2 } }, // 0xFC 0x01 U64Ctz
-    OpcodeInfo { mnemonic: "u64.popcnt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 375, len: 2 } }, // 0xFC 0x02 U64Popcnt
-    OpcodeInfo { mnemonic: "u64.rotl", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 377, len: 3 } }, // 0xFC 0x03 U64Rotl
-    OpcodeInfo { mnemonic: "u64.rotr", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 380, len: 3 } }, // 0xFC 0x04 U64Rotr
-    OpcodeInfo { mnemonic: "cont.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 383, len: 3 } }, // 0xFC 0x05 ContNew
-    OpcodeInfo { mnemonic: "resume", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 386, len: 6 } }, // 0xFC 0x06 Resume
-    OpcodeInfo { mnemonic: "suspend", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 392, len: 5 } }, // 0xFC 0x07 Suspend
-    OpcodeInfo { mnemonic: "resume_throw", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 397, len: 7 } }, // 0xFC 0x08 ResumeThrow
-    OpcodeInfo { mnemonic: "cont.bind", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 404, len: 5 } }, // 0xFC 0x09 ContBind
-    OpcodeInfo { mnemonic: "cont.drop", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 409, len: 1 } }, // 0xFC 0x0A ContDrop
-    OpcodeInfo { mnemonic: "f64.round_half_away", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 410, len: 2 } }, // 0xFC 0x0B F64RoundHalfAway
-    OpcodeInfo { mnemonic: "f64.clamp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 412, len: 4 } }, // 0xFC 0x0C F64Clamp
-    OpcodeInfo { mnemonic: "obj.key", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 416, len: 2 } }, // 0xFC 0x0D ObjKey
-    OpcodeInfo { mnemonic: "obj.convert", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 418, len: 2 } }, // 0xFC 0x0E ObjConvert
-    OpcodeInfo { mnemonic: "obj.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 420, len: 3 } }, // 0xFC 0x0F ObjEq
-    OpcodeInfo { mnemonic: "f64.pow", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 423, len: 3 } }, // 0xFC 0x10 F64Pow
-    OpcodeInfo { mnemonic: "f64.exp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 426, len: 2 } }, // 0xFC 0x11 F64Exp
-    OpcodeInfo { mnemonic: "f64.ln", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 428, len: 2 } }, // 0xFC 0x12 F64Ln
-    OpcodeInfo { mnemonic: "f64.sin", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 430, len: 2 } }, // 0xFC 0x13 F64Sin
-    OpcodeInfo { mnemonic: "f64.cos", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 432, len: 2 } }, // 0xFC 0x14 F64Cos
-    OpcodeInfo { mnemonic: "f64.atan2", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 434, len: 3 } }, // 0xFC 0x15 F64Atan2
+    OpcodeInfo { mnemonic: "u64.clz", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 374, len: 2 } }, // 0xFC 0x00 U64Clz
+    OpcodeInfo { mnemonic: "u64.ctz", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 376, len: 2 } }, // 0xFC 0x01 U64Ctz
+    OpcodeInfo { mnemonic: "u64.popcnt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 378, len: 2 } }, // 0xFC 0x02 U64Popcnt
+    OpcodeInfo { mnemonic: "u64.rotl", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 380, len: 3 } }, // 0xFC 0x03 U64Rotl
+    OpcodeInfo { mnemonic: "u64.rotr", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 383, len: 3 } }, // 0xFC 0x04 U64Rotr
+    OpcodeInfo { mnemonic: "cont.new", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 386, len: 3 } }, // 0xFC 0x05 ContNew
+    OpcodeInfo { mnemonic: "resume", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 389, len: 6 } }, // 0xFC 0x06 Resume
+    OpcodeInfo { mnemonic: "suspend", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 395, len: 5 } }, // 0xFC 0x07 Suspend
+    OpcodeInfo { mnemonic: "resume_throw", is_terminator: false, flags: OpcodeFlags::CALL_LIKE, operands: OperandLayout { start: 400, len: 7 } }, // 0xFC 0x08 ResumeThrow
+    OpcodeInfo { mnemonic: "cont.bind", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 407, len: 5 } }, // 0xFC 0x09 ContBind
+    OpcodeInfo { mnemonic: "cont.drop", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 412, len: 1 } }, // 0xFC 0x0A ContDrop
+    OpcodeInfo { mnemonic: "f64.round_half_away", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 413, len: 2 } }, // 0xFC 0x0B F64RoundHalfAway
+    OpcodeInfo { mnemonic: "f64.clamp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 415, len: 4 } }, // 0xFC 0x0C F64Clamp
+    OpcodeInfo { mnemonic: "obj.key", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 419, len: 2 } }, // 0xFC 0x0D ObjKey
+    OpcodeInfo { mnemonic: "obj.convert", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 421, len: 2 } }, // 0xFC 0x0E ObjConvert
+    OpcodeInfo { mnemonic: "obj.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 423, len: 3 } }, // 0xFC 0x0F ObjEq
+    OpcodeInfo { mnemonic: "f64.pow", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 426, len: 3 } }, // 0xFC 0x10 F64Pow
+    OpcodeInfo { mnemonic: "f64.exp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 429, len: 2 } }, // 0xFC 0x11 F64Exp
+    OpcodeInfo { mnemonic: "f64.ln", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 431, len: 2 } }, // 0xFC 0x12 F64Ln
+    OpcodeInfo { mnemonic: "f64.sin", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 433, len: 2 } }, // 0xFC 0x13 F64Sin
+    OpcodeInfo { mnemonic: "f64.cos", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 435, len: 2 } }, // 0xFC 0x14 F64Cos
+    OpcodeInfo { mnemonic: "f64.atan2", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 437, len: 3 } }, // 0xFC 0x15 F64Atan2
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFC 0x16
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFC 0x17
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFC 0x18
@@ -1155,38 +1166,38 @@ const EXTENDED_OPCODE_INFO: &[OpcodeInfo] = &[
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFC 0x1D
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFC 0x1E
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFC 0x1F
-    OpcodeInfo { mnemonic: "obj.bytes_len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 437, len: 2 } }, // 0xFC 0x20 ObjBytesLen
-    OpcodeInfo { mnemonic: "obj.bytes_get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 439, len: 3 } }, // 0xFC 0x21 ObjBytesGet
-    OpcodeInfo { mnemonic: "obj.utf8_next", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 442, len: 5 } }, // 0xFC 0x22 ObjUtf8Next
-    OpcodeInfo { mnemonic: "obj.utf8_prev", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 447, len: 5 } }, // 0xFC 0x23 ObjUtf8Prev
-    OpcodeInfo { mnemonic: "global.has", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 452, len: 2 } }, // 0xFC 0x24 GlobalHas
-    OpcodeInfo { mnemonic: "global.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 454, len: 2 } }, // 0xFC 0x25 GlobalGet
-    OpcodeInfo { mnemonic: "global.set", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 456, len: 2 } }, // 0xFC 0x26 GlobalSet
-    OpcodeInfo { mnemonic: "obj.field", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 458, len: 3 } }, // 0xFC 0x27 ObjField
-    OpcodeInfo { mnemonic: "obj.set_field", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 461, len: 3 } }, // 0xFC 0x28 ObjSetField
+    OpcodeInfo { mnemonic: "obj.bytes_len", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 440, len: 2 } }, // 0xFC 0x20 ObjBytesLen
+    OpcodeInfo { mnemonic: "obj.bytes_get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 442, len: 3 } }, // 0xFC 0x21 ObjBytesGet
+    OpcodeInfo { mnemonic: "obj.utf8_next", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 445, len: 5 } }, // 0xFC 0x22 ObjUtf8Next
+    OpcodeInfo { mnemonic: "obj.utf8_prev", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 450, len: 5 } }, // 0xFC 0x23 ObjUtf8Prev
+    OpcodeInfo { mnemonic: "global.has", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 455, len: 2 } }, // 0xFC 0x24 GlobalHas
+    OpcodeInfo { mnemonic: "global.get", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 457, len: 2 } }, // 0xFC 0x25 GlobalGet
+    OpcodeInfo { mnemonic: "global.set", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 459, len: 2 } }, // 0xFC 0x26 GlobalSet
+    OpcodeInfo { mnemonic: "obj.field", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 461, len: 3 } }, // 0xFC 0x27 ObjField
+    OpcodeInfo { mnemonic: "obj.set_field", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 464, len: 3 } }, // 0xFC 0x28 ObjSetField
 ];
 
 /// Metadata for opcodes under [`OpcodePrefix::Numeric32`], indexed by the byte after the prefix.
 const NUMERIC32_OPCODE_INFO: &[OpcodeInfo] = &[
-    OpcodeInfo { mnemonic: "const.i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 464, len: 2 } }, // 0xFD 0x00 ConstI32
-    OpcodeInfo { mnemonic: "i32.add", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 466, len: 3 } }, // 0xFD 0x01 I32Add
-    OpcodeInfo { mnemonic: "i32.sub", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 469, len: 3 } }, // 0xFD 0x02 I32Sub
-    OpcodeInfo { mnemonic: "i32.mul", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 472, len: 3 } }, // 0xFD 0x03 I32Mul
-    OpcodeInfo { mnemonic: "i32.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 475, len: 3 } }, // 0xFD 0x04 I32Div
-    OpcodeInfo { mnemonic: "i32.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 478, len: 3 } }, // 0xFD 0x05 I32Rem
-    OpcodeInfo { mnemonic: "i32.add_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 481, len: 4 } }, // 0xFD 0x06 I32AddOvf
-    OpcodeInfo { mnemonic: "i32.sub_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 485, len: 4 } }, // 0xFD 0x07 I32SubOvf
-    OpcodeInfo { mnemonic: "i32.mul_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 489, len: 4 } }, // 0xFD 0x08 I32MulOvf
-    OpcodeInfo { mnemonic: "i32.and", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 493, len: 3 } }, // 0xFD 0x09 I32And
-    OpcodeInfo { mnemonic: "i32.or", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 496, len: 3 } }, // 0xFD 0x0A I32Or
-    OpcodeInfo { mnemonic: "i32.xor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 499, len: 3 } }, // 0xFD 0x0B I32Xor
-    OpcodeInfo { mnemonic: "i32.shl", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 502, len: 3 } }, // 0xFD 0x0C I32Shl
-    OpcodeInfo { mnemonic: "i32.shr", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 505, len: 3 } }, // 0xFD 0x0D I32Shr
-    OpcodeInfo { mnemonic: "i32.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 508, len: 3 } }, // 0xFD 0x0E I32Eq
-    OpcodeInfo { mnemonic: "i32.lt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 511, len: 3 } }, // 0xFD 0x0F I32Lt
-    OpcodeInfo { mnemonic: "i32.gt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 514, len: 3 } }, // 0xFD 0x10 I32Gt
-    OpcodeInfo { mnemonic: "i32.le", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 517, len: 3 } }, // 0xFD 0x11 I32Le
-    OpcodeInfo { mnemonic: "i32.ge", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 520, len: 3 } }, // 0xFD 0x12 I32Ge
+    OpcodeInfo { mnemonic: "const.i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 467, len: 2 } }, // 0xFD 0x00 ConstI32
+    OpcodeInfo { mnemonic: "i32.add", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 469, len: 3 } }, // 0xFD 0x01 I32Add
+    OpcodeInfo { mnemonic: "i32.sub", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 472, len: 3 } }, // 0xFD 0x02 I32Sub
+    OpcodeInfo { mnemonic: "i32.mul", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 475, len: 3 } }, // 0xFD 0x03 I32Mul
+    OpcodeInfo { mnemonic: "i32.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 478, len: 3 } }, // 0xFD 0x04 I32Div
+    OpcodeInfo { mnemonic: "i32.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 481, len: 3 } }, // 0xFD 0x05 I32Rem
+    OpcodeInfo { mnemonic: "i32.add_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 484, len: 4 } }, // 0xFD 0x06 I32AddOvf
+    OpcodeInfo { mnemonic: "i32.sub_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 488, len: 4 } }, // 0xFD 0x07 I32SubOvf
+    OpcodeInfo { mnemonic: "i32.mul_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 492, len: 4 } }, // 0xFD 0x08 I32MulOvf
+    OpcodeInfo { mnemonic: "i32.and", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 496, len: 3 } }, // 0xFD 0x09 I32And
+    OpcodeInfo { mnemonic: "i32.or", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 499, len: 3 } }, // 0xFD 0x0A I32Or
+    OpcodeInfo { mnemonic: "i32.xor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 502, len: 3 } }, // 0xFD 0x0B I32Xor
+    OpcodeInfo { mnemonic: "i32.shl", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 505, len: 3 } }, // 0xFD 0x0C I32Shl
+    OpcodeInfo { mnemonic: "i32.shr", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 508, len: 3 } }, // 0xFD 0x0D I32Shr
+    OpcodeInfo { mnemonic: "i32.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 511, len: 3 } }, // 0xFD 0x0E I32Eq
+    OpcodeInfo { mnemonic: "i32.lt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 514, len: 3 } }, // 0xFD 0x0F I32Lt
+    OpcodeInfo { mnemonic: "i32.gt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 517, len: 3 } }, // 0xFD 0x10 I32Gt
+    OpcodeInfo { mnemonic: "i32.le", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 520, len: 3 } }, // 0xFD 0x11 I32Le
+    OpcodeInfo { mnemonic: "i32.ge", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 523, len: 3 } }, // 0xFD 0x12 I32Ge
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x13
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x14
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x15
@@ -1232,30 +1243,30 @@ const NUMERIC32_OPCODE_INFO: &[OpcodeInfo] = &[
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x3D
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x3E
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x3F
-    OpcodeInfo { mnemonic: "const.u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 523, len: 2 } }, // 0xFD 0x40 ConstU32
-    OpcodeInfo { mnemonic: "u32.add", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 525, len: 3 } }, // 0xFD 0x41 U32Add
-    OpcodeInfo { mnemonic: "u32.sub", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 528, len: 3 } }, // 0xFD 0x42 U32Sub
-    OpcodeInfo { mnemonic: "u32.mul", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 531, len: 3 } }, // 0xFD 0x43 U32Mul
-    OpcodeInfo { mnemonic: "u32.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 534, len: 3 } }, // 0xFD 0x44 U32Div
-    OpcodeInfo { mnemonic: "u32.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 537, len: 3 } }, // 0xFD 0x45 U32Rem
-    OpcodeInfo { mnemonic: "u32.add_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 540, len: 4 } }, // 0xFD 0x46 U32AddOvf
-    OpcodeInfo { mnemonic: "u32.sub_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 544, len: 4 } }, // 0xFD 0x47 U32SubOvf
-    OpcodeInfo { mnemonic: "u32.mul_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 548, len: 4 } }, // 0xFD 0x48 U32MulOvf
-    OpcodeInfo { mnemonic: "u32.and", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 552, len: 3 } }, // 0xFD 0x49 U32And
-    OpcodeInfo { mnemonic: "u32.or", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 555, len: 3 } }, // 0xFD 0x4A U32Or
-    OpcodeInfo { mnemonic: "u32.xor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 558, len: 3 } }, // 0xFD 0x4B U32Xor
-    OpcodeInfo { mnemonic: "u32.shl", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 561, len: 3 } }, // 0xFD 0x4C U32Shl
-    OpcodeInfo { mnemonic: "u32.shr", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 564, len: 3 } }, // 0xFD 0x4D U32Shr
-    OpcodeInfo { mnemonic: "u32.clz", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 567, len: 2 } }, // 0xFD 0x4E U32Clz
-    OpcodeInfo { mnemonic: "u32.ctz", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 569, len: 2 } }, // 0xFD 0x4F U32Ctz
-    OpcodeInfo { mnemonic: "u32.popcnt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 571, len: 2 } }, // 0xFD 0x50 U32Popcnt
-    OpcodeInfo { mnemonic: "u32.rotl", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 573, len: 3 } }, // 0xFD 0x51 U32Rotl
-    OpcodeInfo { mnemonic: "u32.rotr", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 576, len: 3 } }, // 0xFD 0x52 U32Rotr
-    OpcodeInfo { mnemonic: "u32.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 579, len: 3 } }, // 0xFD 0x53 U32Eq
-    OpcodeInfo { mnemonic: "u32.lt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 582, len: 3 } }, // 0xFD 0x54 U32Lt
-    OpcodeInfo { mnemonic: "u32.gt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 585, len: 3 } }, // 0xFD 0x55 U32Gt
-    OpcodeInfo { mnemonic: "u32.le", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 588, len: 3 } }, // 0xFD 0x56 U32Le
-    OpcodeInfo { mnemonic: "u32.ge", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 591, len: 3 } }, // 0xFD 0x57 U32Ge
+    OpcodeInfo { mnemonic: "const.u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 526, len: 2 } }, // 0xFD 0x40 ConstU32
+    OpcodeInfo { mnemonic: "u32.add", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 528, len: 3 } }, // 0xFD 0x41 U32Add
+    OpcodeInfo { mnemonic: "u32.sub", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 531, len: 3 } }, // 0xFD 0x42 U32Sub
+    OpcodeInfo { mnemonic: "u32.mul", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 534, len: 3 } }, // 0xFD 0x43 U32Mul
+    OpcodeInfo { mnemonic: "u32.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 537, len: 3 } }, // 0xFD 0x44 U32Div
+    OpcodeInfo { mnemonic: "u32.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 540, len: 3 } }, // 0xFD 0x45 U32Rem
+    OpcodeInfo { mnemonic: "u32.add_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 543, len: 4 } }, // 0xFD 0x46 U32AddOvf
+    OpcodeInfo { mnemonic: "u32.sub_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 547, len: 4 } }, // 0xFD 0x47 U32SubOvf
+    OpcodeInfo { mnemonic: "u32.mul_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 551, len: 4 } }, // 0xFD 0x48 U32MulOvf
+    OpcodeInfo { mnemonic: "u32.and", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 555, len: 3 } }, // 0xFD 0x49 U32And
+    OpcodeInfo { mnemonic: "u32.or", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 558, len: 3 } }, // 0xFD 0x4A U32Or
+    OpcodeInfo { mnemonic: "u32.xor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 561, len: 3 } }, // 0xFD 0x4B U32Xor
+    OpcodeInfo { mnemonic: "u32.shl", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 564, len: 3 } }, // 0xFD 0x4C U32Shl
+    OpcodeInfo { mnemonic: "u32.shr", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 567, len: 3 } }, // 0xFD 0x4D U32Shr
+    OpcodeInfo { mnemonic: "u32.clz", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 570, len: 2 } }, // 0xFD 0x4E U32Clz
+    OpcodeInfo { mnemonic: "u32.ctz", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 572, len: 2 } }, // 0xFD 0x4F U32Ctz
+    OpcodeInfo { mnemonic: "u32.popcnt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 574, len: 2 } }, // 0xFD 0x50 U32Popcnt
+    OpcodeInfo { mnemonic: "u32.rotl", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 576, len: 3 } }, // 0xFD 0x51 U32Rotl
+    OpcodeInfo { mnemonic: "u32.rotr", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 579, len: 3 } }, // 0xFD 0x52 U32Rotr
+    OpcodeInfo { mnemonic: "u32.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 582, len: 3 } }, // 0xFD 0x53 U32Eq
+    OpcodeInfo { mnemonic: "u32.lt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 585, len: 3 } }, // 0xFD 0x54 U32Lt
+    OpcodeInfo { mnemonic: "u32.gt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 588, len: 3 } }, // 0xFD 0x55 U32Gt
+    OpcodeInfo { mnemonic: "u32.le", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 591, len: 3 } }, // 0xFD 0x56 U32Le
+    OpcodeInfo { mnemonic: "u32.ge", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 594, len: 3 } }, // 0xFD 0x57 U32Ge
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x58
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x59
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x5A
@@ -1296,44 +1307,44 @@ const NUMERIC32_OPCODE_INFO: &[OpcodeInfo] = &[
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x7D
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x7E
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x7F
-    OpcodeInfo { mnemonic: "const.f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 594, len: 2 } }, // 0xFD 0x80 ConstF32
-    OpcodeInfo { mnemonic: "f32.add", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 596, len: 3 } }, // 0xFD 0x81 F32Add
-    OpcodeInfo { mnemonic: "f32.sub", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 599, len: 3 } }, // 0xFD 0x82 F32Sub
-    OpcodeInfo { mnemonic: "f32.mul", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 602, len: 3 } }, // 0xFD 0x83 F32Mul
-    OpcodeInfo { mnemonic: "f32.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 605, len: 3 } }, // 0xFD 0x84 F32Div
-    OpcodeInfo { mnemonic: "f32.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 608, len: 3 } }, // 0xFD 0x85 F32Rem
-    OpcodeInfo { mnemonic: "f32.neg", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 611, len: 2 } }, // 0xFD 0x86 F32Neg
-    OpcodeInfo { mnemonic: "f32.abs", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 613, len: 2 } }, // 0xFD 0x87 F32Abs
-    OpcodeInfo { mnemonic: "f32.min", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 615, len: 3 } }, // 0xFD 0x88 F32Min
-    OpcodeInfo { mnemonic: "f32.max", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 618, len: 3 } }, // 0xFD 0x89 F32Max
-    OpcodeInfo { mnemonic: "f32.min_num", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 621, len: 3 } }, // 0xFD 0x8A F32MinNum
-    OpcodeInfo { mnemonic: "f32.max_num", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 624, len: 3 } }, // 0xFD 0x8B F32MaxNum
-    OpcodeInfo { mnemonic: "f32.copysign", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 627, len: 3 } }, // 0xFD 0x8C F32CopySign
-    OpcodeInfo { mnemonic: "f32.floor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 630, len: 2 } }, // 0xFD 0x8D F32Floor
-    OpcodeInfo { mnemonic: "f32.ceil", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 632, len: 2 } }, // 0xFD 0x8E F32Ceil
-    OpcodeInfo { mnemonic: "f32.trunc", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 634, len: 2 } }, // 0xFD 0x8F F32Trunc
-    OpcodeInfo { mnemonic: "f32.nearest", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 636, len: 2 } }, // 0xFD 0x90 F32Nearest
-    OpcodeInfo { mnemonic: "f32.sqrt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 638, len: 2 } }, // 0xFD 0x91 F32Sqrt
-    OpcodeInfo { mnemonic: "f32.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 640, len: 3 } }, // 0xFD 0x92 F32Eq
-    OpcodeInfo { mnemonic: "f32.ne", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 643, len: 3 } }, // 0xFD 0x93 F32Ne
-    OpcodeInfo { mnemonic: "f32.lt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 646, len: 3 } }, // 0xFD 0x94 F32Lt
-    OpcodeInfo { mnemonic: "f32.gt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 649, len: 3 } }, // 0xFD 0x95 F32Gt
-    OpcodeInfo { mnemonic: "f32.le", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 652, len: 3 } }, // 0xFD 0x96 F32Le
-    OpcodeInfo { mnemonic: "f32.ge", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 655, len: 3 } }, // 0xFD 0x97 F32Ge
-    OpcodeInfo { mnemonic: "f32.round_half_away", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 658, len: 2 } }, // 0xFD 0x98 F32RoundHalfAway
-    OpcodeInfo { mnemonic: "f32.clamp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 660, len: 4 } }, // 0xFD 0x99 F32Clamp
+    OpcodeInfo { mnemonic: "const.f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 597, len: 2 } }, // 0xFD 0x80 ConstF32
+    OpcodeInfo { mnemonic: "f32.add", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 599, len: 3 } }, // 0xFD 0x81 F32Add
+    OpcodeInfo { mnemonic: "f32.sub", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 602, len: 3 } }, // 0xFD 0x82 F32Sub
+    OpcodeInfo { mnemonic: "f32.mul", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 605, len: 3 } }, // 0xFD 0x83 F32Mul
+    OpcodeInfo { mnemonic: "f32.div", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 608, len: 3 } }, // 0xFD 0x84 F32Div
+    OpcodeInfo { mnemonic: "f32.rem", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 611, len: 3 } }, // 0xFD 0x85 F32Rem
+    OpcodeInfo { mnemonic: "f32.neg", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 614, len: 2 } }, // 0xFD 0x86 F32Neg
+    OpcodeInfo { mnemonic: "f32.abs", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 616, len: 2 } }, // 0xFD 0x87 F32Abs
+    OpcodeInfo { mnemonic: "f32.min", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 618, len: 3 } }, // 0xFD 0x88 F32Min
+    OpcodeInfo { mnemonic: "f32.max", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 621, len: 3 } }, // 0xFD 0x89 F32Max
+    OpcodeInfo { mnemonic: "f32.min_num", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 624, len: 3 } }, // 0xFD 0x8A F32MinNum
+    OpcodeInfo { mnemonic: "f32.max_num", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 627, len: 3 } }, // 0xFD 0x8B F32MaxNum
+    OpcodeInfo { mnemonic: "f32.copysign", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 630, len: 3 } }, // 0xFD 0x8C F32CopySign
+    OpcodeInfo { mnemonic: "f32.floor", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 633, len: 2 } }, // 0xFD 0x8D F32Floor
+    OpcodeInfo { mnemonic: "f32.ceil", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 635, len: 2 } }, // 0xFD 0x8E F32Ceil
+    OpcodeInfo { mnemonic: "f32.trunc", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 637, len: 2 } }, // 0xFD 0x8F F32Trunc
+    OpcodeInfo { mnemonic: "f32.nearest", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 639, len: 2 } }, // 0xFD 0x90 F32Nearest
+    OpcodeInfo { mnemonic: "f32.sqrt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 641, len: 2 } }, // 0xFD 0x91 F32Sqrt
+    OpcodeInfo { mnemonic: "f32.eq", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 643, len: 3 } }, // 0xFD 0x92 F32Eq
+    OpcodeInfo { mnemonic: "f32.ne", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 646, len: 3 } }, // 0xFD 0x93 F32Ne
+    OpcodeInfo { mnemonic: "f32.lt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 649, len: 3 } }, // 0xFD 0x94 F32Lt
+    OpcodeInfo { mnemonic: "f32.gt", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 652, len: 3 } }, // 0xFD 0x95 F32Gt
+    OpcodeInfo { mnemonic: "f32.le", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 655, len: 3 } }, // 0xFD 0x96 F32Le
+    OpcodeInfo { mnemonic: "f32.ge", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 658, len: 3 } }, // 0xFD 0x97 F32Ge
+    OpcodeInfo { mnemonic: "f32.round_half_away", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 661, len: 2 } }, // 0xFD 0x98 F32RoundHalfAway
+    OpcodeInfo { mnemonic: "f32.clamp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 663, len: 4 } }, // 0xFD 0x99 F32Clamp
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x9A
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x9B
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x9C
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x9D
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x9E
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0x9F
-    OpcodeInfo { mnemonic: "f32.pow", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 664, len: 3 } }, // 0xFD 0xA0 F32Pow
-    OpcodeInfo { mnemonic: "f32.exp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 667, len: 2 } }, // 0xFD 0xA1 F32Exp
-    OpcodeInfo { mnemonic: "f32.ln", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 669, len: 2 } }, // 0xFD 0xA2 F32Ln
-    OpcodeInfo { mnemonic: "f32.sin", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 671, len: 2 } }, // 0xFD 0xA3 F32Sin
-    OpcodeInfo { mnemonic: "f32.cos", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 673, len: 2 } }, // 0xFD 0xA4 F32Cos
-    OpcodeInfo { mnemonic: "f32.atan2", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 675, len: 3 } }, // 0xFD 0xA5 F32Atan2
+    OpcodeInfo { mnemonic: "f32.pow", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 667, len: 3 } }, // 0xFD 0xA0 F32Pow
+    OpcodeInfo { mnemonic: "f32.exp", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 670, len: 2 } }, // 0xFD 0xA1 F32Exp
+    OpcodeInfo { mnemonic: "f32.ln", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 672, len: 2 } }, // 0xFD 0xA2 F32Ln
+    OpcodeInfo { mnemonic: "f32.sin", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 674, len: 2 } }, // 0xFD 0xA3 F32Sin
+    OpcodeInfo { mnemonic: "f32.cos", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 676, len: 2 } }, // 0xFD 0xA4 F32Cos
+    OpcodeInfo { mnemonic: "f32.atan2", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 678, len: 3 } }, // 0xFD 0xA5 F32Atan2
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0xA6
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0xA7
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0xA8
@@ -1360,51 +1371,51 @@ const NUMERIC32_OPCODE_INFO: &[OpcodeInfo] = &[
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0xBD
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0xBE
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0xBF
-    OpcodeInfo { mnemonic: "i32.to_i64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 678, len: 2 } }, // 0xFD 0xC0 I32ToI64
-    OpcodeInfo { mnemonic: "i64.to_i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 680, len: 2 } }, // 0xFD 0xC1 I64ToI32
-    OpcodeInfo { mnemonic: "i64.to_i32_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 682, len: 2 } }, // 0xFD 0xC2 I64ToI32Wrap
-    OpcodeInfo { mnemonic: "u32.to_u64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 684, len: 2 } }, // 0xFD 0xC3 U32ToU64
-    OpcodeInfo { mnemonic: "u64.to_u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 686, len: 2 } }, // 0xFD 0xC4 U64ToU32
-    OpcodeInfo { mnemonic: "u64.to_u32_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 688, len: 2 } }, // 0xFD 0xC5 U64ToU32Wrap
-    OpcodeInfo { mnemonic: "u32.to_i64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 690, len: 2 } }, // 0xFD 0xC6 U32ToI64
-    OpcodeInfo { mnemonic: "i32.to_u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 692, len: 2 } }, // 0xFD 0xC7 I32ToU32
-    OpcodeInfo { mnemonic: "u32.to_i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 694, len: 2 } }, // 0xFD 0xC8 U32ToI32
-    OpcodeInfo { mnemonic: "i32.to_u32_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 696, len: 2 } }, // 0xFD 0xC9 I32ToU32Wrap
-    OpcodeInfo { mnemonic: "u32.to_i32_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 698, len: 2 } }, // 0xFD 0xCA U32ToI32Wrap
-    OpcodeInfo { mnemonic: "i64.to_u64_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 700, len: 2 } }, // 0xFD 0xCB I64ToU64Wrap
-    OpcodeInfo { mnemonic: "u64.to_i64_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 702, len: 2 } }, // 0xFD 0xCC U64ToI64Wrap
-    OpcodeInfo { mnemonic: "f32.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 704, len: 2 } }, // 0xFD 0xCD F32ToF64
-    OpcodeInfo { mnemonic: "f64.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 706, len: 2 } }, // 0xFD 0xCE F64ToF32
-    OpcodeInfo { mnemonic: "f32.to_bits", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 708, len: 2 } }, // 0xFD 0xCF F32ToBits
-    OpcodeInfo { mnemonic: "f32.from_bits", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 710, len: 2 } }, // 0xFD 0xD0 F32FromBits
-    OpcodeInfo { mnemonic: "f32.to_i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 712, len: 2 } }, // 0xFD 0xD1 F32ToI32
-    OpcodeInfo { mnemonic: "f32.to_u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 714, len: 2 } }, // 0xFD 0xD2 F32ToU32
-    OpcodeInfo { mnemonic: "f32.to_i32_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 716, len: 2 } }, // 0xFD 0xD3 F32ToI32Sat
-    OpcodeInfo { mnemonic: "f32.to_u32_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 718, len: 2 } }, // 0xFD 0xD4 F32ToU32Sat
-    OpcodeInfo { mnemonic: "f64.to_i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 720, len: 2 } }, // 0xFD 0xD5 F64ToI32
-    OpcodeInfo { mnemonic: "f64.to_u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 722, len: 2 } }, // 0xFD 0xD6 F64ToU32
-    OpcodeInfo { mnemonic: "f64.to_i32_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 724, len: 2 } }, // 0xFD 0xD7 F64ToI32Sat
-    OpcodeInfo { mnemonic: "f64.to_u32_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 726, len: 2 } }, // 0xFD 0xD8 F64ToU32Sat
-    OpcodeInfo { mnemonic: "i32.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 728, len: 2 } }, // 0xFD 0xD9 I32ToF32
-    OpcodeInfo { mnemonic: "u32.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 730, len: 2 } }, // 0xFD 0xDA U32ToF32
-    OpcodeInfo { mnemonic: "i64.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 732, len: 2 } }, // 0xFD 0xDB I64ToF32
-    OpcodeInfo { mnemonic: "u64.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 734, len: 2 } }, // 0xFD 0xDC U64ToF32
-    OpcodeInfo { mnemonic: "i32.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 736, len: 2 } }, // 0xFD 0xDD I32ToF64
-    OpcodeInfo { mnemonic: "u32.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 738, len: 2 } }, // 0xFD 0xDE U32ToF64
+    OpcodeInfo { mnemonic: "i32.to_i64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 681, len: 2 } }, // 0xFD 0xC0 I32ToI64
+    OpcodeInfo { mnemonic: "i64.to_i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 683, len: 2 } }, // 0xFD 0xC1 I64ToI32
+    OpcodeInfo { mnemonic: "i64.to_i32_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 685, len: 2 } }, // 0xFD 0xC2 I64ToI32Wrap
+    OpcodeInfo { mnemonic: "u32.to_u64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 687, len: 2 } }, // 0xFD 0xC3 U32ToU64
+    OpcodeInfo { mnemonic: "u64.to_u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 689, len: 2 } }, // 0xFD 0xC4 U64ToU32
+    OpcodeInfo { mnemonic: "u64.to_u32_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 691, len: 2 } }, // 0xFD 0xC5 U64ToU32Wrap
+    OpcodeInfo { mnemonic: "u32.to_i64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 693, len: 2 } }, // 0xFD 0xC6 U32ToI64
+    OpcodeInfo { mnemonic: "i32.to_u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 695, len: 2 } }, // 0xFD 0xC7 I32ToU32
+    OpcodeInfo { mnemonic: "u32.to_i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 697, len: 2 } }, // 0xFD 0xC8 U32ToI32
+    OpcodeInfo { mnemonic: "i32.to_u32_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 699, len: 2 } }, // 0xFD 0xC9 I32ToU32Wrap
+    OpcodeInfo { mnemonic: "u32.to_i32_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 701, len: 2 } }, // 0xFD 0xCA U32ToI32Wrap
+    OpcodeInfo { mnemonic: "i64.to_u64_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 703, len: 2 } }, // 0xFD 0xCB I64ToU64Wrap
+    OpcodeInfo { mnemonic: "u64.to_i64_wrap", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 705, len: 2 } }, // 0xFD 0xCC U64ToI64Wrap
+    OpcodeInfo { mnemonic: "f32.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 707, len: 2 } }, // 0xFD 0xCD F32ToF64
+    OpcodeInfo { mnemonic: "f64.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 709, len: 2 } }, // 0xFD 0xCE F64ToF32
+    OpcodeInfo { mnemonic: "f32.to_bits", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 711, len: 2 } }, // 0xFD 0xCF F32ToBits
+    OpcodeInfo { mnemonic: "f32.from_bits", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 713, len: 2 } }, // 0xFD 0xD0 F32FromBits
+    OpcodeInfo { mnemonic: "f32.to_i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 715, len: 2 } }, // 0xFD 0xD1 F32ToI32
+    OpcodeInfo { mnemonic: "f32.to_u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 717, len: 2 } }, // 0xFD 0xD2 F32ToU32
+    OpcodeInfo { mnemonic: "f32.to_i32_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 719, len: 2 } }, // 0xFD 0xD3 F32ToI32Sat
+    OpcodeInfo { mnemonic: "f32.to_u32_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 721, len: 2 } }, // 0xFD 0xD4 F32ToU32Sat
+    OpcodeInfo { mnemonic: "f64.to_i32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 723, len: 2 } }, // 0xFD 0xD5 F64ToI32
+    OpcodeInfo { mnemonic: "f64.to_u32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 725, len: 2 } }, // 0xFD 0xD6 F64ToU32
+    OpcodeInfo { mnemonic: "f64.to_i32_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 727, len: 2 } }, // 0xFD 0xD7 F64ToI32Sat
+    OpcodeInfo { mnemonic: "f64.to_u32_sat", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 729, len: 2 } }, // 0xFD 0xD8 F64ToU32Sat
+    OpcodeInfo { mnemonic: "i32.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 731, len: 2 } }, // 0xFD 0xD9 I32ToF32
+    OpcodeInfo { mnemonic: "u32.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 733, len: 2 } }, // 0xFD 0xDA U32ToF32
+    OpcodeInfo { mnemonic: "i64.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 735, len: 2 } }, // 0xFD 0xDB I64ToF32
+    OpcodeInfo { mnemonic: "u64.to_f32", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 737, len: 2 } }, // 0xFD 0xDC U64ToF32
+    OpcodeInfo { mnemonic: "i32.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 739, len: 2 } }, // 0xFD 0xDD I32ToF64
+    OpcodeInfo { mnemonic: "u32.to_f64", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 741, len: 2 } }, // 0xFD 0xDE U32ToF64
     OpcodeInfo { mnemonic: "<invalid>", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 0, len: 0 } }, // 0xFD 0xDF
-    OpcodeInfo { mnemonic: "i64.to_i32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 740, len: 3 } }, // 0xFD 0xE0 I64ToI32Ovf
-    OpcodeInfo { mnemonic: "i64.to_u32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 743, len: 3 } }, // 0xFD 0xE1 I64ToU32Ovf
-    OpcodeInfo { mnemonic: "u64.to_u32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 746, len: 3 } }, // 0xFD 0xE2 U64ToU32Ovf
-    OpcodeInfo { mnemonic: "i32.to_u32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 749, len: 3 } }, // 0xFD 0xE3 I32ToU32Ovf
-    OpcodeInfo { mnemonic: "u32.to_i32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 752, len: 3 } }, // 0xFD 0xE4 U32ToI32Ovf
-    OpcodeInfo { mnemonic: "i64.to_u64_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 755, len: 3 } }, // 0xFD 0xE5 I64ToU64Ovf
-    OpcodeInfo { mnemonic: "u64.to_i64_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 758, len: 3 } }, // 0xFD 0xE6 U64ToI64Ovf
-    OpcodeInfo { mnemonic: "f32.to_i32_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 761, len: 3 } }, // 0xFD 0xE7 F32ToI32Exact
-    OpcodeInfo { mnemonic: "f32.to_u32_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 764, len: 3 } }, // 0xFD 0xE8 F32ToU32Exact
-    OpcodeInfo { mnemonic: "f64.to_i32_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 767, len: 3 } }, // 0xFD 0xE9 F64ToI32Exact
-    OpcodeInfo { mnemonic: "f64.to_u32_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 770, len: 3 } }, // 0xFD 0xEA F64ToU32Exact
-    OpcodeInfo { mnemonic: "f64.to_i64_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 773, len: 3 } }, // 0xFD 0xEB F64ToI64Exact
-    OpcodeInfo { mnemonic: "f64.to_u64_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 776, len: 3 } }, // 0xFD 0xEC F64ToU64Exact
+    OpcodeInfo { mnemonic: "i64.to_i32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 743, len: 3 } }, // 0xFD 0xE0 I64ToI32Ovf
+    OpcodeInfo { mnemonic: "i64.to_u32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 746, len: 3 } }, // 0xFD 0xE1 I64ToU32Ovf
+    OpcodeInfo { mnemonic: "u64.to_u32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 749, len: 3 } }, // 0xFD 0xE2 U64ToU32Ovf
+    OpcodeInfo { mnemonic: "i32.to_u32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 752, len: 3 } }, // 0xFD 0xE3 I32ToU32Ovf
+    OpcodeInfo { mnemonic: "u32.to_i32_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 755, len: 3 } }, // 0xFD 0xE4 U32ToI32Ovf
+    OpcodeInfo { mnemonic: "i64.to_u64_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 758, len: 3 } }, // 0xFD 0xE5 I64ToU64Ovf
+    OpcodeInfo { mnemonic: "u64.to_i64_ovf", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 761, len: 3 } }, // 0xFD 0xE6 U64ToI64Ovf
+    OpcodeInfo { mnemonic: "f32.to_i32_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 764, len: 3 } }, // 0xFD 0xE7 F32ToI32Exact
+    OpcodeInfo { mnemonic: "f32.to_u32_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 767, len: 3 } }, // 0xFD 0xE8 F32ToU32Exact
+    OpcodeInfo { mnemonic: "f64.to_i32_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 770, len: 3 } }, // 0xFD 0xE9 F64ToI32Exact
+    OpcodeInfo { mnemonic: "f64.to_u32_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 773, len: 3 } }, // 0xFD 0xEA F64ToU32Exact
+    OpcodeInfo { mnemonic: "f64.to_i64_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 776, len: 3 } }, // 0xFD 0xEB F64ToI64Exact
+    OpcodeInfo { mnemonic: "f64.to_u64_exact", is_terminator: false, flags: OpcodeFlags::NONE, operands: OperandLayout { start: 779, len: 3 } }, // 0xFD 0xEC F64ToU64Exact
 ];
 
 /// Lead bytes that introduce a prefixed opcode.
@@ -1550,6 +1561,8 @@ pub enum Opcode {
     JmpArgs = 0x42,
     /// Branch with simultaneous argument transfer on the selected edge.
     BrArgs = 0x43,
+    /// Branch to the indexed target or the default for an out-of-range integer.
+    BrTable = 0x44,
     /// Call a function.
     Call = 0x50,
     /// Return from the current function.
@@ -2071,6 +2084,7 @@ impl Opcode {
             0x41 => Self::Jmp,
             0x42 => Self::JmpArgs,
             0x43 => Self::BrArgs,
+            0x44 => Self::BrTable,
             0x50 => Self::Call,
             0x51 => Self::Ret,
             0x52 => Self::HostCall,
@@ -2369,6 +2383,7 @@ impl Opcode {
             0x41 => Self::Jmp,
             0x42 => Self::JmpArgs,
             0x43 => Self::BrArgs,
+            0x44 => Self::BrTable,
             0x50 => Self::Call,
             0x51 => Self::Ret,
             0x52 => Self::HostCall,

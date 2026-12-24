@@ -1045,6 +1045,11 @@ NaN `a` gives a NaN). They are exact and do not use `libm`.
 - `br.args r_cond, pc_true, pc_false, true_arg_count, args...`
   (`args` stores true arguments followed by false arguments; the split must be within the list)
 
+- `br_table r_index, targets..., pc_default` selects the zero-based entry for an
+  `i32`, `u32`, `i64` or `u64` index. Negative values and indices at or above the
+  target count select the default. The table may be empty or repeat labels. All
+  targets are local branches with no arguments. Each dispatch costs one instruction.
+
 ### Calls
 - `call r_eff_out, func_id, r_eff_in, args... -> rets...`
   - The callee function signature defines arg/ret counts.
@@ -1625,6 +1630,7 @@ Checked conversions (`0xE0..`; `dst` and the `bool` flag are both written, see
 - `0x42 jmp.args pc_target, args` (`args`: ULEB32 count followed by register ULEB32s)
 - `0x43 br.args cond, pc_true, pc_false, true_arg_count, args` (same counted register list;
   split and PCs are ULEB32s)
+- `0x44 br_table index, count, targets..., pc_default` (ULEB32 count and byte offsets)
 
 - `0x50 call eff_out, func_id, eff_in, argc, args..., retc, rets...`
 - `0x51 ret eff_in, retc, rets...`

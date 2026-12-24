@@ -260,6 +260,7 @@ fn operand_kind_rust(operand: &str) -> Result<&'static str> {
     Ok(match operand {
         "reg" => "OperandKind::Reg",
         "reg_list" => "OperandKind::RegList",
+        "pc_list" => "OperandKind::PcList",
         "pc" => "OperandKind::Pc",
 
         "imm_bool" => "OperandKind::ImmBool",
@@ -304,6 +305,7 @@ fn operand_encoding_rust(enc: &str) -> Result<&'static str> {
         "reg_u32_uleb" => "OperandEncoding::RegU32Uleb",
         "reg_list_u32_uleb_count_then_regs" => "OperandEncoding::RegListU32UlebCountThenRegs",
 
+        "pc_list_u32_uleb" => "OperandEncoding::PcListU32Uleb",
         "bool_u8" => "OperandEncoding::BoolU8",
         "u8_raw" => "OperandEncoding::U8Raw",
         "u32_uleb" => "OperandEncoding::U32Uleb",
@@ -350,6 +352,8 @@ fn generate(spec: Spec, src: &Path) -> Result<String> {
     out.push_str("    Reg,\n");
     out.push_str("    /// A list of virtual registers.\n");
     out.push_str("    RegList,\n");
+    out.push_str("    /// A counted list of bytecode PCs.\n");
+    out.push_str("    PcList,\n");
     out.push_str("    /// A bytecode PC (byte offset).\n");
     out.push_str("    Pc,\n");
     out.push_str("    /// An immediate `bool`.\n");
@@ -391,6 +395,10 @@ fn generate(spec: Spec, src: &Path) -> Result<String> {
     out.push_str("    Cond,\n");
     out.push_str("    PcTrue,\n");
     out.push_str("    PcFalse,\n");
+    out.push_str("    /// Indexed branch targets.\n");
+    out.push_str("    Targets,\n");
+    out.push_str("    /// Default branch target.\n");
+    out.push_str("    PcDefault,\n");
     out.push_str("    PcTarget,\n");
     out.push_str("    Imm,\n");
     out.push_str("    Bits,\n");
@@ -427,6 +435,8 @@ fn generate(spec: Spec, src: &Path) -> Result<String> {
     out.push_str("pub enum OperandEncoding {\n");
     out.push_str("    RegU32Uleb,\n");
     out.push_str("    RegListU32UlebCountThenRegs,\n");
+    out.push_str("    /// A ULEB32 count followed by ULEB32 byte offsets.\n");
+    out.push_str("    PcListU32Uleb,\n");
     out.push_str("    BoolU8,\n");
     out.push_str("    U8Raw,\n");
     out.push_str("    U32Uleb,\n");
@@ -991,10 +1001,14 @@ fn generate_bytecode_decode(spec: Spec, src: &Path) -> Result<String> {
                     ));
                 }
 
-                "reg_list" => {
-                    if operand.encoding.as_str() != "reg_list_u32_uleb_count_then_regs" {
+                "reg_list" | "pc_list" => {
+                    if !matches!(
+                        (operand.kind.as_str(), operand.encoding.as_str()),
+                        ("reg_list", "reg_list_u32_uleb_count_then_regs")
+                            | ("pc_list", "pc_list_u32_uleb")
+                    ) {
                         bail!(
-                            "unsupported reg_list encoding '{}' for opcode {}",
+                            "unsupported list encoding '{}' for opcode {}",
                             operand.encoding,
                             op.name
                         );
@@ -1024,7 +1038,7 @@ fn generate_bytecode_decode(spec: Spec, src: &Path) -> Result<String> {
                         }
                     } else {
                         out.push_str(&format!(
-                            "            let {field} = crate::codec_primitives::read_reg_list(r)?;\n"
+                            "            let {field} = crate::codec_primitives::read_u32_list(r)?;\n"
                         ));
                     }
                 }
@@ -1277,10 +1291,14 @@ fn generate_bytecode_encode(spec: Spec, src: &Path) -> Result<String> {
                     ));
                 }
 
-                "reg_list" => {
-                    if operand.encoding.as_str() != "reg_list_u32_uleb_count_then_regs" {
+                "reg_list" | "pc_list" => {
+                    if !matches!(
+                        (operand.kind.as_str(), operand.encoding.as_str()),
+                        ("reg_list", "reg_list_u32_uleb_count_then_regs")
+                            | ("pc_list", "pc_list_u32_uleb")
+                    ) {
                         bail!(
-                            "unsupported reg_list encoding '{}' for opcode {}",
+                            "unsupported list encoding '{}' for opcode {}",
                             operand.encoding,
                             op.name
                         );
@@ -1305,7 +1323,7 @@ fn generate_bytecode_encode(spec: Spec, src: &Path) -> Result<String> {
                         ));
                     } else {
                         out.push_str(&format!(
-                            "            crate::codec_primitives::write_reg_list(out, {field}).map_err(|_| EncodeError::OutOfBounds)?;\n"
+                            "            crate::codec_primitives::write_u32_list(out, {field}).map_err(|_| EncodeError::OutOfBounds)?;\n"
                         ));
                     }
                 }
@@ -1385,63 +1403,33 @@ fn generate_instr_operands(spec: Spec, src: &Path) -> Result<String> {
 
     out.push_str("#[rustfmt::skip]\n");
     out.push_str("pub(crate) fn visit_pcs(instr: &Instr, mut f: impl FnMut(u32)) {\n");
-    let mut pc_arms: Vec<(&str, Vec<&str>)> = Vec::new();
-    for (_b, op) in ops {
-        let pc_fields: Vec<&str> = op
+    out.push_str("    match instr {\n");
+    for (_, op) in ops {
+        let pcs: Vec<_> = op
             .operands
             .iter()
-            .filter(|o| o.kind == "pc")
-            .map(|o| {
-                rust_field_name(&o.field)
-                    .with_context(|| format!("bad field name '{}' for opcode {}", o.field, op.name))
-            })
-            .collect::<Result<_>>()?;
-        if !pc_fields.is_empty() {
-            pc_arms.push((op.name.as_str(), pc_fields));
+            .filter(|o| matches!(o.kind.as_str(), "pc" | "pc_list"))
+            .collect();
+        if pcs.is_empty() {
+            continue;
         }
+        out.push_str(&format!("        Instr::{} {{ ", op.name));
+        for operand in &pcs {
+            out.push_str(rust_field_name(&operand.field)?);
+            out.push_str(", ");
+        }
+        out.push_str(".. } => {\n");
+        for operand in pcs {
+            let field = rust_field_name(&operand.field)?;
+            if operand.kind == "pc_list" {
+                out.push_str(&format!("            for &pc in {field} {{ f(pc); }}\n"));
+            } else {
+                out.push_str(&format!("            f(*{field});\n"));
+            }
+        }
+        out.push_str("        }\n");
     }
-
-    match pc_arms.len() {
-        0 => {
-            out.push_str("    let _ = instr;\n");
-            out.push_str("    let _ = f;\n");
-        }
-        1 => {
-            let (op_name, fields) = &pc_arms[0];
-            out.push_str(&format!("    if let Instr::{op_name} {{ "));
-            for (i, field) in fields.iter().enumerate() {
-                if i != 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(field);
-            }
-            out.push_str(", .. } = instr {\n");
-            for field in fields {
-                out.push_str(&format!("        f(*{field});\n"));
-            }
-            out.push_str("    }\n");
-        }
-        _ => {
-            out.push_str("    match instr {\n");
-            for (op_name, fields) in &pc_arms {
-                out.push_str(&format!("        Instr::{op_name} {{ "));
-                for (i, field) in fields.iter().enumerate() {
-                    if i != 0 {
-                        out.push_str(", ");
-                    }
-                    out.push_str(field);
-                }
-                out.push_str(", .. } => {\n");
-                for field in fields {
-                    out.push_str(&format!("            f(*{field});\n"));
-                }
-                out.push_str("        }\n");
-            }
-            out.push_str("        _ => {}\n");
-            out.push_str("    }\n");
-        }
-    }
-    out.push_str("}\n\n");
+    out.push_str("        _ => {}\n    }\n}\n\n");
 
     fn gen_id_visitor(
         out: &mut String,

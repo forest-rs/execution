@@ -67,14 +67,14 @@ pub(crate) fn read_u64_le(r: &mut Reader<'_>) -> Result<u64, DecodeError> {
     r.read_u64_le()
 }
 
-pub(crate) fn read_reg_list(r: &mut Reader<'_>) -> Result<Vec<u32>, DecodeError> {
+pub(crate) fn read_u32_list(r: &mut Reader<'_>) -> Result<Vec<u32>, DecodeError> {
     let n = read_u32_uleb(r)? as usize;
     if n > r.remaining() {
         return Err(DecodeError::UnexpectedEof);
     }
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
-        out.push(read_reg(r)?);
+        out.push(read_u32_uleb(r)?);
     }
     Ok(out)
 }
@@ -115,11 +115,11 @@ pub(crate) fn write_u64_le(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
-pub(crate) fn write_reg_list(out: &mut Vec<u8>, regs: &[u32]) -> Result<(), OutOfBounds> {
-    let n: u32 = regs.len().try_into().map_err(|_| OutOfBounds)?;
+pub(crate) fn write_u32_list(out: &mut Vec<u8>, values: &[u32]) -> Result<(), OutOfBounds> {
+    let n: u32 = values.len().try_into().map_err(|_| OutOfBounds)?;
     write_u32_uleb(out, n);
-    for &r in regs {
-        write_reg(out, r);
+    for &v in values {
+        write_u32_uleb(out, v);
     }
     Ok(())
 }

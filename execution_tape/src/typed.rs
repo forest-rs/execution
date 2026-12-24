@@ -1485,6 +1485,11 @@ pub(crate) enum ExecInstr {
         b: ClosureReg,
     },
 
+    BrTable {
+        index: VReg,
+        targets: alloc::boxed::Box<[u32]>,
+        default_ix: u32,
+    },
     Br {
         true_copies: VRegSlice,
         false_copies: VRegSlice,

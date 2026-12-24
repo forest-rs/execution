@@ -35,19 +35,25 @@ impl Flow {
     pub(super) fn new(source: &FunctionDisassembly<'_>) -> Self {
         let mut edges = Vec::new();
         for instruction in source.instrs() {
-            let conditional = instruction.edge(1).is_some();
-            for arm in 0..2 {
-                if let Some(edge) = instruction.edge(arm) {
-                    edges.push(Edge {
-                        from: instruction.pc(),
-                        to: edge.target,
-                        arm: if conditional {
-                            if arm == 0 { "T" } else { "F" }
-                        } else {
-                            "─"
-                        },
-                    });
-                }
+            let operands = instruction.operands();
+            for (arm, edge) in (0..).map_while(|i| instruction.edge(i)).enumerate() {
+                use execution_tape::disasm::Operands;
+                edges.push(Edge {
+                    from: instruction.pc(),
+                    to: edge.target,
+                    arm: match operands {
+                        Operands::BrTable { targets, .. } if arm == targets.len() => "D",
+                        Operands::BrTable { .. } => "#",
+                        Operands::Br { .. } | Operands::BrArgs { .. } => {
+                            if arm == 0 {
+                                "T"
+                            } else {
+                                "F"
+                            }
+                        }
+                        _ => "─",
+                    },
+                });
             }
         }
         Self::assign(edges)

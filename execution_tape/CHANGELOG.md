@@ -31,6 +31,8 @@ This release has an [MSRV][] of 1.88.
   2.06 ms for a hashed-noise loop. `Kernel::instructions` exposes the function in a small
   scalar form (`KernelOp`, typed `Slot`s, `Edge`s with ordered `Transfer`s) for other
   executors to translate, and `Kernel::check_columns` checks columns as `run` does.
+- `Asm::br_table` dispatches an integer to a label in constant time. Tools matching
+  operands exhaustively should handle the counted PC list and the default target.
 - Read and store host object fields in the guest. `obj.field dst, obj, field` (`0xFC 0x27`)
   writes the value `Host::object_field(obj, field)` returns, and `obj.set_field obj, field,
   src` (`0xFC 0x28`) calls `Host::set_object_field`, so a language reads and writes an

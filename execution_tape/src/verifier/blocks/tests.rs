@@ -942,3 +942,64 @@ fn uninitialized_edge_arguments_report_the_offending_arm_and_slot() {
         }
     );
 }
+
+#[test]
+fn table_dispatch_preserves_arms_and_defaults_without_truncating_indices() {
+    use ValueType::*;
+    for (ty, first, last, miss) in [
+        (I32, Value::I32(0), Value::I32(2), Value::I32(-1)),
+        (U32, Value::U32(0), Value::U32(2), Value::U32(3)),
+        (I64, Value::I64(0), Value::I64(2), Value::I64(i64::MIN)),
+        (U64, Value::U64(0), Value::U64(2), Value::U64(1 << 32)),
+    ] {
+        let mut asm = Asm::new();
+        asm.set_register_types(vec![Unit, ty, I64]);
+        let (a, b, fallback) = (asm.label(), asm.label(), asm.label());
+        asm.br_table(Reg(1), &[a, a, b], fallback);
+        for (label, n) in [(a, 10), (b, 20), (fallback, 30)] {
+            asm.place(label).unwrap();
+            asm.const_i64(Reg(2), n).ret(Reg::EFFECT, &[Reg(2)]);
+        }
+        let p = verify(asm, &[ty], &[I64]);
+        let source = crate::disasm::disassemble_function(p.program(), FuncId(0)).unwrap();
+        let table = source.instrs().next().unwrap();
+        assert_eq!(table.edge(0).unwrap().target, table.edge(1).unwrap().target);
+        assert_ne!(table.edge(2).unwrap().target, table.edge(3).unwrap().target);
+        assert!(table.edge(4).is_none());
+        for (index, expected) in [(first, 10), (last, 20), (miss, 30)] {
+            assert_eq!(run(&p, &[index]), [Value::I64(expected)]);
+        }
+    }
+}
+
+#[test]
+fn table_requires_integer_index_and_checks_every_arm_even_the_default() {
+    for ty in [ValueType::Bool, ValueType::I64] {
+        let mut asm = Asm::new();
+        asm.set_register_types(vec![ValueType::Unit, ty]);
+        let done = asm.label();
+        asm.br_table(Reg(1), &[], done);
+        asm.place(done).unwrap();
+        asm.ret(Reg::EFFECT, &[]);
+        let p = verify_owned(program(asm, &[ty], &[]), &VerifyConfig::default());
+        if ty == ValueType::Bool {
+            assert!(matches!(p, Err(VerifyError::IntegerIndexRequired { .. })));
+        } else {
+            assert!(run(&p.unwrap(), &[Value::I64(0)]).is_empty());
+        }
+    }
+    let mut asm = Asm::new();
+    asm.set_register_types(vec![ValueType::Unit, ValueType::U32]);
+    let done = asm.label();
+    let needs_arg = asm.block(&[Reg(1)]);
+    asm.br_table(Reg(1), &[done, done, done], needs_arg);
+    asm.place(done).unwrap();
+    asm.ret(Reg::EFFECT, &[]);
+    asm.place(needs_arg).unwrap();
+    asm.ret(Reg::EFFECT, &[]);
+    let result = verify_owned(
+        program(asm, &[ValueType::U32], &[]),
+        &VerifyConfig::default(),
+    );
+    assert!(matches!(result, Err(VerifyError::BlockEdge { arm: 3, .. })));
+}

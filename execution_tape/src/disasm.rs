@@ -345,6 +345,15 @@ pub enum Operands<'a> {
         /// Jump target if `cond` is false.
         pc_false: Pc,
     },
+    /// Indexed branch with a fallback.
+    BrTable {
+        /// Integer selector.
+        index: Reg,
+        /// Zero-based table of byte offsets.
+        targets: &'a [u32],
+        /// Fallback target.
+        default: Pc,
+    },
     /// `jmp pc_target`.
     Jmp {
         /// Jump target pc.
@@ -721,6 +730,15 @@ impl<'a> InstrView<'a> {
                 pc_true: Pc(*pc_true),
                 pc_false: Pc(*pc_false),
             },
+            Instr::BrTable {
+                index,
+                targets,
+                pc_default,
+            } => Operands::BrTable {
+                index: Reg(*index),
+                targets,
+                default: Pc(*pc_default),
+            },
             Instr::Jmp { pc_target } => Operands::Jmp {
                 pc_target: Pc(*pc_target),
             },
@@ -738,7 +756,8 @@ impl<'a> InstrView<'a> {
         }
     }
 
-    /// Returns a source edge: zero for jump/true, one for false.
+    /// Returns a source edge. Jump/true is arm zero and false is arm one.
+    /// Table arms follow index order with the default last.
     ///
     /// Malformed argument splits return `None`; the verifier reports a structured error.
     #[must_use]
@@ -1843,6 +1862,21 @@ fn fmt_instr_with_labels(
             write!(f, ", ")?;
             fmt_label_ref(f, pc_false, label_pcs)?;
         }
+        Operands::BrTable {
+            index,
+            targets,
+            default,
+        } => {
+            write!(f, " {index}, [")?;
+            for (i, &pc) in targets.iter().enumerate() {
+                if i > 0 {
+                    write!(f, ", ")?;
+                }
+                fmt_label_ref(f, Pc(pc), label_pcs)?;
+            }
+            write!(f, "], ")?;
+            fmt_label_ref(f, default, label_pcs)?;
+        }
         Operands::Jmp { pc_target } => {
             write!(f, " ")?;
             fmt_label_ref(f, pc_target, label_pcs)?;
@@ -2035,6 +2069,20 @@ impl fmt::Display for InstrView<'_> {
                 write!(f, " ")?;
                 fmt_reg(f, cond)?;
                 write!(f, ", @{:04x}, @{:04x}", pc_true, pc_false)?;
+            }
+            Operands::BrTable {
+                index,
+                targets,
+                default,
+            } => {
+                write!(f, " {index}, [")?;
+                for (i, &pc) in targets.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "@{pc:04x}")?;
+                }
+                write!(f, "], @{:04x}", default.0)?;
             }
             Operands::Jmp { pc_target } => {
                 write!(f, " @{:04x}", pc_target)?;
