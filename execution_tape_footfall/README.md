@@ -4,7 +4,7 @@
 The adapter requires only `no_std + alloc`; applications choose their capture/export backend.
 The workspace uses published Footfall 0.2 with default features disabled.
 
-`execution_tape_footfall` 0.1.0 uses `execution_tape` 0.1.0. Its MSRV is Rust 1.88.
+`execution_tape_footfall` 0.2.0 uses `execution_tape` 0.2.0. Its MSRV is Rust 1.88.
 It requires only Footfall's `alloc` support;
 applications enable Footfall's runtime/export features when selecting those backends.
 
@@ -27,17 +27,18 @@ the capture to resolve names, spans, typed joins and instruction operands later.
 
 For authored source, export the frontend's `execution_tape::source::SourceMap` sidecar beside
 that exact container and reference both in the context-to-program manifest. After capture,
-decode the map, bind it to the saved program, then look up `TraceLocation { func, pc }` from
-an observation. `text()`, `start()` and `end()` expose exact snapshot ranges and named byte
-coordinates without terminal dependencies. Missing mappings remain unknown; opaque span IDs
-are not authored line numbers. Source snapshots are an explicit export chosen by the application.
+split the captured function value into its unit (high 32 bits) and function ID (low 32 bits).
+Bind the decoded map to that unit's saved program and look up `CodeLocation { func, pc }`.
+Use `text()`, `start()` and `end()` to read the exact snapshot range and byte coordinates.
+Missing mappings remain unknown. Span IDs are opaque labels. Source snapshots are an explicit export chosen by the application.
 The adapter's event schema and per-event costs do not change when a source sidecar is exported.
 
-The static event schema uses at most four inline fields:
+Each event has at most four inline fields.
 
 | Observation | Numeric fields |
 | --- | --- |
-| `execution_tape.run` scope | `entry`, `arg_count` |
+| `execution_tape.run` scope | `entry`, `arg_count` on entry or `resumed` on resume |
+| `execution_tape.release` message | optional `scope_token` |
 | `execution_tape.call` scope | `func`, `pc`, `depth` |
 | `execution_tape.host` scope | `func`, `pc`, `depth`, `host_sig` |
 | `execution_tape.instr` message | `func`, `pc`, `opcode`, optional `span_id` |
@@ -46,7 +47,7 @@ The static event schema uses at most four inline fields:
 | `execution_tape.scope_end` / `scope_trap` message | `func`, `pc`, `depth`, `scope_token` |
 | `execution_tape.run_end` / `run_trap` message | `scope_token`, trap `func` and `pc` |
 
-End/trap descriptors distinguish success from failure without parsing text. Absent spans
+Cancellation uses the end descriptor with the message `cancelled`. Absent spans
 and successors are omitted. Completion messages reference the Footfall scope token where
 one exists. Trap messages carry a static outcome marker; full diagnostics and typed host errors
 remain in the ordinary VM result, without copying arbitrary error payloads into profiling events.
@@ -70,8 +71,8 @@ tracing while Footfall is disabled still incurs callbacks and can allocate scope
 These observations contain no register values or complete host inputs/results and are **not a
 replay record**.
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+A turn keeps logical scopes open across scheduling quanta, including suspended time.
+Cancellation closes them with a `cancelled` outcome. Saving the computation closes the
+current scopes with a release message. A sink attached on resume reopens those scopes.
 
-Resumable VM invocations keep logical scopes open across scheduling quanta, so
-these scopes include suspended time. Cancellation closes scopes with a
-`cancelled` outcome message and does not imply a guest trap or undo host effects.
+Licensed under either of Apache License, Version 2.0 or MIT license at your option.
