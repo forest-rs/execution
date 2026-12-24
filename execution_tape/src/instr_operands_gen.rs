@@ -24,6 +24,10 @@ pub(crate) fn visit_pcs(instr: &Instr, mut f: impl FnMut(u32)) {
             f(*pc_true);
             f(*pc_false);
         }
+        Instr::BrTable { targets, pc_default, .. } => {
+            for &pc in targets { f(pc); }
+            f(*pc_default);
+        }
         _ => {}
     }
 }

@@ -1524,6 +1524,35 @@
       ]
     },
     {
+      "name": "BrTable",
+      "mnemonic": "br_table",
+      "byte": "0x44",
+      "terminator": true,
+      "flags": [],
+      "doc": "Branch to the indexed target or the default for an out-of-range integer.",
+      "operands": [
+        {
+          "kind": "reg",
+          "role": "index",
+          "encoding": "reg_u32_uleb",
+          "field": "index",
+          "access": "read"
+        },
+        {
+          "kind": "pc_list",
+          "role": "targets",
+          "encoding": "pc_list_u32_uleb",
+          "field": "targets"
+        },
+        {
+          "kind": "pc",
+          "role": "pc_default",
+          "encoding": "u32_uleb",
+          "field": "pc_default"
+        }
+      ]
+    },
+    {
       "name": "Call",
       "mnemonic": "call",
       "byte": "0x50",

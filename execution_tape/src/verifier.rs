@@ -787,6 +787,17 @@ pub enum VerifyError {
         /// Required kind.
         required: ValueType,
     },
+    /// A branch table requires a signed or unsigned integer index.
+    IntegerIndexRequired {
+        /// Function index.
+        func: FuncId,
+        /// Instruction PC.
+        pc: Pc,
+        /// Index register.
+        reg: Reg,
+        /// Declared kind.
+        declared: ValueType,
+    },
     /// An instruction on host objects, such as `obj.key` or `obj.convert`, names a register
     /// that is not declared `Obj` of any host type.
     ObjectRegisterRequired {
@@ -1145,6 +1156,9 @@ impl VerifyError {
                 required,
                 ..
             } => write!(f, "{reg} declared {declared:?}, required {required:?}"),
+            Self::IntegerIndexRequired { reg, declared, .. } => {
+                write!(f, "{reg} declared {declared:?}, required an integer index")
+            }
             Self::ObjectRegisterRequired { reg, declared, .. } => {
                 write!(f, "{reg} declared {declared:?}, required a host object")
             }
@@ -3765,6 +3779,18 @@ fn verify_function_bytecode(
                 }
             },
 
+            Instr::BrTable {
+                index,
+                targets,
+                pc_default,
+            } => ExecInstr::BrTable {
+                index: map(*index)?,
+                targets: targets
+                    .iter()
+                    .map(|&target| map_pc_to_ix(pc, target))
+                    .collect::<Result<_, _>>()?,
+                default_ix: map_pc_to_ix(pc, *pc_default)?,
+            },
             Instr::Br {
                 cond,
                 pc_true,
@@ -5376,6 +5402,24 @@ fn validate_instr_types(
             })?;
             check_expected(func_id, pc, *b, t(*b), required)?;
             check_expected(func_id, pc, *dst, t(*dst), required)?;
+        }
+        Instr::BrTable { index, .. } => {
+            let declared = t(*index).ok_or(VerifyError::RegOutOfBounds {
+                func: func_id,
+                pc: Pc(pc),
+                reg: Reg(*index),
+            })?;
+            if !matches!(
+                declared,
+                ValueType::I32 | ValueType::U32 | ValueType::I64 | ValueType::U64
+            ) {
+                return Err(VerifyError::IntegerIndexRequired {
+                    func: func_id,
+                    pc: Pc(pc),
+                    reg: Reg(*index),
+                    declared,
+                });
+            }
         }
         Instr::Br { cond, .. } | Instr::BrArgs { cond, .. } => {
             check_expected(func_id, pc, *cond, t(*cond), ValueType::Bool)?;

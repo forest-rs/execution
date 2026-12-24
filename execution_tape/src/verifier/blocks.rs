@@ -139,10 +139,7 @@ pub(super) fn validate_structure(
                 error: BlockEdgeError::InvalidArgumentSplit,
             });
         }
-        for arm in 0..2 {
-            let Some((target, args)) = di.instr.edge(arm) else {
-                continue;
-            };
+        for (arm, (target, args)) in di.instr.edges().enumerate() {
             let Ok(ix) = decoded.binary_search_by_key(&target, |di| di.offset) else {
                 continue;
             };
@@ -177,10 +174,7 @@ pub(super) fn validate_initialized(
     types: RegisterTypes<'_>,
     decoded: &[DecodedInstr],
 ) -> Result<(), VerifyError> {
-    for arm in 0..2 {
-        let Some((target, args)) = instr.edge(arm) else {
-            continue;
-        };
+    for (arm, (target, args)) in instr.edges().enumerate() {
         let Some(params) = declaration(decoded, target) else {
             continue;
         };
@@ -212,10 +206,7 @@ pub(super) fn validate_types(
     types: RegisterTypes<'_>,
     decoded: &[DecodedInstr],
 ) -> Result<(), VerifyError> {
-    for arm in 0..2 {
-        let Some((target, args)) = instr.edge(arm) else {
-            continue;
-        };
+    for (arm, (target, args)) in instr.edges().enumerate() {
         let Some(params) = declaration(decoded, target) else {
             continue;
         };

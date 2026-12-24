@@ -587,6 +587,16 @@ pub(super) fn instruction(program: &Program, instruction: InstrView<'_>) -> Stri
             exception_tag(program, tag),
             registers(payload.iter())
         ),
+        Operands::BrTable {
+            index,
+            targets,
+            default,
+        } => {
+            format!(
+                "dispatch {index} ({} targets) else {default:04x}",
+                targets.len()
+            )
+        }
         Operands::Jmp { pc_target } => format!("goto {pc_target:04x}"),
         Operands::Br {
             cond,

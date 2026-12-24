@@ -71,6 +71,7 @@ impl VerifyError {
             | Self::CallIndirectSigMalformed { func, .. }
             | Self::MissingRegisterTypes { func, .. }
             | Self::RegisterTypeMismatch { func, .. }
+            | Self::IntegerIndexRequired { func, .. }
             | Self::ObjectRegisterRequired { func, .. }
             | Self::InlineRegisterRequired { func, .. }
             | Self::GlobalOutOfRange { func, .. }
@@ -145,6 +146,7 @@ impl VerifyError {
             | Self::CallIndirectContractMismatch { pc, .. }
             | Self::CallIndirectSigMalformed { pc, .. }
             | Self::UnknownAggregateShape { pc, .. }
+            | Self::IntegerIndexRequired { pc, .. }
             | Self::ObjectRegisterRequired { pc, .. }
             | Self::InlineRegisterRequired { pc, .. }
             | Self::GlobalOutOfRange { pc, .. }
@@ -210,6 +212,7 @@ impl VerifyError {
             | Self::UninitializedRead { reg, .. }
             | Self::ThrowPayloadMismatch { reg, .. }
             | Self::RegisterTypeMismatch { reg, .. }
+            | Self::IntegerIndexRequired { reg, .. }
             | Self::ObjectRegisterRequired { reg, .. }
             | Self::InlineRegisterRequired { reg, .. }
             | Self::UnknownAggregateShape { reg, .. }

@@ -20,14 +20,14 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
         },
         Instr::Block { params } => {
             out.push(Opcode::Block as u8);
-            crate::codec_primitives::write_reg_list(out, params).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, params).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::Throw { args, eff_in, tag } => {
             out.push(Opcode::Throw as u8);
             crate::codec_primitives::write_reg(out, *eff_in);
             crate::codec_primitives::write_u32_uleb(out, *tag);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::ThrowRef { eff_in, exn } => {
@@ -342,7 +342,7 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
         Instr::JmpArgs { args, pc_target } => {
             out.push(Opcode::JmpArgs as u8);
             crate::codec_primitives::write_u32_uleb(out, *pc_target);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::BrArgs { args, cond, pc_false, pc_true, true_arg_count } => {
@@ -351,7 +351,14 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_u32_uleb(out, *pc_true);
             crate::codec_primitives::write_u32_uleb(out, *pc_false);
             crate::codec_primitives::write_u32_uleb(out, *true_arg_count);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            Ok(())
+        },
+        Instr::BrTable { index, pc_default, targets } => {
+            out.push(Opcode::BrTable as u8);
+            crate::codec_primitives::write_reg(out, *index);
+            crate::codec_primitives::write_u32_list(out, targets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_uleb(out, *pc_default);
             Ok(())
         },
         Instr::Call { args, eff_in, eff_out, func_id, rets } => {
@@ -359,14 +366,14 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_reg(out, *eff_out);
             crate::codec_primitives::write_u32_uleb(out, func_id.0);
             crate::codec_primitives::write_reg(out, *eff_in);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::Ret { eff_in, rets } => {
             out.push(Opcode::Ret as u8);
             crate::codec_primitives::write_reg(out, *eff_in);
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::HostCall { args, eff_in, eff_out, host_sig, rets } => {
@@ -374,8 +381,8 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_reg(out, *eff_out);
             crate::codec_primitives::write_u32_uleb(out, host_sig.0);
             crate::codec_primitives::write_reg(out, *eff_in);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::ConstFunc { dst, func_id } => {
@@ -390,8 +397,8 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_u32_uleb(out, *call_sig);
             crate::codec_primitives::write_reg(out, *callee);
             crate::codec_primitives::write_reg(out, *eff_in);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::ClosureNew { dst, env, func } => {
@@ -406,8 +413,8 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_reg(out, *eff_out);
             crate::codec_primitives::write_u32_uleb(out, *link);
             crate::codec_primitives::write_reg(out, *eff_in);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::CallLinkGuard { args, eff_in, eff_out, keys, link, rets } => {
@@ -415,15 +422,15 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_reg(out, *eff_out);
             crate::codec_primitives::write_u32_uleb(out, *link);
             crate::codec_primitives::write_reg(out, *eff_in);
-            crate::codec_primitives::write_reg_list(out, keys).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, keys).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::TupleNew { dst, values } => {
             out.push(Opcode::TupleNew as u8);
             crate::codec_primitives::write_reg(out, *dst);
-            crate::codec_primitives::write_reg_list(out, values).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, values).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::TupleGet { dst, index, tuple } => {
@@ -437,7 +444,7 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             out.push(Opcode::StructNew as u8);
             crate::codec_primitives::write_reg(out, *dst);
             crate::codec_primitives::write_u32_uleb(out, type_id.0);
-            crate::codec_primitives::write_reg_list(out, values).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, values).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::StructGet { dst, field_index, st } => {
@@ -951,8 +958,8 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_u32_uleb(out, *call_sig);
             crate::codec_primitives::write_reg(out, *cont);
             crate::codec_primitives::write_reg(out, *eff_in);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::Suspend { args, eff_in, eff_out, rets, tag } => {
@@ -960,8 +967,8 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_reg(out, *eff_out);
             crate::codec_primitives::write_u32_uleb(out, *tag);
             crate::codec_primitives::write_reg(out, *eff_in);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::ResumeThrow { args, call_sig, cont, eff_in, eff_out, rets, tag } => {
@@ -971,8 +978,8 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_reg(out, *cont);
             crate::codec_primitives::write_reg(out, *eff_in);
             crate::codec_primitives::write_u32_uleb(out, *tag);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
-            crate::codec_primitives::write_reg_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, rets).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::ContBind { args, cont, dst, from_sig, to_sig } => {
@@ -981,7 +988,7 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_u32_uleb(out, *from_sig);
             crate::codec_primitives::write_u32_uleb(out, *to_sig);
             crate::codec_primitives::write_reg(out, *cont);
-            crate::codec_primitives::write_reg_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
         Instr::ContDrop { cont } => {

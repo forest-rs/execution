@@ -61,6 +61,7 @@ impl Instr {
             Self::Jmp { .. } => Opcode::Jmp,
             Self::JmpArgs { .. } => Opcode::JmpArgs,
             Self::BrArgs { .. } => Opcode::BrArgs,
+            Self::BrTable { .. } => Opcode::BrTable,
             Self::Call { .. } => Opcode::Call,
             Self::Ret { .. } => Opcode::Ret,
             Self::HostCall { .. } => Opcode::HostCall,

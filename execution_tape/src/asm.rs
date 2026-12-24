@@ -3770,6 +3770,20 @@ impl Asm {
         self
     }
 
+    /// Branches to `targets[index]` for an I32, U32, I64 or U64 register.
+    ///
+    /// Negative and out-of-range indices select `default`. Targets take no block arguments.
+    pub fn br_table(&mut self, index: Reg, targets: &[Label], default: Label) -> &mut Self {
+        self.opcode(Opcode::BrTable);
+        self.reg(index);
+        self.uleb(u32::try_from(targets.len()).unwrap_or(u32::MAX));
+        for &target in targets {
+            self.pc_label(target);
+        }
+        self.pc_label(default);
+        self
+    }
+
     /// Jumps to a label or a label with simultaneous arguments from [`Label::with_args`].
     pub fn jmp<'a>(&mut self, pc_target: impl Into<BlockTarget<'a>>) -> &mut Self {
         let target = pc_target.into();
