@@ -70,6 +70,8 @@ impl Instr {
             Self::ClosureNew { .. } => Opcode::ClosureNew,
             Self::CallLink { .. } => Opcode::CallLink,
             Self::CallLinkGuard { .. } => Opcode::CallLinkGuard,
+            Self::TailCall { .. } => Opcode::TailCall,
+            Self::TailCallIndirect { .. } => Opcode::TailCallIndirect,
             Self::TupleNew { .. } => Opcode::TupleNew,
             Self::TupleGet { .. } => Opcode::TupleGet,
             Self::StructNew { .. } => Opcode::StructNew,

@@ -69,6 +69,8 @@ pub(super) fn emit(
         && matches!(
             instruction,
             Instr::Call { .. }
+                | Instr::TailCall { .. }
+                | Instr::TailCallIndirect { .. }
                 | Instr::CallIndirect { .. }
                 | Instr::CallLink { .. }
                 | Instr::CallLinkGuard { .. }

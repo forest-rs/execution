@@ -1012,6 +1012,11 @@ fn validate(
             func_id: callee,
             args,
             ..
+        }
+        | Instr::TailCall {
+            func_id: callee,
+            args,
+            ..
         } => {
             for (index, (&reg, &contract)) in args
                 .iter()
@@ -1037,6 +1042,12 @@ fn validate(
             }
         }
         Instr::CallIndirect {
+            call_sig,
+            callee,
+            args,
+            ..
+        }
+        | Instr::TailCallIndirect {
             call_sig,
             callee,
             args,

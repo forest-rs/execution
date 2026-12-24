@@ -195,6 +195,14 @@ pub(crate) struct ExecDecoded {
     pub(crate) instr: ExecInstr,
 }
 
+/// Guest call target after register layout. Direct calls stay in the caller's unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GuestTarget {
+    Direct(FuncId),
+    Func(CallSigId, FuncReg),
+    Closure(CallSigId, ClosureReg),
+}
+
 /// A verifier-produced instruction stream with typed register operands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ExecInstr {
@@ -1503,11 +1511,11 @@ pub(crate) enum ExecInstr {
     },
 
     Call {
-        func_id: FuncId,
+        target: GuestTarget,
         args: VRegSlice,
-        rets: VRegSlice,
-        /// The verifier proved every argument satisfies the callee's contract, so entering the
-        /// callee checks none of them again.
+        /// A tail call inherits the return destination. An ordinary void call has an empty slice.
+        rets: Option<VRegSlice>,
+        /// Proved arguments still leave a closure's implicit environment to check.
         args_proved: bool,
     },
     Ret {
@@ -1521,24 +1529,6 @@ pub(crate) enum ExecInstr {
         host_sig: HostSigId,
         args: VRegSlice,
         rets: VRegSlice,
-    },
-    CallIndirectFunc {
-        call_sig: CallSigId,
-        callee: FuncReg,
-        args: VRegSlice,
-        rets: VRegSlice,
-        /// The verifier proved every argument satisfies the call signature's contract. Every
-        /// target the call accepts has that signature, so entering it checks none of them again.
-        args_proved: bool,
-    },
-    CallIndirectClosure {
-        call_sig: CallSigId,
-        callee: ClosureReg,
-        args: VRegSlice,
-        rets: VRegSlice,
-        /// As for [`Self::CallIndirectFunc`]. The closure's environment is not an argument the
-        /// call passes, so entering still checks it.
-        args_proved: bool,
     },
     /// Call the function the calling unit's `link` names when the call executes.
     CallLink {
@@ -1874,8 +1864,6 @@ impl ExecInstr {
     pub(crate) fn set_proved(&mut self) {
         match self {
             Self::Call { args_proved, .. }
-            | Self::CallIndirectFunc { args_proved, .. }
-            | Self::CallIndirectClosure { args_proved, .. }
             | Self::CallLink { args_proved, .. }
             | Self::CallLinkGuard { args_proved, .. } => *args_proved = true,
             Self::Ret { rets_proved, .. } => *rets_proved = true,
@@ -1887,8 +1875,6 @@ impl ExecInstr {
     pub(crate) fn boundary_proved(&self) -> bool {
         match self {
             Self::Call { args_proved, .. }
-            | Self::CallIndirectFunc { args_proved, .. }
-            | Self::CallIndirectClosure { args_proved, .. }
             | Self::CallLink { args_proved, .. }
             | Self::CallLinkGuard { args_proved, .. } => *args_proved,
             Self::Ret { rets_proved, .. } => *rets_proved,

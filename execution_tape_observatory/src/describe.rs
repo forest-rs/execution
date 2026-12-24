@@ -556,8 +556,9 @@ fn assignment(registers: RegList<'_>, expression: String) -> String {
 
 pub(super) fn instruction(program: &Program, instruction: InstrView<'_>) -> String {
     match instruction.operands() {
-        Operands::Call(call) => {
-            let callee = match call.callee {
+        Operands::Call(execution_tape::disasm::CallOperands { callee, args, .. })
+        | Operands::TailCall { callee, args, .. } => {
+            let callee = match callee {
                 CallTarget::HostSig(id, _) => format!("host {}", host(program, id)),
                 CallTarget::Func(id) => format!("call {}", function(program, id)),
                 CallTarget::Indirect { callee, call_sig } => {
@@ -575,10 +576,12 @@ pub(super) fn instruction(program: &Program, instruction: InstrView<'_>) -> Stri
                     }
                 }
             };
-            assignment(
-                call.rets,
-                format!("{callee}({})", registers(call.args.iter())),
-            )
+            let expression = format!("{callee}({})", registers(args.iter()));
+            if let Operands::Call(call) = instruction.operands() {
+                assignment(call.rets, expression)
+            } else {
+                format!("tail {expression}")
+            }
         }
         Operands::Ret { rets, .. } => format!("return {}", registers(rets.iter())),
         Operands::ThrowRef { exn, .. } => format!("rethrow {exn}"),

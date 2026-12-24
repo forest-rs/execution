@@ -1044,7 +1044,6 @@ NaN `a` gives a NaN). They are exact and do not use `libm`.
 - `jmp.args pc_target, args...`
 - `br.args r_cond, pc_true, pc_false, true_arg_count, args...`
   (`args` stores true arguments followed by false arguments; the split must be within the list)
-
 - `br_table r_index, targets..., pc_default` selects the zero-based entry for an
   `i32`, `u32`, `i64` or `u64` index. Negative values and indices at or above the
   target count select the default. The table may be empty or repeat labels. All
@@ -1067,6 +1066,13 @@ NaN `a` gives a NaN). They are exact and do not use `libm`.
     when their canonical contracts are identical: contracts are interned per VM at install, with
     struct/array types replaced by their heap shapes, so the check is one comparison. A unit the
     VM did not install traps with `UnknownUnit`.
+- `tail_call func_id, r_eff_in, args...` and `tail_call_indirect call_sig_id, r_callee, r_eff_in, args...`
+  terminate the current block. They check arguments and targets like their ordinary
+  counterparts and require identical result contracts, including refinements. After
+  successful checks the callee replaces the current activation, inheriting its return
+  destination. Its exceptions bypass the replaced activation's handlers. Tracing closes
+  the old scope and opens a new one at the same depth. The instruction costs one unit
+  of fuel and consumes no additional call depth.
 - `call_link r_eff_out, link_id, r_eff_in, args... -> rets...`
   - Calls the function that the calling unit's link `link_id` names when the instruction executes.
   - Arguments and results match the link's call signature 1:1, and the verifier checks them, and
@@ -1642,6 +1648,8 @@ Checked conversions (`0xE0..`; `dst` and the `bool` flag are both written, see
   devirtualized call is as frequent as `call`)
 - `0x57 call_link_guard eff_out, link_id, eff_in, keyc, keys..., argc, args..., retc, rets...` (a
   single byte: a dynamic language's sends are as frequent as calls)
+- `0x58 tail_call func_id, eff_in, argc, args...`
+- `0x59 tail_call_indirect call_sig_id, callee, eff_in, argc, args...`
 
 ### Aggregates
 Construction (all allocate):
