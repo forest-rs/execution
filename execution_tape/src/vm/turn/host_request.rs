@@ -718,11 +718,11 @@ impl<'request, 'vm, H: Host> Running<'request, 'vm, H> {
         self.vm.close_lease();
         self.continuation
             .trace
-            .cancel(self.continuation.stack.program.program(), location, span);
+            .cancel(&self.vm.units, location, span);
         callback::finish_instructions(
             &mut self.continuation.stack.control,
             &mut self.continuation.trace,
-            self.continuation.stack.program.program(),
+            &self.vm.units,
             TraceOutcome::Cancelled,
         );
         self.continuation.trace.run_end(

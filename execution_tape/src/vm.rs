@@ -1253,11 +1253,14 @@ impl<'a> TraceCtx<'a> {
 
     fn unwind(
         &mut self,
-        program: &Program,
+        units: &UnitTable,
         location: TraceLocation,
         span_id: Option<u64>,
         outcome: TraceOutcome<'_>,
     ) {
+        // A call (including a tail call at the root) may have crossed units. The
+        // location and its program must agree even when closing an ancestor scope.
+        let program = units.unit(location.unit).program.program();
         // A host failure/cancellation closes the host scope before its instruction attempt.
         if matches!(self.scopes.last(), Some((ScopeKind::HostCall { .. }, _))) {
             let (kind, depth) = self.scopes.pop().expect("open host scope");
@@ -1287,8 +1290,8 @@ impl<'a> TraceCtx<'a> {
         }
     }
 
-    fn cancel(&mut self, program: &Program, location: TraceLocation, span_id: Option<u64>) {
-        self.unwind(program, location, span_id, TraceOutcome::Cancelled);
+    fn cancel(&mut self, units: &UnitTable, location: TraceLocation, span_id: Option<u64>) {
+        self.unwind(units, location, span_id, TraceOutcome::Cancelled);
     }
 
     /// Stops observing a computation that keeps running, leaving what is open open.
@@ -1384,10 +1387,10 @@ impl<'a> TraceCtx<'a> {
     }
 
     #[inline]
-    fn finish(&mut self, program: &Program, outcome: TraceOutcome<'_>) {
+    fn finish(&mut self, units: &UnitTable, outcome: TraceOutcome<'_>) {
         if let TraceOutcome::Trap(error) = outcome {
             self.unwind(
-                program,
+                units,
                 TraceLocation {
                     unit: error.unit,
                     func: error.func,
@@ -1820,7 +1823,7 @@ impl<H: Host> Vm<H> {
         // The run's outcome is settled; an observer that panics below cannot undo it.
         ctx.release_payloads();
         self.restore(exec);
-        trace.finish(program_ref, outcome);
+        trace.finish(&self.units, outcome);
         trace.run_end(program_ref, outcome);
 
         result
@@ -6736,6 +6739,10 @@ mod tests {
         let r = a.alloc_register(ValueType::I64);
         a.const_i64(r, 42).ret(Reg::EFFECT, &[r]);
         b.define_function(callee, a).unwrap();
+        let fails = b.declare_function(sig.clone()).unwrap();
+        let mut a = b.function_asm(fails).unwrap();
+        a.trap(7);
+        b.define_function(fails, a).unwrap();
         let target = vm.install(b.build_verified().unwrap()).unwrap();
         let mut b = ProgramBuilder::new();
         let cs = b.call_sig(sig).unwrap();
@@ -6768,6 +6775,31 @@ mod tests {
                 (false, target)
             ]
         );
+
+        let args = [Value::Func(FuncRef::new(target, fails))];
+        let mut trapped = Scopes::default();
+        let error = vm
+            .run(
+                FuncRef::new(source, entry),
+                &args,
+                TraceMask::CALL,
+                Some(&mut trapped),
+            )
+            .unwrap_err();
+        assert!(matches!(error.trap, Trap::TrapCode(7)));
+        assert_eq!(trapped.0, trace.0);
+
+        let mut cancelled = Scopes::default();
+        let mut turn = vm
+            .start(
+                FuncRef::new(source, entry),
+                &args,
+                TurnOptions::default().trace(TraceMask::CALL, &mut cancelled),
+            )
+            .unwrap();
+        turn.drive(1).unwrap();
+        drop(turn);
+        assert_eq!(cancelled.0, trace.0);
     }
 
     #[test]
