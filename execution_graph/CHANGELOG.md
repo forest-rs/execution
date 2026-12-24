@@ -20,12 +20,18 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
-- Demand multiple targets with `run_nodes`, inspect nodes and dependencies, and evict
-  cached outputs. A `GraphObserver` can inspect publication and pause between steps.
+- Demand multiple targets with `run_nodes`. Inspect nodes, consumers, revisions and
+  pending causes before execution. Reclaim cached results with `evict_node_outputs`.
   ([#324][] by [@waywardmonkeys][])
+- Inspect previous and newly committed values with a `GraphObserver` and return
+  `StepControl::Pause` between steps. Repeated one-step queries advance through nested
+  dynamic reads even when independent queries run between them.
+  ([#324][], [#329][] and [#330][] by [@waywardmonkeys][])
 - Use `FnNode::deferred` or return a `NodeTask` to continue work across queries. Independent
-  nodes can make progress while consumers wait. Inspect provisional results and use
-  `node_blockers` to find the tasks holding up a dynamic read.
+  nodes can make progress while consumers wait. Inspect provisional results, receive
+  wake notifications and use `node_blockers` to find the tasks holding up a dynamic read.
+  If an edit invalidates provisional reads, cancellation discards the tentative work
+  while preserving previously published values.
   ([#221][], [#324][] and [#330][] by [@waywardmonkeys][])
 - Export a published function or closure with `TapeValue::retain_callable` to keep its
   code and captures alive after graph edits or executor destruction.
@@ -45,8 +51,8 @@ This release has an [MSRV][] of 1.88.
 
 - Return `NodeOutcome<Self::Value, Self::Error>` from `Executor::execute`. Use `Pending`
   to restart work and `Deferred` to preserve it. Outcomes own continuations and lose
-  `Copy`, `Clone` and equality. Handle waiting and blocked nodes, active tasks and
-  abandoned tasks in exhaustive matches.
+  `Copy`, `Clone` and equality. Handle `NodeStatus::{Waiting, Blocked}` and
+  `GraphError::{NodeTaskActive, TaskAbandoned}` in exhaustive matches.
   ([#221][], [#324][] and [#330][] by [@waywardmonkeys][])
 - Explicit constructors must box `RunReportFailed::partial_report` and the trap in
   `TapeError::Trap`. The `partial_report()` accessor still borrows the report.

@@ -20,46 +20,113 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
-- Run independently compiled programs together. Units can call each other, share exception
-  tags and use compatible aggregate layouts. Retain a callable with its code and captures,
-  or replace a link while existing frames keep running their original code.
-  ([#209][], [#210][], [#261][] and [#296][] by [@waywardmonkeys][])
-- Drive a computation in bounded turns with `Vm::start`, `Turn::drive` and `Turn::finish`.
-  Resume saved work with `Vm::resume`. Inspect paused frames, yield host requests, call
-  back into guest code and record or replay across turns and units.
-  ([#205][], [#206][], [#216][], [#228][], [#264][], [#306][] and [#313][] by [@waywardmonkeys][])
-- Raise and handle typed exceptions in guests and hosts. Suspend and resume guest stacks
-  with one-shot continuations. Register long-lived values with `Vm::root` before explicit
-  collection. ([#257][], [#259][], [#267][] and [#300][] by [@waywardmonkeys][])
-- Dispatch integers with `Asm::br_table` and replace the current frame with
-  `Asm::tail_call` or `Asm::tail_call_indirect`. ([#333][] by [@waywardmonkeys][])
-- Use 32-bit scalars, checked conversions, overflow-reporting integer arithmetic and
-  decimal comparison, rescaling and division. The new `math` module and guest intrinsics
-  share deterministic float semantics. `kernel::Kernel` evaluates pure scalar functions
-  over columns of inputs.
-  ([#254][], [#255][], [#269][], [#284][], [#287][], [#297][] and [#327][] by [@waywardmonkeys][])
-- Share a `HostImport` declaration between compiler and host, validate constant arguments
-  at bind time and construct aggregate results under VM limits. Host hooks expose object
-  keys, conversions, bytes and fields to guests. Computation globals retain scalars and
-  objects across turns.
-  ([#225][], [#276][], [#278][], [#317][], [#318][], [#320][] and [#323][] by [@waywardmonkeys][])
-- Derive call results and closure layouts from declarations. Attribute emitted instructions
-  with `Asm::source` and collect `source_mappings` before defining the function.
-  ([#236][], [#237][] and [#238][] by [@waywardmonkeys][])
-- For sparse source maps, `BoundSources::lookup_at_or_before` returns the mapped location
-  and range within the same function. Existing `lookup` and `context` keep exact semantics.
-  Validation now decodes one mapped function at a time.
-- Propagate `DisasmError` with `?` into a boxed error and import `SpanId` from `trace`.
-  ([#332][] by [@waywardmonkeys][])
+#### Language compilers and dispatch
+
+- Install several verified programs in one VM. Functions and closures can call across units
+  with matching signatures, share exception tags and exchange compatible aggregate layouts.
+  Retain a callable with its code and captures, or publish a compatible replacement through
+  `CodeSlot` while existing frames keep running their original code.
+  ([#209][], [#210][], [#261][] and [#262][] by [@waywardmonkeys][])
+- Repoint a call site with `Vm::relink`, including while a host request or suspension waits.
+  Guarded links support dynamic dispatch by checking up to four keys, such as receiver
+  classes, and calling a fallback on a miss.
+  ([#296][] and [#319][] by [@waywardmonkeys][])
+- Dispatch an integer to a label in constant time with `Asm::br_table`. Direct and indirect
+  tail calls replace the current frame, so mutually recursive functions can run at constant
+  call depth. ([#333][] by [@waywardmonkeys][])
+- Derive result registers from declared signatures with `ProgramBuilder::emit_call`, pass
+  constants directly with `emit_call_with` and describe a closure's captures and body
+  together with `declare_closure`. ([#236][], [#237][] and [#277][] by [@waywardmonkeys][])
+
+#### Control flow and scheduling
+
+- Raise typed exceptions from guests and hosts, catch them in protected regions and
+  rethrow by reference. An optional call-depth exception reserves room for a guest
+  handler to run when the stack fills.
+  ([#257][], [#258][], [#259][] and [#322][] by [@waywardmonkeys][])
+- Switch guest stacks with one-shot continuations. Bind leading arguments, resume with
+  values or an exception, or drop an abandoned continuation. The embedding can handle
+  suspensions that escape the guest.
+  ([#267][], [#270][] and [#271][] by [@waywardmonkeys][])
+- Start a turn with `Vm::start` and drive it in instruction quanta. `Turn::work` reports
+  cumulative costs. `Turn::finish` publishes results or saves a waiting computation for
+  `Vm::resume`. Dropping an unfinished turn cancels it and leaves host effects in place.
+  ([#205][], [#244][], [#304][] and [#313][] by [@waywardmonkeys][])
+- Schedule multiple computations in one VM with `spawn`, `resume` and `discard`. Inspect
+  saved frames and initialized registers without running them. Request IDs identify
+  which host call or suspension a computation is waiting for.
+  ([#206][], [#308][], [#309][] and [#310][] by [@waywardmonkeys][])
+- Yield host requests for external completion. A pending request can call back into the
+  guest, return structured results or raise an exception. Mark synchronous imports to
+  run them inline even when other calls yield.
+  ([#216][], [#225][], [#228][] and [#315][] by [@waywardmonkeys][])
+
+#### Host integration and memory
+
+- Share a `HostImport` declaration between compiler and runtime. Validate constant
+  arguments at bind time and bind several programs to one host. Each VM can reuse
+  the callback tables with independent state. `Vm::replace_host` supports borrowing
+  per-call state while keeping installed code. `Vm::set_limits` adjusts future budgets.
+  ([#276][], [#278][], [#282][], [#286][] and [#290][] by [@waywardmonkeys][])
+- Compare object identities, read dispatch keys, convert representations and access
+  fields directly. Field reads and accepted writes reach access observers. Guests can
+  also scan borrowed object bytes in either direction by UTF-8 scalar.
+  ([#317][], [#318][], [#320][], [#321][] and [#323][] by [@waywardmonkeys][])
+- Store scalars, object handles and function references in per-unit globals. They start
+  unset in each computation and persist across its turns. ([#323][] by [@waywardmonkeys][])
+- Keep long-lived values with `Vm::root` and reclaim unreachable aggregates explicitly
+  with `Vm::collect`. Resolve roots again after collection because handles can move.
+  Inspection exposes host objects held by frames, continuations and globals. Use
+  `heap_stats` to inspect retained storage and `shrink_scratch` to release idle buffers.
+  ([#273][], [#300][], [#303][] and [#323][] by [@waywardmonkeys][])
+
+#### Numerics and batch execution
+
+- Compute directly with `i32`, `u32` and `f32`. New operations cover bit counts and
+  rotations, overflow-reporting integer arithmetic, checked conversions, and decimal
+  comparison, rescaling and division.
+  ([#254][], [#255][], [#269][] and [#297][] by [@waywardmonkeys][])
+- Use deterministic `f32` and `f64` intrinsics, including powers, logarithms and
+  trigonometry. Native callers can use the same operations through `math` and include
+  `math::LIBM_VERSION` in cache keys.
+  ([#280][], [#284][], [#287][] and [#301][] by [@waywardmonkeys][])
+- Evaluate a pure scalar function over typed columns with `kernel::Kernel`. Inputs can
+  vary by row or be uniform. Each row follows VM arithmetic and fuel rules, and a trap
+  identifies the first failing row. ([#327][] by [@waywardmonkeys][])
+
+#### Source, tracing and replay
+
+- Attribute emitted instructions with `Asm::source` and collect `source_mappings` before
+  defining a function. For sparse maps, `BoundSources::lookup_at_or_before` returns the
+  original location and range in the same function. Exact `lookup` and `context` preserve
+  gaps. Validation decodes one mapped function at a time.
+  ([#238][] and [#334][] by [@waywardmonkeys][])
+- Inspect verified bytecode and spans directly, map traps back to authored spans and render
+  diagnostics with `VerifyError::display_in`. Propagate `DisasmError` with `?` into a boxed
+  error and import `SpanId` from `trace`.
+  ([#281][], [#298][], [#301][] and [#332][] by [@waywardmonkeys][])
+- Follow a computation across units and turns, including nested guest callbacks, stack
+  switches and changes to installed code. Checked replay uses recorded host answers.
+  Trace sinks can release and reattach to saved work, reopening the active scopes.
+  ([#229][], [#264][], [#305][] and [#306][] by [@waywardmonkeys][])
 
 ### Changed
 
 - Decimal addition and subtraction use the larger input scale. Check `dec.scale` explicitly
   if unequal scales should fail. `f64_to_u64` truncates before the range check, so `-0.5`
   converts to zero. ([#254][] and [#285][] by [@waywardmonkeys][])
-- Disassembly prints hexadecimal PCs. Verifier diagnostics include named locations.
-  The VM skips call and return checks that the verifier has already proved.
-  ([#281][], [#316][] and [#325][] by [@waywardmonkeys][])
+- The VM reuses execution buffers across runs, caches host import lookups and skips
+  call and return checks that the verifier has already proved. Disassembly prints
+  hexadecimal PCs. ([#299][], [#303][], [#316][] and [#325][] by [@waywardmonkeys][])
+
+### Fixed
+
+- An interrupted host delivery can no longer be saved and dispatched again. Driving
+  the interrupted turn reports `Trap::HostCallAbandoned`. ([#313][] by [@waywardmonkeys][])
+- Replay respects each turn's suspension policy, including when one turn yields an
+  unhandled suspension and a later turn traps on it. ([#313][] by [@waywardmonkeys][])
+- Trace hooks resolve traps and cancellation in the unit that owns the instruction,
+  including after a tail call across units. ([#333][] by [@waywardmonkeys][])
 
 ### Migrating from 0.1.0
 
@@ -73,6 +140,11 @@ This release has an [MSRV][] of 1.88.
   drop `ExecutionContext`. For bound hosts, bind `&Arc<VerifiedProgram>` and install a
   clone of that same `Arc`. Remove the lifetimes on `HostBindings` and `BoundHost`.
   ([#261][], [#290][] and [#303][] by [@waywardmonkeys][])
+- **Review explicit budgets.** `Limits` adds `max_frames` (65,536 across the VM),
+  `max_saved_computations` (4,096) and `call_depth_exception` (disabled). `RecordLimits`
+  adds `control_commands`, `suspensions` and `object_queries`. Use `..Default::default()`
+  to accept the new defaults.
+  ([#228][], [#270][], [#308][], [#317][] and [#322][] by [@waywardmonkeys][])
 - **Use typed operands.** Wrap literal register indices in `Reg`, use `Reg::EFFECT` for
   r0, and pass typed IDs and `Pc` values directly from builders. Function values and
   closures now carry `FuncRef`. Direct heap constructors take an interned `ShapeId`.
@@ -605,28 +677,38 @@ runtime, host-call ABI, tracing API, and disassembler.
 [#210]: https://github.com/forest-rs/execution/pull/210
 [#216]: https://github.com/forest-rs/execution/pull/216
 
-[#228]: https://github.com/forest-rs/execution/pull/228
-
 [#225]: https://github.com/forest-rs/execution/pull/225
+[#228]: https://github.com/forest-rs/execution/pull/228
+[#229]: https://github.com/forest-rs/execution/pull/229
 [#236]: https://github.com/forest-rs/execution/pull/236
 [#237]: https://github.com/forest-rs/execution/pull/237
 [#238]: https://github.com/forest-rs/execution/pull/238
+[#244]: https://github.com/forest-rs/execution/pull/244
 [#252]: https://github.com/forest-rs/execution/pull/252
 [#254]: https://github.com/forest-rs/execution/pull/254
 [#255]: https://github.com/forest-rs/execution/pull/255
 [#257]: https://github.com/forest-rs/execution/pull/257
+[#258]: https://github.com/forest-rs/execution/pull/258
 [#259]: https://github.com/forest-rs/execution/pull/259
 [#261]: https://github.com/forest-rs/execution/pull/261
+[#262]: https://github.com/forest-rs/execution/pull/262
 [#264]: https://github.com/forest-rs/execution/pull/264
 [#266]: https://github.com/forest-rs/execution/pull/266
 [#267]: https://github.com/forest-rs/execution/pull/267
 [#269]: https://github.com/forest-rs/execution/pull/269
+[#270]: https://github.com/forest-rs/execution/pull/270
+[#271]: https://github.com/forest-rs/execution/pull/271
+[#273]: https://github.com/forest-rs/execution/pull/273
 [#274]: https://github.com/forest-rs/execution/pull/274
 [#276]: https://github.com/forest-rs/execution/pull/276
+[#277]: https://github.com/forest-rs/execution/pull/277
 [#278]: https://github.com/forest-rs/execution/pull/278
+[#280]: https://github.com/forest-rs/execution/pull/280
 [#281]: https://github.com/forest-rs/execution/pull/281
+[#282]: https://github.com/forest-rs/execution/pull/282
 [#284]: https://github.com/forest-rs/execution/pull/284
 [#285]: https://github.com/forest-rs/execution/pull/285
+[#286]: https://github.com/forest-rs/execution/pull/286
 [#287]: https://github.com/forest-rs/execution/pull/287
 [#290]: https://github.com/forest-rs/execution/pull/290
 [#291]: https://github.com/forest-rs/execution/pull/291
@@ -634,17 +716,29 @@ runtime, host-call ABI, tracing API, and disassembler.
 [#294]: https://github.com/forest-rs/execution/pull/294
 [#296]: https://github.com/forest-rs/execution/pull/296
 [#297]: https://github.com/forest-rs/execution/pull/297
+[#298]: https://github.com/forest-rs/execution/pull/298
+[#299]: https://github.com/forest-rs/execution/pull/299
 [#300]: https://github.com/forest-rs/execution/pull/300
 [#301]: https://github.com/forest-rs/execution/pull/301
 [#303]: https://github.com/forest-rs/execution/pull/303
+[#304]: https://github.com/forest-rs/execution/pull/304
+[#305]: https://github.com/forest-rs/execution/pull/305
 [#306]: https://github.com/forest-rs/execution/pull/306
+[#308]: https://github.com/forest-rs/execution/pull/308
+[#309]: https://github.com/forest-rs/execution/pull/309
+[#310]: https://github.com/forest-rs/execution/pull/310
 [#313]: https://github.com/forest-rs/execution/pull/313
+[#315]: https://github.com/forest-rs/execution/pull/315
 [#316]: https://github.com/forest-rs/execution/pull/316
 [#317]: https://github.com/forest-rs/execution/pull/317
 [#318]: https://github.com/forest-rs/execution/pull/318
+[#319]: https://github.com/forest-rs/execution/pull/319
 [#320]: https://github.com/forest-rs/execution/pull/320
+[#321]: https://github.com/forest-rs/execution/pull/321
+[#322]: https://github.com/forest-rs/execution/pull/322
 [#323]: https://github.com/forest-rs/execution/pull/323
 [#325]: https://github.com/forest-rs/execution/pull/325
 [#327]: https://github.com/forest-rs/execution/pull/327
 [#332]: https://github.com/forest-rs/execution/pull/332
 [#333]: https://github.com/forest-rs/execution/pull/333
+[#334]: https://github.com/forest-rs/execution/pull/334
