@@ -16,56 +16,38 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
-- Inspect nodes, consumers, revisions and pending causes before execution. Demand several
-  targets together with `run_nodes`, evict cached outputs with `evict_node_outputs`, and
-  inspect progress and provisional outputs of a deferred task. Handle
-  `GraphError::NodeTaskActive` and `NodeStatus::Blocked` in exhaustive matches.
-- Observe execution through `GraphObserver`, including previous and newly committed outputs.
-  Return `StepControl::Pause` to stop before the next step. Repeating a query with a
-  one-step budget can advance through nested dynamic reads, even with independent
-  queries between steps. Use `node_blockers` to find deferred tasks holding up a
-  dynamic reader before its first publication.
-
-- Own deferred node continuations through `NodeTask`, `NodeOutcome::Deferred` and
-  `FnNode::deferred`. Independent work progresses while consumers wait. Provisional reads
-  protect publication across edits; cancellation retires tentative results while published
-  values retain their existing ownership. Task identities, wake notifications, inspection and
-  opt-in lifecycle events expose actual progress without an async runtime dependency.
-
-
-- Export a published function or closure through `TapeValue::retain_callable`, retaining its
-  exact code and immutable captures for execution after graph edits or executor destruction. ([#211][] by [@waywardmonkeys][])
+- Demand multiple targets with `run_nodes`, inspect nodes and dependencies, and evict
+  cached outputs. A `GraphObserver` can inspect publication and pause between steps.
+  ([#324][] by [@waywardmonkeys][])
+- Use `FnNode::deferred` or return a `NodeTask` to continue work across queries. Independent
+  nodes can make progress while consumers wait. Inspect provisional results and use
+  `node_blockers` to find the tasks holding up a dynamic read.
+  ([#221][], [#324][] and [#330][] by [@waywardmonkeys][])
+- Export a published function or closure with `TapeValue::retain_callable` to keep its
+  code and captures alive after graph edits or executor destruction.
+  ([#211][] by [@waywardmonkeys][])
 
 ### Changed
 
-- Direct tape object-field reads and accepted writes now participate in graph invalidation.
-  Update exhaustive `ResourceKey` matches for `ObjectField { host_type, handle, field }`.
-  Use the same key to invalidate a field changed outside the VM.
-- Published functions and closures retain the program of their defining unit, including
-  references inside aggregates. Separate results can have different owners. Handle
-  `TapeError::MixedUnits` in exhaustive matches and split values containing code from
-  multiple units into separate results. When using `TapeValue::from_snapshot`, supply
-  separate snapshots for different units.
+- The tape executor installs each distinct node program once. Published callables
+  retain their defining program, including inside aggregates. Keep code from different
+  units in separate results and use separate snapshots with `TapeValue::from_snapshot`.
+  ([#261][] and [#329][] by [@waywardmonkeys][])
+- Direct tape object field reads and writes participate in invalidation. Use
+  `ResourceKey::ObjectField` for changes made outside the VM.
+  ([#329][] by [@waywardmonkeys][])
 
-- `TapeExecutor` installs each distinct node program in its VM on first execution and keeps that
-  unit for the executor's lifetime, following `execution_tape`'s installed-unit entry. Installation
-  failure reports the new `TapeError::Install`. Migration: handle `TapeError::Install` in
-  exhaustive matches.
+### Migrating from 0.1.0
 
-- Tape values holding functions or closures name the executor's unit for their node program when
-  imported, so a value published by one executor keeps working in another.
-
-- `TapeError::Trap` boxes its `TrapInfo`, which grew with unit-qualified locations, so graph
-  errors stay small. Migration: dereference the box, or construct it with `Box::new`.
-
-- `Executor::execute` now returns `NodeOutcome<Self::Value, Self::Error>` so deferred tasks carry
-  their exact edge-value and error types. Migration: update explicit return annotations in
-  custom executors and helpers; inferred `Complete`/`Pending` expressions usually need no
-  change. `NodeOutcome` owns continuations and no longer implements `Copy`, `Clone` or equality.
-  Handle the new outcome variant, `NodeStatus::Waiting` and `GraphError::TaskAbandoned` in
-  exhaustive matches. `RunReportFailed::partial_report` is boxed to keep ordinary errors small;
-  explicit construction must box the report, while `partial_report()` still borrows it directly.
-  Existing `Pending` remains a safe restart, distinct from deferred work.
+- Return `NodeOutcome<Self::Value, Self::Error>` from `Executor::execute`. Use `Pending`
+  to restart work and `Deferred` to preserve it. Outcomes own continuations and lose
+  `Copy`, `Clone` and equality. Handle waiting and blocked nodes, active tasks and
+  abandoned tasks in exhaustive matches.
+  ([#221][], [#324][] and [#330][] by [@waywardmonkeys][])
+- Explicit constructors must box `RunReportFailed::partial_report` and the trap in
+  `TapeError::Trap`. The `partial_report()` accessor still borrows the report.
+  Handle `TapeError::Install` and `TapeError::MixedUnits` when using tape.
+  ([#221][], [#261][] and [#329][] by [@waywardmonkeys][])
 
 ## [0.1.0][] (2026-10-27)
 
@@ -240,3 +222,9 @@ dirty-tracked re-execution of verified `execution_tape` programs.
 [#199]: https://github.com/forest-rs/execution/pull/199
 
 [#211]: https://github.com/forest-rs/execution/pull/211
+
+[#221]: https://github.com/forest-rs/execution/pull/221
+[#261]: https://github.com/forest-rs/execution/pull/261
+[#324]: https://github.com/forest-rs/execution/pull/324
+[#329]: https://github.com/forest-rs/execution/pull/329
+[#330]: https://github.com/forest-rs/execution/pull/330

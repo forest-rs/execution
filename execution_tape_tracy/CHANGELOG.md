@@ -15,17 +15,15 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
-- Follow a computation across invocations: saving its invocation ends the sink's open spans,
-  and attaching the sink to the resumed computation opens a span for each scope already open,
-  which the computation's later exits close.
-- Close profiling scopes when a resumable invocation is cancelled. Logical scopes span scheduling
-  quanta, so elapsed time includes suspension. ([#205][] by [@waywardmonkeys][])
+- Keep spans open across scheduling quanta within a turn. Cancellation and saving a
+  computation close the current spans. A sink attached on resume opens spans for
+  scopes already in progress. ([#205][] and [#305][] by [@waywardmonkeys][])
 
-### Changed
+### Migrating from 0.1.0
 
-- `ProfilingTraceSink::source_location` accepts any location convertible to the program-local
-  `CodeLocation`, including a `TraceLocation`. Migration: pass a `CodeLocation { func, pc }`
-  where you built a `TraceLocation` without a unit.
+- Pass `CodeLocation { func, pc }` to `ProfilingTraceSink::source_location` for a
+  program-local address. A live `TraceLocation` also works when paired with the
+  program for its unit. ([#261][] by [@waywardmonkeys][])
 
 ## [0.1.0][] (2026-10-27)
 
@@ -55,3 +53,6 @@ This release has an [MSRV][] of 1.88.
 [#199]: https://github.com/forest-rs/execution/pull/199
 [#205]: https://github.com/forest-rs/execution/pull/205
 [@waywardmonkeys]: https://github.com/waywardmonkeys
+
+[#261]: https://github.com/forest-rs/execution/pull/261
+[#305]: https://github.com/forest-rs/execution/pull/305
