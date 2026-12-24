@@ -17,6 +17,7 @@ This release has an [MSRV][] of 1.88.
 ### Added
 
 - `DisasmError` implements `Display` and `core::error::Error`.
+- Trace sinks can import `SpanId` from `execution_tape::trace`.
 - Evaluate a pure scalar function over many rows at once. `kernel::Kernel::new` accepts a
   verified function whose parameters, results and instructions are scalar work (constants,
   moves, arithmetic, comparisons, conversions, math intrinsics, `select`, branches with block

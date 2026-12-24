@@ -17,10 +17,11 @@ use crate::vm::Vm;
 use crate::aggregates::AggHeap;
 use crate::host::{HostError, SigHash, ValueRef};
 use crate::program::Program;
-use crate::program::{HostSigId, Reg, RegionId, SymbolId, TagId};
-use crate::program::{Pc, SpanId};
+use crate::program::{HostSigId, Pc, Reg, RegionId, SymbolId, TagId};
 use crate::value::{FuncId, FuncRef, Obj, TagRef, UnitId, Value};
 use crate::vm::{DataWork, Limits, TrapInfo, Units};
+
+pub use crate::program::SpanId;
 
 /// A set of trace events requested by a [`TraceSink`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -1029,6 +1030,29 @@ pub trait TraceSink {
     /// - `next_pc`: lexical end of this instruction, not its control-flow successor
     /// - `span_id`: best-effort span id for tracing/source mapping
     /// - `opcode`: opcode code (see [`Opcode::code`](crate::opcode::Opcode::code))
+    ///
+    /// For coverage, count attempts by unit and instruction. After the run, iterate
+    /// [`VerifiedProgram::functions`](crate::verifier::VerifiedProgram::functions) and
+    /// each function's instructions to include locations with zero hits. Resolve them
+    /// against the [`SourceMap`](crate::source::SourceMap) for that unit's program.
+    ///
+    /// ```
+    /// use execution_tape::program::{Pc, Program};
+    /// use execution_tape::trace::{CodeLocation, SpanId, TraceLocation, TraceMask, TraceSink};
+    /// use execution_tape::value::UnitId;
+    /// use std::collections::BTreeMap;
+    ///
+    /// #[derive(Default)]
+    /// struct Hits(BTreeMap<(UnitId, CodeLocation), u64>);
+    ///
+    /// impl TraceSink for Hits {
+    ///     fn mask(&self) -> TraceMask { TraceMask::INSTR }
+    ///
+    ///     fn instr(&mut self, _: &Program, at: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
+    ///         *self.0.entry((at.unit, at.code())).or_default() += 1;
+    ///     }
+    /// }
+    /// ```
     fn instr(
         &mut self,
         _program: &Program,
