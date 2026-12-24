@@ -1823,6 +1823,77 @@
       ]
     },
     {
+      "name": "TailCall",
+      "mnemonic": "tail_call",
+      "byte": "0x58",
+      "terminator": true,
+      "flags": [
+        "call_like"
+      ],
+      "doc": "Replace the current activation with a direct call.",
+      "operands": [
+        {
+          "kind": "func_id",
+          "role": "func",
+          "encoding": "u32_uleb",
+          "field": "func_id"
+        },
+        {
+          "kind": "reg",
+          "role": "eff_in",
+          "encoding": "reg_u32_uleb",
+          "field": "eff_in",
+          "access": "read"
+        },
+        {
+          "kind": "reg_list",
+          "role": "args",
+          "encoding": "reg_list_u32_uleb_count_then_regs",
+          "field": "args",
+          "access": "read"
+        }
+      ]
+    },
+    {
+      "name": "TailCallIndirect",
+      "mnemonic": "tail_call_indirect",
+      "byte": "0x59",
+      "terminator": true,
+      "flags": [
+        "call_like"
+      ],
+      "doc": "Replace the current activation with a signature-checked indirect call.",
+      "operands": [
+        {
+          "kind": "imm_u32",
+          "role": "imm",
+          "encoding": "u32_uleb",
+          "field": "call_sig"
+        },
+        {
+          "kind": "reg",
+          "role": "src",
+          "encoding": "reg_u32_uleb",
+          "field": "callee",
+          "access": "read"
+        },
+        {
+          "kind": "reg",
+          "role": "eff_in",
+          "encoding": "reg_u32_uleb",
+          "field": "eff_in",
+          "access": "read"
+        },
+        {
+          "kind": "reg_list",
+          "role": "args",
+          "encoding": "reg_list_u32_uleb_count_then_regs",
+          "field": "args",
+          "access": "read"
+        }
+      ]
+    },
+    {
       "name": "ClosureNew",
       "mnemonic": "closure.new",
       "byte": "0x55",

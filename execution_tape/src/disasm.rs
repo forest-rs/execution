@@ -361,6 +361,15 @@ pub enum Operands<'a> {
     },
     /// `call eff_out, func_id, eff_in, args..., rets...`.
     Call(CallOperands<'a>),
+    /// A terminating call with the enclosing function's return destination.
+    TailCall {
+        /// Direct or register-held function.
+        callee: CallTarget<'a>,
+        /// Effect input.
+        eff_in: Reg,
+        /// Explicit arguments.
+        args: RegList<'a>,
+    },
     /// `ret eff_in, rets...`.
     Ret {
         /// Effect register.
@@ -518,7 +527,7 @@ impl<'a> InstrView<'a> {
         }
         if operands.iter().any(|o| matches!(o.role, OperandRole::Func)) {
             let func_id: FuncId = match &self.decoded.instr {
-                Instr::Call { func_id, .. } => *func_id,
+                Instr::Call { func_id, .. } | Instr::TailCall { func_id, .. } => *func_id,
                 Instr::ConstFunc { func_id, .. } => *func_id,
                 _ => return None,
             };
@@ -615,6 +624,28 @@ impl<'a> InstrView<'a> {
         let opcode = self.opcode();
         if opcode.is_call_like() {
             return match &self.decoded.instr {
+                Instr::TailCall {
+                    func_id,
+                    eff_in,
+                    args,
+                } => Operands::TailCall {
+                    callee: CallTarget::Func(*func_id),
+                    eff_in: Reg(*eff_in),
+                    args: RegList::new(args),
+                },
+                Instr::TailCallIndirect {
+                    call_sig,
+                    callee,
+                    eff_in,
+                    args,
+                } => Operands::TailCall {
+                    callee: CallTarget::Indirect {
+                        call_sig: CallSigId(*call_sig),
+                        callee: Reg(*callee),
+                    },
+                    eff_in: Reg(*eff_in),
+                    args: RegList::new(args),
+                },
                 Instr::Call {
                     eff_out,
                     func_id,
@@ -1574,6 +1605,72 @@ fn fmt_link(w: &mut fmt::Formatter<'_>, link: LinkId, name: Option<&str>) -> fmt
     Ok(())
 }
 
+fn fmt_call(
+    f: &mut fmt::Formatter<'_>,
+    program: &Program,
+    target: CallTarget<'_>,
+    eff_in: Reg,
+    args: RegList<'_>,
+    outputs: Option<(Reg, RegList<'_>)>,
+) -> fmt::Result {
+    write!(f, " ")?;
+    if let Some((eff_out, _)) = outputs {
+        write!(f, "eff_out=")?;
+        fmt_reg(f, eff_out)?;
+        write!(f, ", ")?;
+    }
+    let mut callee_func_for_names: Option<FuncId> = None;
+    let mut call_sig_for_annotation: Option<CallSigId> = None;
+    match target {
+        CallTarget::Func(id) => {
+            callee_func_for_names = Some(id);
+            write!(f, "f{}", id.0)?;
+        }
+        CallTarget::HostSig(id, sym) => {
+            write!(f, "host_sig#{}", id.0)?;
+            if let Some(s) = sym {
+                write!(f, "(\"{s}\")")?;
+            }
+        }
+        CallTarget::Indirect { call_sig, callee } => {
+            call_sig_for_annotation = Some(call_sig);
+            write!(f, "call_sig#{}", call_sig.0)?;
+            write!(f, ", callee=")?;
+            fmt_reg(f, callee)?;
+        }
+        CallTarget::Link { link, name } => {
+            call_sig_for_annotation = program.link(link).map(|entry| entry.call_sig);
+            fmt_link(f, link, name)?;
+        }
+        CallTarget::GuardedLink { link, name, keys } => {
+            call_sig_for_annotation = program.link(link).map(|entry| entry.call_sig);
+            fmt_link(f, link, name)?;
+            write!(f, ", keys=")?;
+            fmt_reg_list(f, keys.raw())?;
+        }
+    }
+    write!(f, ", eff_in=")?;
+    fmt_reg(f, eff_in)?;
+    write!(f, ", args=")?;
+    if let Some(callee) = callee_func_for_names {
+        fmt_named_arg_list(f, program, callee, args.raw())?;
+    } else {
+        fmt_reg_list(f, args.raw())?;
+    }
+    if let Some((_, rets)) = outputs {
+        write!(f, ", rets=")?;
+        if let Some(callee) = callee_func_for_names {
+            fmt_named_ret_list(f, program, callee, rets.raw())?;
+        } else {
+            fmt_reg_list(f, rets.raw())?;
+        }
+    }
+    if let Some(call_sig) = call_sig_for_annotation {
+        fmt_call_sig_annotation(f, program, call_sig)?;
+    }
+    Ok(())
+}
+
 fn fmt_call_sig_annotation(
     w: &mut fmt::Formatter<'_>,
     program: &Program,
@@ -1881,58 +1978,19 @@ fn fmt_instr_with_labels(
             write!(f, " ")?;
             fmt_label_ref(f, pc_target, label_pcs)?;
         }
-        Operands::Call(call) => {
-            write!(f, " eff_out=")?;
-            fmt_reg(f, call.eff_out)?;
-            write!(f, ", ")?;
-            let mut callee_func_for_names: Option<FuncId> = None;
-            let mut call_sig_for_annotation: Option<CallSigId> = None;
-            match call.callee {
-                CallTarget::Func(id) => {
-                    callee_func_for_names = Some(id);
-                    write!(f, "f{}", id.0)?;
-                }
-                CallTarget::HostSig(id, sym) => {
-                    write!(f, "host_sig#{}", id.0)?;
-                    if let Some(s) = sym {
-                        write!(f, "(\"{s}\")")?;
-                    }
-                }
-                CallTarget::Indirect { call_sig, callee } => {
-                    call_sig_for_annotation = Some(call_sig);
-                    write!(f, "call_sig#{}", call_sig.0)?;
-                    write!(f, ", callee=")?;
-                    fmt_reg(f, callee)?;
-                }
-                CallTarget::Link { link, name } => {
-                    call_sig_for_annotation = iv.program.link(link).map(|entry| entry.call_sig);
-                    fmt_link(f, link, name)?;
-                }
-                CallTarget::GuardedLink { link, name, keys } => {
-                    call_sig_for_annotation = iv.program.link(link).map(|entry| entry.call_sig);
-                    fmt_link(f, link, name)?;
-                    write!(f, ", keys=")?;
-                    fmt_reg_list(f, keys.raw())?;
-                }
-            }
-            write!(f, ", eff_in=")?;
-            fmt_reg(f, call.eff_in)?;
-            write!(f, ", args=")?;
-            if let Some(callee) = callee_func_for_names {
-                fmt_named_arg_list(f, iv.program, callee, call.args.raw())?;
-            } else {
-                fmt_reg_list(f, call.args.raw())?;
-            }
-            write!(f, ", rets=")?;
-            if let Some(callee) = callee_func_for_names {
-                fmt_named_ret_list(f, iv.program, callee, call.rets.raw())?;
-            } else {
-                fmt_reg_list(f, call.rets.raw())?;
-            }
-            if let Some(call_sig) = call_sig_for_annotation {
-                fmt_call_sig_annotation(f, iv.program, call_sig)?;
-            }
-        }
+        Operands::Call(call) => fmt_call(
+            f,
+            iv.program,
+            call.callee,
+            call.eff_in,
+            call.args,
+            Some((call.eff_out, call.rets)),
+        )?,
+        Operands::TailCall {
+            callee,
+            eff_in,
+            args,
+        } => fmt_call(f, iv.program, callee, eff_in, args, None)?,
         Operands::Ret { eff, rets } => {
             write!(f, " eff=")?;
             fmt_reg(f, eff)?;
@@ -2087,56 +2145,19 @@ impl fmt::Display for InstrView<'_> {
             Operands::Jmp { pc_target } => {
                 write!(f, " @{:04x}", pc_target)?;
             }
-            Operands::Call(call) => {
-                write!(f, " eff_out=")?;
-                fmt_reg(f, call.eff_out)?;
-                write!(f, ", ")?;
-                let mut callee_func_for_names: Option<FuncId> = None;
-                let mut call_sig_for_annotation: Option<CallSigId> = None;
-                match call.callee {
-                    CallTarget::Func(id) => {
-                        callee_func_for_names = Some(id);
-                        write!(f, "f{}", id.0)?;
-                    }
-                    CallTarget::HostSig(id, sym) => {
-                        write!(f, "host_sig#{}", id.0)?;
-                        if let Some(s) = sym {
-                            write!(f, "(\"{s}\")")?;
-                        }
-                    }
-                    CallTarget::Indirect { call_sig, callee } => {
-                        call_sig_for_annotation = Some(call_sig);
-                        write!(f, "call_sig#{}", call_sig.0)?;
-                        write!(f, ", callee=")?;
-                        fmt_reg(f, callee)?;
-                    }
-                    CallTarget::Link { link, name } => {
-                        call_sig_for_annotation =
-                            self.program.link(link).map(|entry| entry.call_sig);
-                        fmt_link(f, link, name)?;
-                    }
-                    CallTarget::GuardedLink { link, name, keys } => {
-                        call_sig_for_annotation =
-                            self.program.link(link).map(|entry| entry.call_sig);
-                        fmt_link(f, link, name)?;
-                        write!(f, ", keys=")?;
-                        fmt_reg_list(f, keys.raw())?;
-                    }
-                }
-                write!(f, ", eff_in=")?;
-                fmt_reg(f, call.eff_in)?;
-                write!(f, ", args=")?;
-                fmt_reg_list(f, call.args.raw())?;
-                write!(f, ", rets=")?;
-                if let Some(callee) = callee_func_for_names {
-                    fmt_named_ret_list(f, self.program, callee, call.rets.raw())?;
-                } else {
-                    fmt_reg_list(f, call.rets.raw())?;
-                }
-                if let Some(call_sig) = call_sig_for_annotation {
-                    fmt_call_sig_annotation(f, self.program, call_sig)?;
-                }
-            }
+            Operands::Call(call) => fmt_call(
+                f,
+                self.program,
+                call.callee,
+                call.eff_in,
+                call.args,
+                Some((call.eff_out, call.rets)),
+            )?,
+            Operands::TailCall {
+                callee,
+                eff_in,
+                args,
+            } => fmt_call(f, self.program, callee, eff_in, args, None)?,
             Operands::Ret { eff, rets } => {
                 write!(f, " eff=")?;
                 fmt_reg(f, eff)?;

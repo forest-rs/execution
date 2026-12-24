@@ -3917,6 +3917,37 @@ impl Asm {
         self
     }
 
+    /// Replaces the current frame and forwards the callee's results to its caller.
+    ///
+    /// This terminates the block. The result contracts must match exactly. The callee
+    /// inherits the return destination, but no handlers local to the replaced frame.
+    pub fn tail_call(&mut self, func_id: FuncId, eff_in: Reg, args: &[Reg]) -> &mut Self {
+        self.opcode(Opcode::TailCall);
+        self.uleb(func_id.0);
+        self.reg(eff_in);
+        self.reg_list(args);
+        self
+    }
+
+    /// Like [`Self::tail_call`] through a function or closure register.
+    ///
+    /// The call signature must have the current function's result contracts.
+    /// Target, environment and arguments are checked as for [`Self::call_indirect`].
+    pub fn tail_call_indirect(
+        &mut self,
+        call_sig: CallSigId,
+        callee: Reg,
+        eff_in: Reg,
+        args: &[Reg],
+    ) -> &mut Self {
+        self.opcode(Opcode::TailCallIndirect);
+        self.uleb(call_sig.0);
+        self.reg(callee);
+        self.reg(eff_in);
+        self.reg_list(args);
+        self
+    }
+
     /// Encodes `ret eff_in, retc, rets...`.
     pub fn ret(&mut self, eff_in: Reg, rets: &[Reg]) -> &mut Self {
         self.opcode(Opcode::Ret);

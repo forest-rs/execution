@@ -142,7 +142,7 @@ impl InitTable {
 }
 
 /// Whether a frame can stand at an instruction with `opcode` while another activation, a host
-/// operation or a handler runs: the call-like opcodes other than `ret`.
+/// operation or a handler runs. Terminating calls leave no waiting activation.
 ///
 /// Spelled out rather than read from the opcode table, which the verifier would consult for
 /// every instruction. An opcode missing here would only make inspection replay to reach it.
@@ -334,12 +334,12 @@ mod tests {
     }
 
     #[test]
-    fn wait_points_are_the_call_like_opcodes_other_than_ret() {
+    fn wait_points_are_nonterminating_calls() {
         for code in 0..=u16::MAX {
             if let Some(opcode) = Opcode::from_code(code) {
                 assert_eq!(
                     super::is_wait_point(opcode),
-                    opcode.is_call_like() && opcode != Opcode::Ret,
+                    opcode.is_call_like() && !opcode.is_terminator(),
                     "{opcode:?}"
                 );
             }

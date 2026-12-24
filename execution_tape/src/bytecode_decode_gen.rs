@@ -603,6 +603,28 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
                 rets,
             }
         },
+        Opcode::TailCall => {
+            let func_id = FuncId(crate::codec_primitives::read_u32_uleb(r)?);
+            let eff_in = crate::codec_primitives::read_reg(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            Instr::TailCall {
+                func_id,
+                eff_in,
+                args,
+            }
+        },
+        Opcode::TailCallIndirect => {
+            let call_sig = crate::codec_primitives::read_u32_uleb(r)?;
+            let callee = crate::codec_primitives::read_reg(r)?;
+            let eff_in = crate::codec_primitives::read_reg(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            Instr::TailCallIndirect {
+                call_sig,
+                callee,
+                eff_in,
+                args,
+            }
+        },
         Opcode::TupleNew => {
             let dst = crate::codec_primitives::read_reg(r)?;
             let values = crate::codec_primitives::read_u32_list(r)?;

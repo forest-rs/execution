@@ -441,7 +441,6 @@ impl<H: Host> Turn<'_, H> {
                         self.vm.commit_return::<WithTracePolicy>(
                             &mut continuation.stack.ctx,
                             &mut self.budget,
-                            continuation.stack.program.program(),
                             self.checkpoint,
                             &mut continuation.stack.outputs,
                             &mut continuation.trace,
@@ -451,7 +450,6 @@ impl<H: Host> Turn<'_, H> {
                         self.vm.commit_return::<NoTracePolicy>(
                             &mut continuation.stack.ctx,
                             &mut self.budget,
-                            continuation.stack.program.program(),
                             self.checkpoint,
                             &mut continuation.stack.outputs,
                             &mut continuation.trace,

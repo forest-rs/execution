@@ -52,8 +52,8 @@ use crate::program::{
 };
 use crate::typed::{
     AggReg, BoolReg, BytesReg, ClosureReg, ContReg, DecimalReg, ExecClause, ExecDecoded, ExecFunc,
-    ExecInstr, ExecProtection, ExnReg, F32Reg, F64Reg, FuncReg, I32Reg, I64Reg, ObjReg, RegClass,
-    RegCounts, RegLayout, StrReg, U32Reg, U64Reg, VReg, VRegSlice,
+    ExecInstr, ExecProtection, ExnReg, F32Reg, F64Reg, FuncReg, GuestTarget, I32Reg, I64Reg,
+    ObjReg, RegClass, RegCounts, RegLayout, StrReg, U32Reg, U64Reg, VReg, VRegSlice,
 };
 use crate::value::{DecimalRounding, FuncId};
 use crate::{analysis::bitset::BitSet, analysis::cfg};
@@ -450,6 +450,13 @@ pub enum VerifyError {
     },
     /// A `call` instruction does not match the callee function's signature counts.
     CallArityMismatch {
+        /// Function index within the program.
+        func: FuncId,
+        /// Byte offset of the instruction.
+        pc: Pc,
+    },
+    /// The callee could return values outside the replaced frame's result contracts.
+    TailCallResultMismatch {
         /// Function index within the program.
         func: FuncId,
         /// Byte offset of the instruction.
@@ -1010,6 +1017,9 @@ impl VerifyError {
             }
             Self::RegOutOfBounds { reg, .. } => write!(f, "register out of bounds: {reg}"),
             Self::UninitializedRead { reg, .. } => write!(f, "uninitialized read: {reg}"),
+            Self::TailCallResultMismatch { .. } => {
+                f.write_str("tail call requires identical result contracts")
+            }
             Self::CallArityMismatch { .. } => f.write_str("call arity mismatch"),
             Self::ReturnArityMismatch { .. } => f.write_str("return arity mismatch"),
             Self::HostCallArityMismatch { .. } => f.write_str("host_call arity mismatch"),
@@ -1846,7 +1856,8 @@ fn verify_id_operands_in_bounds(
             }
         });
 
-        if let Instr::CallIndirect { call_sig, .. } = &di.instr
+        if let Instr::CallIndirect { call_sig, .. } | Instr::TailCallIndirect { call_sig, .. } =
+            &di.instr
             && program.call_sig(CallSigId(*call_sig)).is_none()
         {
             err = Some(VerifyError::CallSigOutOfBounds {
@@ -3849,18 +3860,27 @@ fn verify_function_bytecode(
                 }
             }
             Instr::Call {
-                eff_out,
                 func_id: callee,
                 eff_in,
                 args,
-                rets,
+                ..
+            }
+            | Instr::TailCall {
+                func_id: callee,
+                eff_in,
+                args,
             } => {
-                check_unit(*eff_out)?;
                 check_unit(*eff_in)?;
+                let rets = if let Instr::Call { eff_out, rets, .. } = &di.instr {
+                    check_unit(*eff_out)?;
+                    Some(push_vregs(rets)?)
+                } else {
+                    None
+                };
                 ExecInstr::Call {
-                    func_id: *callee,
+                    target: GuestTarget::Direct(*callee),
                     args: push_vregs(args)?,
-                    rets: push_vregs(rets)?,
+                    rets,
                     args_proved: false,
                 }
             }
@@ -3887,37 +3907,37 @@ fn verify_function_bytecode(
                 }
             }
             Instr::CallIndirect {
-                eff_out,
                 call_sig,
-                callee: callee_reg,
+                callee,
                 eff_in,
                 args,
-                rets,
+                ..
+            }
+            | Instr::TailCallIndirect {
+                call_sig,
+                callee,
+                eff_in,
+                args,
             } => {
                 let call_sig = CallSigId(*call_sig);
-                check_unit(*eff_out)?;
                 check_unit(*eff_in)?;
-                let callee = map(*callee_reg)?;
+                let target = match map(*callee)? {
+                    VReg::Func(r) => GuestTarget::Func(call_sig, r),
+                    VReg::Closure(r) => GuestTarget::Closure(call_sig, r),
+                    _ => return Err(mismatch(*callee, ValueType::Func)),
+                };
                 let args = push_vregs(args)?;
-                let rets = push_vregs(rets)?;
-                match callee {
-                    VReg::Func(callee) => ExecInstr::CallIndirectFunc {
-                        call_sig,
-                        callee,
-                        args,
-                        rets,
-                        args_proved: false,
-                    },
-                    VReg::Closure(callee) => ExecInstr::CallIndirectClosure {
-                        call_sig,
-                        callee,
-                        args,
-                        rets,
-                        args_proved: false,
-                    },
-                    _ => {
-                        return Err(mismatch(*callee_reg, ValueType::Func));
-                    }
+                let rets = if let Instr::CallIndirect { eff_out, rets, .. } = &di.instr {
+                    check_unit(*eff_out)?;
+                    Some(push_vregs(rets)?)
+                } else {
+                    None
+                };
+                ExecInstr::Call {
+                    target,
+                    args,
+                    rets,
+                    args_proved: false,
                 }
             }
             Instr::CallLink {
@@ -4451,6 +4471,9 @@ fn validate_instr_reads_writes(
 
     // Instruction-specific invariants that are *not* captured by the generic read/write sets.
     match instr {
+        Instr::TailCall { eff_in, .. } | Instr::TailCallIndirect { eff_in, .. } => {
+            require_eff_in_r0(*eff_in)?;
+        }
         Instr::Call {
             eff_out,
             func_id: callee,
@@ -5424,6 +5447,44 @@ fn validate_instr_types(
         Instr::Br { cond, .. } | Instr::BrArgs { cond, .. } => {
             check_expected(func_id, pc, *cond, t(*cond), ValueType::Bool)?;
         }
+        Instr::TailCall { args, .. } | Instr::TailCallIndirect { args, .. } => {
+            // There is no return instruction left in this frame to enforce a refinement.
+            let (params, results) = match instr {
+                Instr::TailCall {
+                    func_id: callee, ..
+                } => {
+                    let function = &program.functions[callee.0 as usize];
+                    (function.arg_types, function.ret_types)
+                }
+                Instr::TailCallIndirect {
+                    call_sig, callee, ..
+                } => {
+                    if !matches!(t(*callee), Some(ValueType::Func | ValueType::Closure)) {
+                        check_expected(func_id, pc, *callee, t(*callee), ValueType::Func)?;
+                    }
+                    let signature = &program.call_sigs[*call_sig as usize];
+                    (signature.args, signature.rets)
+                }
+                _ => unreachable!(),
+            };
+            let caller = &program.functions[func_id.0 as usize];
+            if program.verified_contracts(results) != program.verified_contracts(caller.ret_types) {
+                return Err(VerifyError::TailCallResultMismatch {
+                    func: func_id,
+                    pc: Pc(pc),
+                });
+            }
+            let params = program.verified_contracts(params);
+            if args.len() != params.len() {
+                return Err(VerifyError::CallArityMismatch {
+                    func: func_id,
+                    pc: Pc(pc),
+                });
+            }
+            for (&r, &expected) in args.iter().zip(program.contracts.kinds(params).iter()) {
+                check_expected(func_id, pc, r, t(r), expected)?;
+            }
+        }
         Instr::Call {
             func_id: callee,
             args,
@@ -6277,8 +6338,9 @@ mod tests {
         let verified = verify_program_owned(p, &VerifyConfig::default()).unwrap();
         let f0 = verified.verified(FuncId(0)).unwrap();
         match &f0.instrs[0].instr {
-            ExecInstr::CallIndirectFunc {
-                call_sig, callee, ..
+            ExecInstr::Call {
+                target: GuestTarget::Func(call_sig, callee),
+                ..
             } => {
                 assert_eq!(*call_sig, CallSigId(0));
                 assert_eq!(*callee, FuncReg(0));
@@ -6330,8 +6392,9 @@ mod tests {
         let verified = verify_program_owned(p, &VerifyConfig::default()).unwrap();
         let f0 = verified.verified(FuncId(0)).unwrap();
         match &f0.instrs[0].instr {
-            ExecInstr::CallIndirectClosure {
-                call_sig, callee, ..
+            ExecInstr::Call {
+                target: GuestTarget::Closure(call_sig, callee),
+                ..
             } => {
                 assert_eq!(*call_sig, CallSigId(0));
                 assert_eq!(*callee, ClosureReg(0));

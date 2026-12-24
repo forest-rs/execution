@@ -48,6 +48,9 @@ pub(crate) fn visit_func_ids(instr: &Instr, mut f: impl FnMut(FuncId)) {
         Instr::ConstFunc { func_id, .. } => {
             f(*func_id);
         }
+        Instr::TailCall { func_id, .. } => {
+            f(*func_id);
+        }
         _ => {}
     }
 }

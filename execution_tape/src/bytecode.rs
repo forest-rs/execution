@@ -727,6 +727,20 @@ pub(crate) enum Instr {
         rets: Vec<u32>,
     },
 
+    /// Direct call inheriting the current return destination.
+    TailCall {
+        func_id: FuncId,
+        eff_in: u32,
+        args: Vec<u32>,
+    },
+    /// Indirect call inheriting the current return destination.
+    TailCallIndirect {
+        call_sig: u32,
+        callee: u32,
+        eff_in: u32,
+        args: Vec<u32>,
+    },
+
     /// Return from the current function.
     Ret { eff_in: u32, rets: Vec<u32> },
 

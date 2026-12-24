@@ -155,6 +155,9 @@ fn step_description(
             Some(
                 Opcode::Call | Opcode::CallIndirect | Opcode::CallLink | Opcode::CallLinkGuard,
             ) => "dispatched into callee; results come later".into(),
+            Some(Opcode::TailCall | Opcode::TailCallIndirect) => {
+                "replaced frame with callee".into()
+            }
             Some(Opcode::Ret) => if step.next.is_some() {
                 "returned to caller"
             } else if step.parent_attempt.is_some() {

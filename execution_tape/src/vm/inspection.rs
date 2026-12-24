@@ -196,6 +196,11 @@ impl ExecutionControl {
             caller: Some(caller),
         });
     }
+    /// A tail call creates a fresh activation with the same waiting parent.
+    pub(super) fn replace_top(&mut self) {
+        self.last += 1;
+        self.frames.last_mut().expect("current activation").ordinal = self.last;
+    }
     pub(super) fn truncate(&mut self, count: usize) {
         self.frames.truncate(count);
     }

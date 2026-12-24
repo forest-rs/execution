@@ -31,7 +31,8 @@ use crate::trace::{
 };
 use crate::typed::{
     AggReg, BoolReg, BytesReg, ClosureReg, ContReg, DecimalReg, ExecFunc, ExecInstr, ExnReg,
-    F32Reg, F64Reg, FuncReg, I32Reg, I64Reg, ObjReg, StrReg, U32Reg, U64Reg, VReg, VRegSlice,
+    F32Reg, F64Reg, FuncReg, GuestTarget, I32Reg, I64Reg, ObjReg, StrReg, U32Reg, U64Reg, VReg,
+    VRegSlice,
 };
 use crate::value::{
     AggHandle, Closure, Decimal, FuncId, FuncRef, Obj, ObjHandle, TagRef, UnitId, Value,
@@ -1874,7 +1875,6 @@ impl<H: Host> Vm<H> {
         self.commit_return::<P>(
             ctx,
             budget,
-            program.program(),
             checkpoint,
             &mut outputs[first_output..],
             trace,
@@ -4015,12 +4015,14 @@ impl<H: Host> Vm<H> {
                 }
 
                 ExecInstr::Call {
-                    func_id: callee,
+                    target,
                     args,
-                    rets: dst_rets,
+                    rets,
                     args_proved,
                 } => {
-                    if let Err(trap) = budget.admit_frame() {
+                    if rets.is_some()
+                        && let Err(trap) = budget.admit_frame()
+                    {
                         self.refuse_call::<P>(
                             ctx,
                             budget,
@@ -4038,24 +4040,62 @@ impl<H: Host> Vm<H> {
                         continue;
                     }
 
-                    let callee_fn = program_ref
-                        .functions
-                        .get(callee.0 as usize)
-                        .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?;
-                    let callee_vf = program
-                        .verified(*callee)
-                        .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?;
+                    let (target, callee_program, callee_fn, callee_vf, environment) = match *target
+                    {
+                        GuestTarget::Direct(id) => {
+                            let body = program
+                                .verified(id)
+                                .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?;
+                            (
+                                FuncRef::new(unit_id, id),
+                                program_ref,
+                                &program_ref.functions[id.0 as usize],
+                                body,
+                                None,
+                            )
+                        }
+                        GuestTarget::Func(sig, reg) => {
+                            let target = ctx.read_func(base, reg);
+                            let (unit, function, body) =
+                                indirect_target(&self.units, unit_id, sig, target, false)
+                                    .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
+                            (target, unit.program.program(), function, body, None)
+                        }
+                        GuestTarget::Closure(sig, reg) => {
+                            let closure = ctx.read_closure(base, reg);
+                            let (unit, function, body) =
+                                indirect_target(&self.units, unit_id, sig, closure.func, true)
+                                    .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
+                            (
+                                closure.func,
+                                unit.program.program(),
+                                function,
+                                body,
+                                Some(closure.env),
+                            )
+                        }
+                    };
+                    debug_assert_eq!(
+                        callee_fn.bytecode.len, callee_vf.byte_len,
+                        "verified byte length must match the function"
+                    );
 
+                    // Stage all arguments above the caller. This handles cycles, repeated sources
+                    // and different bank layouts, and keeps the caller intact on a failed check.
                     let callee_base = ctx.alloc_frame(callee_vf);
+                    let mut destinations = callee_vf.reg_layout.arg_regs.as_slice();
+                    if let Some(env) = environment {
+                        let Some((&VReg::Agg(dst), rest)) = destinations.split_first() else {
+                            return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
+                        };
+                        ctx.write_agg_handle(callee_base, dst, env);
+                        destinations = rest;
+                    }
                     let args = vf.vregs(*args);
-                    if args.len() != callee_vf.reg_layout.arg_regs.len() {
+                    if args.len() != destinations.len() {
                         return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
                     }
-                    for (src, dst) in args
-                        .iter()
-                        .copied()
-                        .zip(callee_vf.reg_layout.arg_regs.iter().copied())
-                    {
+                    for (&src, &dst) in args.iter().zip(destinations) {
                         ctx.copy_vreg(base, src, callee_base, dst)
                             .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
                     }
@@ -4064,54 +4104,113 @@ impl<H: Host> Vm<H> {
                         self.check_arg_contracts(
                             ctx,
                             budget,
-                            unit_id,
-                            *callee,
+                            target.unit,
+                            target.func,
+                            callee_vf,
+                            callee_base,
+                        )
+                        .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
+                    } else if environment.is_some() {
+                        self.check_environment_contract(
+                            ctx,
+                            budget,
+                            target.unit,
+                            target.func,
                             callee_vf,
                             callee_base,
                         )
                         .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
                     }
-
-                    budget.frames += 1;
-                    ctx.frames.push(Frame {
-                        unit: unit_id,
-                        func: *callee,
-                        pc: callee_vf.pc_at_ix(0).unwrap_or(0),
-                        instr_ix: 0,
-                        base: callee_base,
-                        return_to: Some(ReturnTo {
-                            dst_rets: *dst_rets,
-                            resumed: false,
-                        }),
-                    });
-
-                    if YIELD {
-                        control.enter(TraceLocation {
-                            unit: unit_id,
-                            func: func_id,
-                            pc: Pc(pc),
-                        });
+                    if let Some(env) = environment {
+                        // Even an unrefined environment must resolve before entering a closure body.
+                        let environment_contract =
+                            callee_program.verified_contracts(callee_fn.arg_types)[0];
+                        if matches!(
+                            callee_program.contracts.get(environment_contract),
+                            Some(Contract::Kind(_))
+                        ) {
+                            budget
+                                .contract_scratch
+                                .check_value(
+                                    &self.units,
+                                    target.unit,
+                                    self.memory.aggs(),
+                                    &Value::Agg(env),
+                                    environment_contract,
+                                    budget.contract_limit,
+                                )
+                                .map_err(|error| {
+                                    ctx.trap(
+                                        func_id,
+                                        pc,
+                                        span_id,
+                                        self.contract_trap(
+                                            target,
+                                            ContractPosition::Argument {
+                                                callee: target.func,
+                                                index: 0,
+                                            },
+                                            error,
+                                            budget.contract_limit,
+                                        ),
+                                    )
+                                })?;
+                        }
                     }
+
+                    let site = TraceLocation {
+                        unit: unit_id,
+                        func: func_id,
+                        pc: Pc(pc),
+                    };
+                    let (frame_base, return_to, caller) = if let Some(dst_rets) = *rets {
+                        budget.frames += 1;
+                        if YIELD {
+                            control.enter(site);
+                        }
+                        (
+                            callee_base,
+                            Some(ReturnTo {
+                                dst_rets,
+                                resumed: false,
+                            }),
+                            Some(site),
+                        )
+                    } else {
+                        // The parent still waits at the original call site, including for
+                        // resumed continuations. Only the top activation changes identity.
+                        let caller = match trace.scopes.last() {
+                            Some((ScopeKind::CallFrame { caller, .. }, _)) => *caller,
+                            _ => None,
+                        };
+                        P::call_scope_exit(trace, program_ref, ctx.frames.len(), site, span_id);
+                        if YIELD {
+                            control.replace_top();
+                        }
+                        let previous = ctx.frames.pop().expect("current activation");
+                        ctx.replace_banks(base, callee_base);
+                        (base, previous.return_to, caller)
+                    };
+                    let entry = callee_vf.pc_at_ix(0).unwrap_or(0);
+                    ctx.frames.push(Frame {
+                        unit: target.unit,
+                        func: target.func,
+                        pc: entry,
+                        instr_ix: 0,
+                        base: frame_base,
+                        return_to,
+                    });
                     P::call_scope_enter(
                         trace,
-                        program_ref,
+                        callee_program,
                         ctx.frames.len(),
                         TraceLocation {
-                            unit: unit_id,
-                            func: *callee,
-                            pc: Pc(callee_vf.pc_at_ix(0).unwrap_or(0)),
+                            unit: target.unit,
+                            func: target.func,
+                            pc: Pc(entry),
                         },
                         callee_vf.span_at_ix(0).map(|id| id.get()),
-                        Some(TraceLocation {
-                            unit: unit_id,
-                            func: func_id,
-                            pc: Pc(pc),
-                        }),
-                    );
-
-                    debug_assert_eq!(
-                        callee_fn.bytecode.len, callee_vf.byte_len,
-                        "verified byte_len must match decoded bytecode length"
+                        caller,
                     );
                 }
 
@@ -4475,257 +4574,6 @@ impl<H: Host> Vm<H> {
                             pc: Pc(pc),
                         },
                         span_id,
-                    );
-                }
-                ExecInstr::CallIndirectFunc {
-                    call_sig,
-                    callee,
-                    args,
-                    rets: dst_rets,
-                    args_proved,
-                } => {
-                    if let Err(trap) = budget.admit_frame() {
-                        self.refuse_call::<P>(
-                            ctx,
-                            budget,
-                            program,
-                            trap,
-                            trace,
-                            control,
-                            TraceLocation {
-                                unit: unit_id,
-                                func: func_id,
-                                pc: Pc(pc),
-                            },
-                            span_id,
-                        )?;
-                        continue;
-                    }
-
-                    // The target may belong to any installed unit; it runs that unit's code.
-                    let target = ctx.read_func(base, *callee);
-                    let (callee_unit, callee_fn, callee_vf) =
-                        indirect_target(&self.units, unit_id, *call_sig, target, false)
-                            .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                    let callee_program = callee_unit.program.program();
-
-                    let callee_base = ctx.alloc_frame(callee_vf);
-                    let args = vf.vregs(*args);
-                    if args.len() != callee_vf.reg_layout.arg_regs.len() {
-                        return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
-                    }
-                    for (src, dst) in args
-                        .iter()
-                        .copied()
-                        .zip(callee_vf.reg_layout.arg_regs.iter().copied())
-                    {
-                        ctx.copy_vreg(base, src, callee_base, dst)
-                            .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                    }
-
-                    if !*args_proved {
-                        self.check_arg_contracts(
-                            ctx,
-                            budget,
-                            target.unit,
-                            target.func,
-                            callee_vf,
-                            callee_base,
-                        )
-                        .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                    }
-
-                    budget.frames += 1;
-                    ctx.frames.push(Frame {
-                        unit: target.unit,
-                        func: target.func,
-                        pc: callee_vf.pc_at_ix(0).unwrap_or(0),
-                        instr_ix: 0,
-                        base: callee_base,
-                        return_to: Some(ReturnTo {
-                            dst_rets: *dst_rets,
-                            resumed: false,
-                        }),
-                    });
-
-                    if YIELD {
-                        control.enter(TraceLocation {
-                            unit: unit_id,
-                            func: func_id,
-                            pc: Pc(pc),
-                        });
-                    }
-                    P::call_scope_enter(
-                        trace,
-                        callee_program,
-                        ctx.frames.len(),
-                        TraceLocation {
-                            unit: target.unit,
-                            func: target.func,
-                            pc: Pc(callee_vf.pc_at_ix(0).unwrap_or(0)),
-                        },
-                        callee_vf.span_at_ix(0).map(|id| id.get()),
-                        Some(TraceLocation {
-                            unit: unit_id,
-                            func: func_id,
-                            pc: Pc(pc),
-                        }),
-                    );
-
-                    debug_assert_eq!(
-                        callee_fn.bytecode.len, callee_vf.byte_len,
-                        "verified byte_len must match decoded bytecode length"
-                    );
-                }
-                ExecInstr::CallIndirectClosure {
-                    call_sig,
-                    callee,
-                    args,
-                    rets: dst_rets,
-                    args_proved,
-                } => {
-                    if let Err(trap) = budget.admit_frame() {
-                        self.refuse_call::<P>(
-                            ctx,
-                            budget,
-                            program,
-                            trap,
-                            trace,
-                            control,
-                            TraceLocation {
-                                unit: unit_id,
-                                func: func_id,
-                                pc: Pc(pc),
-                            },
-                            span_id,
-                        )?;
-                        continue;
-                    }
-
-                    let callee = ctx.read_closure(base, *callee);
-                    let target = callee.func;
-                    let (callee_unit, callee_fn, callee_vf) =
-                        indirect_target(&self.units, unit_id, *call_sig, target, true)
-                            .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                    let callee_program = callee_unit.program.program();
-
-                    let callee_base = ctx.alloc_frame(callee_vf);
-                    let args = vf.vregs(*args);
-                    let Some((&env_dst, user_arg_dsts)) =
-                        callee_vf.reg_layout.arg_regs.split_first()
-                    else {
-                        return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
-                    };
-                    let VReg::Agg(env_dst) = env_dst else {
-                        return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
-                    };
-                    ctx.write_agg_handle(callee_base, env_dst, callee.env);
-
-                    if args.len() != user_arg_dsts.len() {
-                        return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
-                    }
-                    for (src, dst) in args.iter().copied().zip(user_arg_dsts.iter().copied()) {
-                        ctx.copy_vreg(base, src, callee_base, dst)
-                            .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                    }
-
-                    // Proved arguments leave only the environment, which the call does not pass.
-                    if *args_proved {
-                        self.check_environment_contract(
-                            ctx,
-                            budget,
-                            target.unit,
-                            target.func,
-                            callee_vf,
-                            callee_base,
-                        )
-                    } else {
-                        self.check_arg_contracts(
-                            ctx,
-                            budget,
-                            target.unit,
-                            target.func,
-                            callee_vf,
-                            callee_base,
-                        )
-                    }
-                    .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-
-                    // Even an unrefined environment must resolve before entering a closure body.
-                    let environment_contract =
-                        callee_program.verified_contracts(callee_fn.arg_types)[0];
-                    if matches!(
-                        callee_program.contracts.get(environment_contract),
-                        Some(Contract::Kind(_))
-                    ) {
-                        budget
-                            .contract_scratch
-                            .check_value(
-                                &self.units,
-                                target.unit,
-                                self.memory.aggs(),
-                                &Value::Agg(callee.env),
-                                environment_contract,
-                                budget.contract_limit,
-                            )
-                            .map_err(|error| {
-                                ctx.trap(
-                                    func_id,
-                                    pc,
-                                    span_id,
-                                    self.contract_trap(
-                                        target,
-                                        ContractPosition::Argument {
-                                            callee: target.func,
-                                            index: 0,
-                                        },
-                                        error,
-                                        budget.contract_limit,
-                                    ),
-                                )
-                            })?;
-                    }
-
-                    budget.frames += 1;
-                    ctx.frames.push(Frame {
-                        unit: target.unit,
-                        func: target.func,
-                        pc: callee_vf.pc_at_ix(0).unwrap_or(0),
-                        instr_ix: 0,
-                        base: callee_base,
-                        return_to: Some(ReturnTo {
-                            dst_rets: *dst_rets,
-                            resumed: false,
-                        }),
-                    });
-
-                    if YIELD {
-                        control.enter(TraceLocation {
-                            unit: unit_id,
-                            func: func_id,
-                            pc: Pc(pc),
-                        });
-                    }
-                    P::call_scope_enter(
-                        trace,
-                        callee_program,
-                        ctx.frames.len(),
-                        TraceLocation {
-                            unit: target.unit,
-                            func: target.func,
-                            pc: Pc(callee_vf.pc_at_ix(0).unwrap_or(0)),
-                        },
-                        callee_vf.span_at_ix(0).map(|id| id.get()),
-                        Some(TraceLocation {
-                            unit: unit_id,
-                            func: func_id,
-                            pc: Pc(pc),
-                        }),
-                    );
-
-                    debug_assert_eq!(
-                        callee_fn.bytecode.len, callee_vf.byte_len,
-                        "verified byte_len must match decoded bytecode length"
                     );
                 }
                 ExecInstr::CallLink {
@@ -5529,7 +5377,6 @@ impl<H: Host> Vm<H> {
         &mut self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        program: &Program,
         checkpoint: Checkpoint,
         outputs: &mut [Value],
         trace: &mut TraceCtx<'_>,
@@ -5545,6 +5392,8 @@ impl<H: Host> Vm<H> {
                 Trap::AggError(error),
             )
         })?;
+        // An indirect tail call can replace the root with code from another unit.
+        let program = self.units.unit(site.location.unit).program.program();
         P::call_scope_exit(trace, program, ctx.frames.len(), site.location, site.span);
         P::instr_end(trace, program, None);
         budget.frames -= 1;
@@ -5939,6 +5788,24 @@ impl Registers {
         grow(&mut self.conts, counts.conts, ContRef::NONE);
 
         base
+    }
+
+    fn replace_banks(&mut self, base: RegBase, staged: RegBase) {
+        // Remove just the replaced activation, sliding the staged frame into its place.
+        self.bools.drain(base.bools..staged.bools);
+        self.i64s.drain(base.i64s..staged.i64s);
+        self.u64s.drain(base.u64s..staged.u64s);
+        self.f64s.drain(base.f64s..staged.f64s);
+        self.w32s.drain(base.w32s..staged.w32s);
+        self.decimals.drain(base.decimals..staged.decimals);
+        self.bytes.drain(base.bytes..staged.bytes);
+        self.strs.drain(base.strs..staged.strs);
+        self.objs.drain(base.objs..staged.objs);
+        self.aggs.drain(base.aggs..staged.aggs);
+        self.funcs.drain(base.funcs..staged.funcs);
+        self.closures.drain(base.closures..staged.closures);
+        self.exns.drain(base.exns..staged.exns);
+        self.conts.drain(base.conts..staged.conts);
     }
 
     fn truncate_to(&mut self, base: RegBase) {
@@ -6717,8 +6584,236 @@ mod tests {
     use alloc::vec::Vec;
 
     #[test]
+    fn tail_calls_rotate_arguments_at_constant_depth_and_consume_fuel() {
+        use ValueType::*;
+        let mut b = ProgramBuilder::new();
+        let sig = FunctionSig {
+            arg_types: vec![I64, I64, I64],
+            ret_types: vec![I64, I64],
+        };
+        let left = b.declare_function(sig.clone()).unwrap();
+        let right = b.declare_function(sig.clone()).unwrap();
+        for (id, other) in [(left, right), (right, left)] {
+            let mut a = b.function_asm(id).unwrap();
+            let done = a.label();
+            let again = a.label();
+            let one = a.alloc_register(I64);
+            a.br_table(Reg(1), &[done], again);
+            a.place(done).unwrap();
+            a.ret(Reg::EFFECT, &[Reg(2), Reg(3)]);
+            a.place(again).unwrap();
+            a.const_i64(one, 1).i64_sub(Reg(1), Reg(1), one).tail_call(
+                other,
+                Reg::EFFECT,
+                &[Reg(1), Reg(3), Reg(2)],
+            );
+            b.define_function(id, a).unwrap();
+        }
+        let mut vm = Vm::new(
+            TestHost,
+            Limits {
+                max_call_depth: 1,
+                max_frames: 1,
+                fuel: 40_006,
+                ..Limits::default()
+            },
+        );
+        let unit = vm.install(b.build_verified().unwrap()).unwrap();
+        let run = |vm: &mut Vm<TestHost>, n| {
+            vm.run(
+                FuncRef::new(unit, left),
+                &[Value::I64(n), Value::I64(7), Value::I64(11)],
+                TraceMask::NONE,
+                None,
+            )
+        };
+        assert_eq!(
+            run(&mut vm, 10_001).unwrap(),
+            [Value::I64(11), Value::I64(7)]
+        );
+        assert!(matches!(
+            run(&mut vm, 10_002).unwrap_err().trap,
+            Trap::FuelExceeded
+        ));
+    }
+
+    #[test]
+    fn tail_replacement_preserves_waiting_parent_and_changes_activation() {
+        use ValueType::*;
+        let mut b = ProgramBuilder::new();
+        let sig = FunctionSig {
+            arg_types: vec![I64],
+            ret_types: vec![I64],
+        };
+        let root = b.declare_function(sig.clone()).unwrap();
+        let middle = b.declare_function(sig.clone()).unwrap();
+        let leaf = b.declare_function(sig).unwrap();
+        let mut a = b.function_asm(root).unwrap();
+        let dst = a.alloc_register(I64);
+        a.call(Reg::EFFECT, middle, Reg::EFFECT, &[Reg(1)], &[dst])
+            .i64_add(dst, dst, Reg(1))
+            .ret(Reg::EFFECT, &[dst]);
+        b.define_function(root, a).unwrap();
+        let mut a = b.function_asm(middle).unwrap();
+        a.tail_call(leaf, Reg::EFFECT, &[Reg(1)]);
+        b.define_function(middle, a).unwrap();
+        let mut a = b.function_asm(leaf).unwrap();
+        let extra = a.alloc_register(I64);
+        a.const_i64(extra, 2)
+            .i64_add(extra, extra, Reg(1))
+            .ret(Reg::EFFECT, &[extra]);
+        b.define_function(leaf, a).unwrap();
+        let mut vm = Vm::new(
+            TestHost,
+            Limits {
+                max_call_depth: 2,
+                ..Limits::default()
+            },
+        );
+        let unit = vm.install(b.build_verified().unwrap()).unwrap();
+        let args = [Value::I64(20)];
+        let mut turn = vm
+            .start(FuncRef::new(unit, root), &args, TurnOptions::default())
+            .unwrap();
+        turn.drive(1).unwrap();
+        let old: Vec<_> = turn.inspect().frames().collect();
+        turn.drive(1).unwrap();
+        let new: Vec<_> = turn.inspect().frames().collect();
+        assert_eq!(new.len(), 2);
+        assert_eq!(old[1], new[1]);
+        assert_eq!(old[0].caller, new[0].caller);
+        assert_ne!(old[0].activation, new[0].activation);
+        assert_eq!(new[0].location.func, leaf);
+        turn.drive(5).unwrap();
+        assert_eq!(turn.result().unwrap().unwrap(), &[Value::I64(42)]);
+    }
+
+    #[test]
+    fn indirect_tail_call_can_replace_the_root_across_units() {
+        #[derive(Default)]
+        struct Scopes(Vec<(bool, UnitId)>);
+        impl TraceSink for Scopes {
+            fn scope_enter(
+                &mut self,
+                _: &Program,
+                kind: ScopeKind,
+                depth: usize,
+                location: TraceLocation,
+                _: Option<SpanId>,
+            ) {
+                assert_eq!(depth, 1);
+                assert!(matches!(kind, ScopeKind::CallFrame { caller: None, .. }));
+                self.0.push((true, location.unit));
+            }
+            fn scope_exit(
+                &mut self,
+                program: &Program,
+                _: ScopeKind,
+                depth: usize,
+                location: TraceLocation,
+                _: Option<SpanId>,
+                _: TraceOutcome<'_>,
+            ) {
+                assert_eq!(depth, 1);
+                assert_eq!(program.functions[0].arg_count, u32::from(self.0.len() == 1));
+                self.0.push((false, location.unit));
+            }
+        }
+        let mut vm = Vm::new(
+            TestHost,
+            Limits {
+                max_call_depth: 1,
+                ..Limits::default()
+            },
+        );
+        let mut b = ProgramBuilder::new();
+        let sig = FunctionSig {
+            arg_types: vec![],
+            ret_types: vec![ValueType::I64],
+        };
+        let callee = b.declare_function(sig.clone()).unwrap();
+        let mut a = b.function_asm(callee).unwrap();
+        let r = a.alloc_register(ValueType::I64);
+        a.const_i64(r, 42).ret(Reg::EFFECT, &[r]);
+        b.define_function(callee, a).unwrap();
+        let target = vm.install(b.build_verified().unwrap()).unwrap();
+        let mut b = ProgramBuilder::new();
+        let cs = b.call_sig(sig).unwrap();
+        let entry = b
+            .declare_function(FunctionSig {
+                arg_types: vec![ValueType::Func],
+                ret_types: vec![ValueType::I64],
+            })
+            .unwrap();
+        let mut a = b.function_asm(entry).unwrap();
+        a.tail_call_indirect(cs, Reg(1), Reg::EFFECT, &[]);
+        b.define_function(entry, a).unwrap();
+        let source = vm.install(b.build_verified().unwrap()).unwrap();
+        let mut trace = Scopes::default();
+        let result = vm
+            .run(
+                FuncRef::new(source, entry),
+                &[Value::Func(FuncRef::new(target, callee))],
+                TraceMask::CALL,
+                Some(&mut trace),
+            )
+            .unwrap();
+        assert_eq!(result, [Value::I64(42)]);
+        assert_eq!(
+            trace.0,
+            [
+                (true, source),
+                (false, source),
+                (true, target),
+                (false, target)
+            ]
+        );
+    }
+
+    #[test]
+    fn tail_call_cannot_skip_a_refined_return_contract() {
+        use crate::asm::FunctionAbi;
+        for indirect in [false, true] {
+            let mut b = ProgramBuilder::new();
+            let tuple = b.contract(Contract::Tuple(&[])).unwrap();
+            let sig = FunctionSig {
+                arg_types: vec![ValueType::Agg],
+                ret_types: vec![ValueType::Agg],
+            };
+            let target = b.declare_function(sig.clone()).unwrap();
+            let mut a = b.function_asm(target).unwrap();
+            a.ret(Reg::EFFECT, &[Reg(1)]);
+            b.define_function(target, a).unwrap();
+            let caller = b
+                .declare_function(FunctionAbi {
+                    args: vec![ValueType::Agg.into()],
+                    rets: vec![tuple.into()],
+                })
+                .unwrap();
+            let mut a = b.function_asm(caller).unwrap();
+            if indirect {
+                let r = a.alloc_register(ValueType::Func);
+                a.const_func(r, target).tail_call_indirect(
+                    b.call_sig(sig).unwrap(),
+                    r,
+                    Reg::EFFECT,
+                    &[Reg(1)],
+                );
+            } else {
+                a.tail_call(target, Reg::EFFECT, &[Reg(1)]);
+            }
+            b.define_function(caller, a).unwrap();
+            let err = verify_program_owned(b.build(), &VerifyConfig::default()).unwrap_err();
+            assert!(matches!(
+                err.error,
+                crate::verifier::VerifyError::TailCallResultMismatch { .. }
+            ));
+        }
+    }
+
+    #[test]
     fn aggregate_contracts_are_checked_before_entry_and_every_call_kind() {
-        for mode in 0..4 {
+        for mode in 0..7 {
             let mut pb = ProgramBuilder::new();
             let integer = pb.contract(Contract::Kind(ValueType::I64)).unwrap();
             let tuple_contract = pb.contract(Contract::Tuple(&[Some(integer)])).unwrap();
@@ -6746,11 +6841,15 @@ mod tests {
                     ValueType::Closure,
                     ValueType::I64,
                 ]);
+                let tail = mode > 3;
                 match mode {
+                    4 => {
+                        caller.tail_call(target, Reg::EFFECT, &[Reg(1)]);
+                    }
                     1 => {
                         caller.call(Reg::EFFECT, target, Reg::EFFECT, &[Reg(1)], &[Reg(4)]);
                     }
-                    2 => {
+                    2 | 5 => {
                         let sig = pb
                             .call_sig(crate::asm::FunctionAbi {
                                 args: vec![tuple_contract.into()],
@@ -6758,14 +6857,18 @@ mod tests {
                             })
                             .unwrap();
                         caller.const_func(Reg(2), target);
-                        caller.call_indirect(
-                            Reg::EFFECT,
-                            sig,
-                            Reg(2),
-                            Reg::EFFECT,
-                            &[Reg(1)],
-                            &[Reg(4)],
-                        );
+                        if tail {
+                            caller.tail_call_indirect(sig, Reg(2), Reg::EFFECT, &[Reg(1)]);
+                        } else {
+                            caller.call_indirect(
+                                Reg::EFFECT,
+                                sig,
+                                Reg(2),
+                                Reg::EFFECT,
+                                &[Reg(1)],
+                                &[Reg(4)],
+                            );
+                        }
                     }
                     _ => {
                         let sig = pb
@@ -6776,10 +6879,23 @@ mod tests {
                             .unwrap();
                         caller.const_func(Reg(2), target);
                         caller.closure_new(Reg(3), Reg(2), Reg(1));
-                        caller.call_indirect(Reg::EFFECT, sig, Reg(3), Reg::EFFECT, &[], &[Reg(4)]);
+                        if tail {
+                            caller.tail_call_indirect(sig, Reg(3), Reg::EFFECT, &[]);
+                        } else {
+                            caller.call_indirect(
+                                Reg::EFFECT,
+                                sig,
+                                Reg(3),
+                                Reg::EFFECT,
+                                &[],
+                                &[Reg(4)],
+                            );
+                        }
                     }
                 }
-                caller.ret(Reg::EFFECT, &[Reg(4)]);
+                if !tail {
+                    caller.ret(Reg::EFFECT, &[Reg(4)]);
+                }
                 pb.push_function_checked(
                     caller,
                     FunctionSig {

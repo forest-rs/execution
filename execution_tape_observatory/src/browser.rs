@@ -387,7 +387,8 @@ impl<'a> Browser<'a> {
             return;
         }
         match instruction.operands() {
-            Operands::Call(call) => match call.callee {
+            Operands::Call(execution_tape::disasm::CallOperands { callee, .. })
+            | Operands::TailCall { callee, .. } => match callee {
                 CallTarget::Func(function)
                     if (function.0 as usize) < self.program.functions.len() =>
                 {

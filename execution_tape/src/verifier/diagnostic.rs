@@ -42,6 +42,7 @@ impl VerifyError {
             | Self::EffectOutNotR0 { func, .. }
             | Self::RegOutOfBounds { func, .. }
             | Self::UninitializedRead { func, .. }
+            | Self::TailCallResultMismatch { func, .. }
             | Self::CallArityMismatch { func, .. }
             | Self::ContractMismatch { func, .. }
             | Self::ReturnArityMismatch { func, .. }
@@ -120,6 +121,7 @@ impl VerifyError {
             | Self::EffectOutNotR0 { pc, .. }
             | Self::RegOutOfBounds { pc, .. }
             | Self::UninitializedRead { pc, .. }
+            | Self::TailCallResultMismatch { pc, .. }
             | Self::CallArityMismatch { pc, .. }
             | Self::ContractMismatch { pc, .. }
             | Self::ReturnArityMismatch { pc, .. }
