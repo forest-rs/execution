@@ -31,8 +31,8 @@ use crate::trace::{
 };
 use crate::typed::{
     AggReg, BoolReg, BytesReg, ClosureReg, ContReg, DecimalReg, ExecFunc, ExecInstr, ExnReg,
-    F32Reg, F64Reg, FuncReg, GuestTarget, I32Reg, I64Reg, ObjReg, StrReg, U32Reg, U64Reg, VReg,
-    VRegSlice,
+    F32Reg, F64Reg, FieldIndex, FuncReg, GuestTarget, I32Reg, I64Reg, ObjReg, StrReg, U32Reg,
+    U64Reg, VReg, VRegSlice,
 };
 use crate::value::{
     AggHandle, Closure, Decimal, FuncId, FuncRef, Obj, ObjHandle, TagRef, UnitId, Value,
@@ -434,9 +434,8 @@ pub enum Trap {
         object: Obj,
     },
 
-    /// `obj.field` read a field the host object has not, or `obj.set_field` stored into one
-    /// the host refused: [`Host::object_field`] returned `None`, or [`Host::set_object_field`]
-    /// returned `false`.
+    /// An immediate or indexed field lookup returned `None` from [`Host::object_field`],
+    /// or [`Host::set_object_field`] refused the store.
     NoObjectField {
         /// The object.
         object: Obj,
@@ -2949,12 +2948,10 @@ impl<H: Host> Vm<H> {
                     ty,
                 } => {
                     let object = ctx.read_obj(base, *obj);
-                    let value = self.host.object_field(object, *field);
+                    let field = ctx.field_index(base, *field);
+                    let value = self.host.object_field(object, field);
                     if let Some(sink) = access.as_deref_mut() {
-                        sink.read(crate::host::ResourceKeyRef::ObjectField {
-                            object,
-                            field: *field,
-                        });
+                        sink.read(crate::host::ResourceKeyRef::ObjectField { object, field });
                     }
                     P::values(trace, program_ref, || ValueEvent::ObjectField {
                         location: TraceLocation {
@@ -2963,7 +2960,7 @@ impl<H: Host> Vm<H> {
                             pc: Pc(pc),
                         },
                         object,
-                        field: *field,
+                        field,
                         value: value.as_ref(),
                     });
                     let Some(value) = value else {
@@ -2971,10 +2968,7 @@ impl<H: Host> Vm<H> {
                             func_id,
                             pc,
                             span_id,
-                            Trap::NoObjectField {
-                                object,
-                                field: *field,
-                            },
+                            Trap::NoObjectField { object, field },
                         ));
                     };
                     // The register holds only values of its declared type, host type included,
@@ -2987,13 +2981,11 @@ impl<H: Host> Vm<H> {
                 }
                 ExecInstr::ObjSetField { obj, field, src } => {
                     let object = ctx.read_obj(base, *obj);
+                    let field = ctx.field_index(base, *field);
                     let value = ctx.read_inline_value(base, *src);
-                    let accepted = self.host.set_object_field(object, *field, value.clone());
+                    let accepted = self.host.set_object_field(object, field, value.clone());
                     if accepted && let Some(sink) = access.as_deref_mut() {
-                        sink.write(crate::host::ResourceKeyRef::ObjectField {
-                            object,
-                            field: *field,
-                        });
+                        sink.write(crate::host::ResourceKeyRef::ObjectField { object, field });
                     }
                     P::values(trace, program_ref, || ValueEvent::ObjectFieldSet {
                         location: TraceLocation {
@@ -3002,7 +2994,7 @@ impl<H: Host> Vm<H> {
                             pc: Pc(pc),
                         },
                         object,
-                        field: *field,
+                        field,
                         value: &value,
                         accepted,
                     });
@@ -3011,10 +3003,7 @@ impl<H: Host> Vm<H> {
                             func_id,
                             pc,
                             span_id,
-                            Trap::NoObjectField {
-                                object,
-                                field: *field,
-                            },
+                            Trap::NoObjectField { object, field },
                         ));
                     }
                 }
@@ -6062,6 +6051,15 @@ impl Registers {
     #[inline(always)]
     fn write_i32(&mut self, base: RegBase, r: I32Reg, v: i32) {
         self.w32s[base.w32s + r.0 as usize] = v.cast_unsigned();
+    }
+
+    #[inline(always)]
+    #[must_use]
+    fn field_index(&self, base: RegBase, field: FieldIndex) -> u32 {
+        match field {
+            FieldIndex::Immediate(index) => index,
+            FieldIndex::Register(reg) => self.read_u32(base, reg),
+        }
     }
 
     #[inline(always)]

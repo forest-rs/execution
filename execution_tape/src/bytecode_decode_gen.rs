@@ -1643,6 +1643,26 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
                 src,
             }
         },
+        Opcode::ObjFieldAt => {
+            let dst = crate::codec_primitives::read_reg(r)?;
+            let obj = crate::codec_primitives::read_reg(r)?;
+            let index = crate::codec_primitives::read_reg(r)?;
+            Instr::ObjFieldAt {
+                dst,
+                obj,
+                index,
+            }
+        },
+        Opcode::ObjSetFieldAt => {
+            let obj = crate::codec_primitives::read_reg(r)?;
+            let index = crate::codec_primitives::read_reg(r)?;
+            let src = crate::codec_primitives::read_reg(r)?;
+            Instr::ObjSetFieldAt {
+                obj,
+                index,
+                src,
+            }
+        },
         Opcode::ConstI32 => {
             let dst = crate::codec_primitives::read_reg(r)?;
             let imm = crate::codec_primitives::read_i32_sleb(r)?;

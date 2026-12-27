@@ -52,8 +52,8 @@ use crate::program::{
 };
 use crate::typed::{
     AggReg, BoolReg, BytesReg, ClosureReg, ContReg, DecimalReg, ExecClause, ExecDecoded, ExecFunc,
-    ExecInstr, ExecProtection, ExnReg, F32Reg, F64Reg, FuncReg, GuestTarget, I32Reg, I64Reg,
-    ObjReg, RegClass, RegCounts, RegLayout, StrReg, U32Reg, U64Reg, VReg, VRegSlice,
+    ExecInstr, ExecProtection, ExnReg, F32Reg, F64Reg, FieldIndex, FuncReg, GuestTarget, I32Reg,
+    I64Reg, ObjReg, RegClass, RegCounts, RegLayout, StrReg, U32Reg, U64Reg, VReg, VRegSlice,
 };
 use crate::value::{DecimalRounding, FuncId};
 use crate::{analysis::bitset::BitSet, analysis::cfg};
@@ -2314,6 +2314,12 @@ fn verify_function_bytecode(
                 _ => Err(mismatch(reg, ValueType::U32)),
             }
         };
+        let map_field = |field: u32| match &di.instr {
+            Instr::ObjFieldAt { .. } | Instr::ObjSetFieldAt { .. } => {
+                map_u32(field).map(FieldIndex::Register)
+            }
+            _ => Ok(FieldIndex::Immediate(field)),
+        };
         let map_f32 = |reg: u32| -> Result<F32Reg, VerifyError> {
             match map(reg)? {
                 VReg::F32(r) => Ok(r),
@@ -2966,17 +2972,27 @@ fn verify_function_bytecode(
                 index: *index,
                 src: map(*src)?,
             },
-            Instr::ObjField { dst, obj, field } => ExecInstr::ObjField {
+            Instr::ObjField { dst, obj, field }
+            | Instr::ObjFieldAt {
+                dst,
+                obj,
+                index: field,
+            } => ExecInstr::ObjField {
                 dst: map(*dst)?,
                 obj: map_object(*obj)?,
-                field: *field,
+                field: map_field(*field)?,
                 ty: register_types
                     .get(Reg(*dst))
                     .expect("mapped register has a declared kind"),
             },
-            Instr::ObjSetField { obj, field, src } => ExecInstr::ObjSetField {
+            Instr::ObjSetField { obj, field, src }
+            | Instr::ObjSetFieldAt {
+                obj,
+                index: field,
+                src,
+            } => ExecInstr::ObjSetField {
                 obj: map_object(*obj)?,
-                field: *field,
+                field: map_field(*field)?,
                 src: map(*src)?,
             },
             Instr::ConstI32 { dst, imm } => ExecInstr::ConstI32 {
@@ -4937,7 +4953,13 @@ fn validate_instr_types(
             check_global(func_id, pc, *index)?;
             check_inline(func_id, pc, *reg, t(*reg))?;
         }
-        Instr::ObjField { dst: reg, obj, .. } | Instr::ObjSetField { obj, src: reg, .. } => {
+        Instr::ObjField { dst: reg, obj, .. }
+        | Instr::ObjSetField { obj, src: reg, .. }
+        | Instr::ObjFieldAt { dst: reg, obj, .. }
+        | Instr::ObjSetFieldAt { obj, src: reg, .. } => {
+            if let Instr::ObjFieldAt { index, .. } | Instr::ObjSetFieldAt { index, .. } = instr {
+                check_expected(func_id, pc, *index, t(*index), ValueType::U32)?;
+            }
             check_object(func_id, pc, *obj, t(*obj))?;
             check_inline(func_id, pc, *reg, t(*reg))?;
         }

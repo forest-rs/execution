@@ -264,6 +264,8 @@ object or a function reference. A store is the host's own, so a host that logs s
 them does so here too. Recordings keep each read and store, so replay needs no host.
 An attached access sink receives each lookup and successful store under the object's host
 type, handle and field number. Host calls touching the same field should use the same key.
+For a slot chosen at runtime, `obj.field_at` and `obj.set_field_at` read its number
+from a `U32` register. Both forms use the same host hooks and access keys.
 
 ### Computation globals
 `global.set` keeps a scalar, host object or function reference in one of a unit's globals for the rest of a

@@ -18,10 +18,13 @@ This release has an [MSRV][] of 1.88.
 
 - `tail_call_link` and `tail_call_link_guard` support constant-depth dispatch
   through relinkable functions, including guarded fallbacks.
+- `obj_field_at` and `obj_set_field_at` select a host object slot at runtime
+  with a `U32` register. Exhaustive `Opcode` matches need the four new variants.
 
 ### Fixed
 
 - Guarded calls with no keys now reject unguarded links before execution.
+- Replay recognizes matching traps for missing object fields and refused stores.
 
 ### Changed
 

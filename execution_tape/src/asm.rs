@@ -2473,6 +2473,28 @@ impl Asm {
         self
     }
 
+    /// Reads an inline object field as in [`Self::obj_field`], taking the field
+    /// number from the `U32` register `index`. The index is read before writing
+    /// `dst`, so a `U32` destination may reuse that register.
+    pub fn obj_field_at(&mut self, dst: Reg, obj: Reg, index: Reg) -> &mut Self {
+        self.opcode(Opcode::ObjFieldAt);
+        self.reg(dst);
+        self.reg(obj);
+        self.reg(index);
+        self
+    }
+
+    /// Stores an inline object field as in [`Self::obj_set_field`], taking the
+    /// field number from the `U32` register `index`. The host decides which
+    /// indices it accepts and receives the full field number.
+    pub fn obj_set_field_at(&mut self, obj: Reg, index: Reg, src: Reg) -> &mut Self {
+        self.opcode(Opcode::ObjSetFieldAt);
+        self.reg(obj);
+        self.reg(index);
+        self.reg(src);
+        self
+    }
+
     /// Encodes `const.i32 dst, imm_sleb`.
     pub fn const_i32(&mut self, dst: Reg, imm: i32) -> &mut Self {
         self.opcode(Opcode::ConstI32);

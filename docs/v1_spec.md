@@ -1320,8 +1320,12 @@ guest reads and stores without a host call. A field holds an inline value
     query (`ObjectAnswer::FieldSet`). Replay checks that the guest stores the same value into
     the same field, and answers it without the host. Since host code ran, recordings treat it
     as they treat a host call when deciding which object bytes to record again.
-- No host call happens, for either: no symbol, signature, host-call count or request, even in a
-  turn that yields host calls. Each instruction costs one unit of fuel. An attached access
+- `obj.field_at r_dst, r_obj, r_index` and `obj.set_field_at r_obj, r_index, r_src`
+  have the same behavior as the immediate forms. The verifier requires an initialized
+  `U32` index. The VM reads it before writing any destination and passes all 32 bits
+  to the host. Traps, observations, replay and access keys use that field number.
+- Field instructions use no host symbol or signature, count no host calls and issue no
+  requests even in a turn that yields host calls. Each costs one unit of fuel. An attached access
   sink receives a read for each field lookup and a write for each accepted store, keyed by
   host type, handle and field number. A later trap does not undo the write. A refused store
   reports no write. Hosts with aliases or other side effects must account for those separately.
@@ -1484,6 +1488,8 @@ Host object bytes and UTF-8 decoding (`0xFC 0x20`; see
 - `0xFC 0x26 global.set index, src`
 - `0xFC 0x27 obj.field dst, obj, field` (see [Host object fields](#host-object-fields))
 - `0xFC 0x28 obj.set_field obj, field, src`
+- `0xFC 0x29 obj.field_at dst, obj, index`
+- `0xFC 0x2A obj.set_field_at obj, index, src`
 
 Under the `0xFD` prefix, the 32-bit numerics in aligned family blocks (operands in encoding
 order; `const.i32` takes an SLEB128 `i32`, `const.u32` a ULEB128 `u32` and `const.f32` its bits
@@ -1740,8 +1746,8 @@ The embedder may also answer `Host::object_key(obj)` for `obj.key`,
 no context, effects or fuel of their own. `BoundHost::with_object_key`,
 `BoundHost::with_object_conversion` and `BoundHost::with_object_bytes` supply them for a bound
 host. `Host::object_field` and `Host::set_object_field` likewise read and store an object's
-fields for `obj.field` and `obj.set_field`, outside any host call; a store is the host's own
-effect (`BoundHost::with_object_fields` for a bound host).
+fields for `obj.field`, `obj.set_field` and their register-indexed forms outside any host call.
+The host owns the effect of a store (`BoundHost::with_object_fields` for a bound host).
 
 The embedder owns:
 - `Obj` handle creation/lifetimes

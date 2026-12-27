@@ -176,6 +176,8 @@ impl Instr {
             Self::GlobalSet { .. } => Opcode::GlobalSet,
             Self::ObjField { .. } => Opcode::ObjField,
             Self::ObjSetField { .. } => Opcode::ObjSetField,
+            Self::ObjFieldAt { .. } => Opcode::ObjFieldAt,
+            Self::ObjSetFieldAt { .. } => Opcode::ObjSetFieldAt,
             Self::ConstI32 { .. } => Opcode::ConstI32,
             Self::I32Add { .. } => Opcode::I32Add,
             Self::I32Sub { .. } => Opcode::I32Sub,

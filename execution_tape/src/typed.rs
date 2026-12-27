@@ -195,6 +195,13 @@ pub(crate) struct ExecDecoded {
     pub(crate) instr: ExecInstr,
 }
 
+/// Field number supplied by the instruction or read from the current frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldIndex {
+    Immediate(u32),
+    Register(U32Reg),
+}
+
 /// Guest call target after register layout. Direct calls stay in the caller's unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GuestTarget {
@@ -735,13 +742,13 @@ pub(crate) enum ExecInstr {
     ObjField {
         dst: VReg,
         obj: ObjReg,
-        field: u32,
+        field: FieldIndex,
         /// The destination register's declared type, which the field's value must have.
         ty: ValueType,
     },
     ObjSetField {
         obj: ObjReg,
-        field: u32,
+        field: FieldIndex,
         src: VReg,
     },
     ConstI32 {

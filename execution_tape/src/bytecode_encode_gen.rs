@@ -1160,6 +1160,20 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_reg(out, *src);
             Ok(())
         },
+        Instr::ObjFieldAt { dst, index, obj } => {
+            out.extend_from_slice(&[0xFC, 0x29]);
+            crate::codec_primitives::write_reg(out, *dst);
+            crate::codec_primitives::write_reg(out, *obj);
+            crate::codec_primitives::write_reg(out, *index);
+            Ok(())
+        },
+        Instr::ObjSetFieldAt { index, obj, src } => {
+            out.extend_from_slice(&[0xFC, 0x2A]);
+            crate::codec_primitives::write_reg(out, *obj);
+            crate::codec_primitives::write_reg(out, *index);
+            crate::codec_primitives::write_reg(out, *src);
+            Ok(())
+        },
         Instr::ConstI32 { dst, imm } => {
             out.extend_from_slice(&[0xFD, 0x00]);
             crate::codec_primitives::write_reg(out, *dst);
