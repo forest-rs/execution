@@ -65,6 +65,7 @@ and the distinction between static verifier facts and recorded observations.
 | Example | What it is for | Guide |
 | --- | --- | --- |
 | [`smalltalk_blocks`](tape/src/bin/smalltalk_blocks.rs) | Shared mutable captures, ordinary block returns, lexical `^`, nested `ensure:` cleanup and an escaped return after its home has ended. Compare `--normal-return`; inspect the source-linked recording. | [Blocks and lexical homes](tape/blocks.md) |
+| [`special_bindings`](tape/src/bin/special_bindings.rs) | Select a special variable at runtime, shadow it twice and return zero, one or two values through normal return or a non-local exit. | [Dynamic binding](tape/bindings.md) |
 | [`conditions`](tape/src/bin/conditions.rs) | Language-owned dynamic handlers, restart lookup, recovery, non-local exits, cleanup suspension and replacement, and expired capabilities above the VM's control primitives. Use `--help` for the scenarios. | [Conditions above the VM](tape/conditions.md) |
 | [`message_dispatch`](tape/src/bin/message_dispatch.rs) | Embedding-controlled method lookup, shared cells and compatible method publication while an existing invocation keeps its original code. Inspect the actual waiting caller. | [Messages and method replacement](tape/messages.md) |
 
