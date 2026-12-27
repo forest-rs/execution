@@ -1093,6 +1093,11 @@ NaN `a` gives a NaN). They are exact and do not use `libm`.
     so a proof covers whichever function the call enters, and changing the guard or target needs
     no reverification.
   - Threads `eff` like `call`. Fuel cost: one instruction.
+- `tail_call_link link_id, r_eff_in, args...` and
+  `tail_call_link_guard link_id, r_eff_in, keys..., args...` resolve the calling
+  unit's links as above. Both inherit the return destination and require the same
+  result contracts as `tail_call`. A guard miss replaces the frame with the
+  fallback, including the link index and keys before the explicit arguments.
 - `closure_new r_dst, r_func, r_env`
   - Builds a `Closure` pairing the `Func` in `r_func` with a captured environment aggregate in `r_env`.
     The target must accept an aggregate environment first; construction checks that concrete
@@ -1650,6 +1655,8 @@ Checked conversions (`0xE0..`; `dst` and the `bool` flag are both written, see
   single byte: a dynamic language's sends are as frequent as calls)
 - `0x58 tail_call func_id, eff_in, argc, args...`
 - `0x59 tail_call_indirect call_sig_id, callee, eff_in, argc, args...`
+- `0x5A tail_call_link link_id, eff_in, argc, args...`
+- `0x5B tail_call_link_guard link_id, eff_in, keyc, keys..., argc, args...`
 
 ### Aggregates
 Construction (all allocate):

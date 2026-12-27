@@ -363,7 +363,7 @@ pub enum Operands<'a> {
     Call(CallOperands<'a>),
     /// A terminating call with the enclosing function's return destination.
     TailCall {
-        /// Direct or register-held function.
+        /// Direct, register-held or linked function.
         callee: CallTarget<'a>,
         /// Effect input.
         eff_in: Reg,
@@ -491,8 +491,10 @@ impl<'a> InstrView<'a> {
         if let Instr::Throw { tag, .. } = &self.decoded.instr {
             return Some(InputIndex::Tag(TagId(*tag)));
         }
-        if let Instr::CallLink { link, .. } | Instr::CallLinkGuard { link, .. } =
-            &self.decoded.instr
+        if let Instr::CallLink { link, .. }
+        | Instr::CallLinkGuard { link, .. }
+        | Instr::TailCallLink { link, .. }
+        | Instr::TailCallLinkGuard { link, .. } = &self.decoded.instr
         {
             return Some(InputIndex::Link(LinkId(*link)));
         }
@@ -689,6 +691,28 @@ impl<'a> InstrView<'a> {
                     args: RegList::new(args),
                     rets: RegList::new(rets),
                 }),
+                Instr::TailCallLink { link, eff_in, args } => Operands::TailCall {
+                    callee: CallTarget::Link {
+                        link: LinkId(*link),
+                        name: self.program.link_name(LinkId(*link)),
+                    },
+                    eff_in: Reg(*eff_in),
+                    args: RegList::new(args),
+                },
+                Instr::TailCallLinkGuard {
+                    link,
+                    eff_in,
+                    keys,
+                    args,
+                } => Operands::TailCall {
+                    callee: CallTarget::GuardedLink {
+                        link: LinkId(*link),
+                        name: self.program.link_name(LinkId(*link)),
+                        keys: RegList::new(keys),
+                    },
+                    eff_in: Reg(*eff_in),
+                    args: RegList::new(args),
+                },
                 Instr::CallLink {
                     eff_out,
                     link,

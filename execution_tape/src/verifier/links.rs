@@ -117,19 +117,19 @@ pub(super) fn check_keys(
     func: FuncId,
     pc: u32,
     link: LinkId,
-    actual: usize,
+    actual: Option<usize>,
 ) -> Result<(), VerifyError> {
     let expected = program
         .link(link)
         .and_then(|entry| entry.guard)
-        .map_or(0, |guard| guard.key_count as usize);
+        .map(|guard| guard.key_count as usize);
     if expected != actual {
         return Err(VerifyError::LinkGuardKeys {
             func,
             pc: Pc(pc),
             link,
-            expected,
-            actual,
+            expected: expected.unwrap_or(0),
+            actual: actual.unwrap_or(0),
         });
     }
     Ok(())

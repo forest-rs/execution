@@ -1097,6 +1097,15 @@ impl VerifyError {
             ),
             Self::LinkGuardKeys {
                 link,
+                expected: 0,
+                actual: 0,
+                ..
+            } => write!(
+                f,
+                "guarded call requires a guarded link, link#{link} is unguarded"
+            ),
+            Self::LinkGuardKeys {
+                link,
                 expected,
                 actual,
                 ..
@@ -1867,7 +1876,10 @@ fn verify_id_operands_in_bounds(
             });
         }
 
-        if let Instr::CallLink { link, .. } | Instr::CallLinkGuard { link, .. } = &di.instr
+        if let Instr::CallLink { link, .. }
+        | Instr::CallLinkGuard { link, .. }
+        | Instr::TailCallLink { link, .. }
+        | Instr::TailCallLinkGuard { link, .. } = &di.instr
             && program.link(LinkId(*link)).is_none()
         {
             err = Some(VerifyError::LinkOutOfBounds {
@@ -3941,36 +3953,34 @@ fn verify_function_bytecode(
                 }
             }
             Instr::CallLink {
-                eff_out,
-                link,
-                eff_in,
-                args,
-                rets,
-            } => {
-                check_unit(*eff_out)?;
-                check_unit(*eff_in)?;
-                ExecInstr::CallLink {
-                    link: LinkId(*link),
-                    args: push_vregs(args)?,
-                    rets: push_vregs(rets)?,
-                    args_proved: false,
-                }
+                link, eff_in, args, ..
             }
-            Instr::CallLinkGuard {
-                eff_out,
-                link,
-                eff_in,
-                keys,
-                args,
-                rets,
+            | Instr::CallLinkGuard {
+                link, eff_in, args, ..
+            }
+            | Instr::TailCallLink { link, eff_in, args }
+            | Instr::TailCallLinkGuard {
+                link, eff_in, args, ..
             } => {
-                check_unit(*eff_out)?;
                 check_unit(*eff_in)?;
-                ExecInstr::CallLinkGuard {
-                    link: LinkId(*link),
-                    keys: push_vregs(keys)?,
+                let target = match &di.instr {
+                    Instr::CallLinkGuard { keys, .. } | Instr::TailCallLinkGuard { keys, .. } => {
+                        GuestTarget::GuardedLink(LinkId(*link), push_vregs(keys)?)
+                    }
+                    _ => GuestTarget::Link(LinkId(*link)),
+                };
+                let rets = match &di.instr {
+                    Instr::CallLink { eff_out, rets, .. }
+                    | Instr::CallLinkGuard { eff_out, rets, .. } => {
+                        check_unit(*eff_out)?;
+                        Some(push_vregs(rets)?)
+                    }
+                    _ => None,
+                };
+                ExecInstr::Call {
+                    target,
                     args: push_vregs(args)?,
-                    rets: push_vregs(rets)?,
+                    rets,
                     args_proved: false,
                 }
             }
@@ -4585,40 +4595,34 @@ fn validate_instr_reads_writes(
             }
         }
         Instr::CallLink {
-            eff_out,
-            link,
-            eff_in,
-            args,
-            rets,
-        } => {
-            require_eff_in_r0(*eff_in)?;
-            require_eff_out_r0(*eff_out)?;
-            links::check_keys(program, func_id, pc, LinkId(*link), 0)?;
-            let (cs_args, cs_rets) = links::signature(program, LinkId(*link));
-            if args.len() != cs_args.len() || rets.len() != cs_rets.len() {
-                return Err(VerifyError::CallArityMismatch {
-                    func: func_id,
-                    pc: Pc(pc),
-                });
-            }
+            link, eff_in, args, ..
         }
-        Instr::CallLinkGuard {
-            eff_out,
-            link,
-            eff_in,
-            keys,
-            args,
-            rets,
+        | Instr::CallLinkGuard {
+            link, eff_in, args, ..
+        }
+        | Instr::TailCallLink { link, eff_in, args }
+        | Instr::TailCallLinkGuard {
+            link, eff_in, args, ..
         } => {
             require_eff_in_r0(*eff_in)?;
-            require_eff_out_r0(*eff_out)?;
-            links::check_keys(program, func_id, pc, LinkId(*link), keys.len())?;
-            let (cs_args, cs_rets) = links::signature(program, LinkId(*link));
-            if args.len() != cs_args.len() || rets.len() != cs_rets.len() {
-                return Err(VerifyError::CallArityMismatch {
-                    func: func_id,
-                    pc: Pc(pc),
-                });
+            let keys = match instr {
+                Instr::CallLinkGuard { keys, .. } | Instr::TailCallLinkGuard { keys, .. } => {
+                    Some(keys.len())
+                }
+                _ => None,
+            };
+            links::check_keys(program, func_id, pc, LinkId(*link), keys)?;
+            if let Instr::CallLink { eff_out, rets, .. }
+            | Instr::CallLinkGuard { eff_out, rets, .. } = instr
+            {
+                require_eff_out_r0(*eff_out)?;
+                let (cs_args, cs_rets) = links::signature(program, LinkId(*link));
+                if args.len() != cs_args.len() || rets.len() != cs_rets.len() {
+                    return Err(VerifyError::CallArityMismatch {
+                        func: func_id,
+                        pc: Pc(pc),
+                    });
+                }
             }
         }
         Instr::ContNew { .. }
@@ -5447,7 +5451,10 @@ fn validate_instr_types(
         Instr::Br { cond, .. } | Instr::BrArgs { cond, .. } => {
             check_expected(func_id, pc, *cond, t(*cond), ValueType::Bool)?;
         }
-        Instr::TailCall { args, .. } | Instr::TailCallIndirect { args, .. } => {
+        Instr::TailCall { args, .. }
+        | Instr::TailCallIndirect { args, .. }
+        | Instr::TailCallLink { args, .. }
+        | Instr::TailCallLinkGuard { args, .. } => {
             // There is no return instruction left in this frame to enforce a refinement.
             let (params, results) = match instr {
                 Instr::TailCall {
@@ -5463,6 +5470,16 @@ fn validate_instr_types(
                         check_expected(func_id, pc, *callee, t(*callee), ValueType::Func)?;
                     }
                     let signature = &program.call_sigs[*call_sig as usize];
+                    (signature.args, signature.rets)
+                }
+                Instr::TailCallLink { link, .. } | Instr::TailCallLinkGuard { link, .. } => {
+                    if let Instr::TailCallLinkGuard { keys, .. } = instr {
+                        for &r in keys {
+                            check_expected(func_id, pc, r, t(r), ValueType::U64)?;
+                        }
+                    }
+                    let entry = program.link(LinkId(*link)).expect("verified link");
+                    let signature = &program.call_sigs[entry.call_sig.0 as usize];
                     (signature.args, signature.rets)
                 }
                 _ => unreachable!(),

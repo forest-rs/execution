@@ -231,6 +231,11 @@ with live replacement can call a statically selected method directly, at roughly
 every unit's current targets. Relinking keeps no history, so it never grows the VM; a recording
 snapshots the targets at entry and replay restores them.
 
+Use `Asm::tail_call_link` in tail position when the result contracts match exactly.
+`Asm::tail_call_link_guard` does the same for a guarded link. A hit or miss replaces
+the current frame, so a loop through a generic function can run at constant call depth.
+Keep an ordinary call when a handler or cleanup in the caller must remain active.
+
 ### Object keys
 A host object stays opaque, but its host can give it a *key*: a `u64` such as its class, which
 `obj.key` reads through `Host::object_key` with no host call, request or marshalling, for about

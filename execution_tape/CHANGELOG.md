@@ -14,6 +14,15 @@ Changes for Execution Tape [0.2.0](#020-2026-12-24), dated 2026-12-24, are docum
 
 This release has an [MSRV][] of 1.88.
 
+### Added
+
+- `tail_call_link` and `tail_call_link_guard` support constant-depth dispatch
+  through relinkable functions, including guarded fallbacks.
+
+### Fixed
+
+- Guarded calls with no keys now reject unguarded links before execution.
+
 ### Changed
 
 - The tape wire format advances from 0.6 to 0.7. Rebuild serialized programs

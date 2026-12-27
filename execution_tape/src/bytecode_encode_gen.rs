@@ -442,6 +442,21 @@ pub(crate) fn encode_instr(instr: &Instr, out: &mut Vec<u8>) -> Result<(), Encod
             crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
             Ok(())
         },
+        Instr::TailCallLink { args, eff_in, link } => {
+            out.push(Opcode::TailCallLink as u8);
+            crate::codec_primitives::write_u32_uleb(out, *link);
+            crate::codec_primitives::write_reg(out, *eff_in);
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            Ok(())
+        },
+        Instr::TailCallLinkGuard { args, eff_in, keys, link } => {
+            out.push(Opcode::TailCallLinkGuard as u8);
+            crate::codec_primitives::write_u32_uleb(out, *link);
+            crate::codec_primitives::write_reg(out, *eff_in);
+            crate::codec_primitives::write_u32_list(out, keys).map_err(|_| EncodeError::OutOfBounds)?;
+            crate::codec_primitives::write_u32_list(out, args).map_err(|_| EncodeError::OutOfBounds)?;
+            Ok(())
+        },
         Instr::TupleNew { dst, values } => {
             out.push(Opcode::TupleNew as u8);
             crate::codec_primitives::write_reg(out, *dst);

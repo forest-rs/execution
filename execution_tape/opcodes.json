@@ -1894,6 +1894,77 @@
       ]
     },
     {
+      "name": "TailCallLink",
+      "mnemonic": "tail_call.link",
+      "byte": "0x5A",
+      "terminator": true,
+      "flags": [
+        "call_like"
+      ],
+      "doc": "Replace the current activation with the current target of a link.",
+      "operands": [
+        {
+          "kind": "imm_u32",
+          "role": "imm",
+          "encoding": "u32_uleb",
+          "field": "link"
+        },
+        {
+          "kind": "reg",
+          "role": "eff_in",
+          "encoding": "reg_u32_uleb",
+          "field": "eff_in",
+          "access": "read"
+        },
+        {
+          "kind": "reg_list",
+          "role": "args",
+          "encoding": "reg_list_u32_uleb_count_then_regs",
+          "field": "args",
+          "access": "read"
+        }
+      ]
+    },
+    {
+      "name": "TailCallLinkGuard",
+      "mnemonic": "tail_call.link.guard",
+      "byte": "0x5B",
+      "terminator": true,
+      "flags": [
+        "call_like"
+      ],
+      "doc": "Replace the current activation with a guarded target or its fallback.",
+      "operands": [
+        {
+          "kind": "imm_u32",
+          "role": "imm",
+          "encoding": "u32_uleb",
+          "field": "link"
+        },
+        {
+          "kind": "reg",
+          "role": "eff_in",
+          "encoding": "reg_u32_uleb",
+          "field": "eff_in",
+          "access": "read"
+        },
+        {
+          "kind": "reg_list",
+          "role": "args",
+          "encoding": "reg_list_u32_uleb_count_then_regs",
+          "field": "keys",
+          "access": "read"
+        },
+        {
+          "kind": "reg_list",
+          "role": "args",
+          "encoding": "reg_list_u32_uleb_count_then_regs",
+          "field": "args",
+          "access": "read"
+        }
+      ]
+    },
+    {
       "name": "ClosureNew",
       "mnemonic": "closure.new",
       "byte": "0x55",

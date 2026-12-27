@@ -72,6 +72,8 @@ impl Instr {
             Self::CallLinkGuard { .. } => Opcode::CallLinkGuard,
             Self::TailCall { .. } => Opcode::TailCall,
             Self::TailCallIndirect { .. } => Opcode::TailCallIndirect,
+            Self::TailCallLink { .. } => Opcode::TailCallLink,
+            Self::TailCallLinkGuard { .. } => Opcode::TailCallLinkGuard,
             Self::TupleNew { .. } => Opcode::TupleNew,
             Self::TupleGet { .. } => Opcode::TupleGet,
             Self::StructNew { .. } => Opcode::StructNew,

@@ -179,7 +179,7 @@ impl fmt::Display for CallBuildError {
                 link: None, actual, ..
             } => write!(
                 f,
-                "only a guarded link takes guard keys, the call passes {actual}"
+                "guarded call requires a guarded link, the call passes {actual} keys"
             ),
             Self::GuardKeyKind { register, actual } => write!(
                 f,
@@ -413,7 +413,7 @@ impl ProgramBuilder {
         let results = self.check_call(
             body,
             target,
-            &[],
+            None,
             args.iter().map(|&register| CallArg::Register(register)),
             N,
             0,
@@ -479,7 +479,7 @@ impl ProgramBuilder {
             .iter()
             .filter(|arg| !matches!(arg, CallArg::Register(_)))
             .count();
-        self.check_call(body, target, &[], operands.iter().copied(), N, constants)?;
+        self.check_call(body, target, None, operands.iter().copied(), N, constants)?;
         let registers: Vec<Reg> = operands
             .into_iter()
             .map(|arg| self.emit_const(body, arg))
@@ -504,7 +504,7 @@ impl ProgramBuilder {
         let results = self.check_call(
             body,
             CallTarget::Link(link),
-            keys,
+            Some(keys),
             args.iter().map(|&register| CallArg::Register(register)),
             N,
             0,
@@ -593,7 +593,7 @@ impl ProgramBuilder {
         &'s self,
         body: &Asm,
         target: CallTarget,
-        keys: &[Reg],
+        keys: Option<&[Reg]>,
         args: impl ExactSizeIterator<Item = CallArg<'s>>,
         result_count: usize,
         temporaries: usize,
@@ -606,15 +606,15 @@ impl ProgramBuilder {
                 .map(|guard| (id, guard.key_count as usize)),
             _ => None,
         };
-        let expected = guarded.map_or(0, |(_, keys)| keys);
-        if keys.len() != expected {
+        let expected = guarded.map(|(_, keys)| keys);
+        if keys.map(<[Reg]>::len) != expected {
             return Err(CallBuildError::GuardKeys {
                 link: guarded.map(|(link, _)| link),
-                expected,
-                actual: keys.len(),
+                expected: expected.unwrap_or(0),
+                actual: keys.unwrap_or_default().len(),
             });
         }
-        for &register in keys {
+        for &register in keys.unwrap_or_default() {
             let actual = *body
                 .register_types
                 .get(register.0 as usize)

@@ -201,6 +201,8 @@ pub(crate) enum GuestTarget {
     Direct(FuncId),
     Func(CallSigId, FuncReg),
     Closure(CallSigId, ClosureReg),
+    Link(LinkId),
+    GuardedLink(LinkId, VRegSlice),
 }
 
 /// A verifier-produced instruction stream with typed register operands.
@@ -1530,26 +1532,6 @@ pub(crate) enum ExecInstr {
         args: VRegSlice,
         rets: VRegSlice,
     },
-    /// Call the function the calling unit's `link` names when the call executes.
-    CallLink {
-        link: LinkId,
-        args: VRegSlice,
-        rets: VRegSlice,
-        /// The verifier proved every argument satisfies the link signature's contract. Every
-        /// target the link can name has that signature, so entering it checks none of them again.
-        args_proved: bool,
-    },
-    /// Call a guarded link's target when `keys` match the calling unit's guard for `link`, and
-    /// the link's fallback, with the link index and keys first, otherwise.
-    CallLinkGuard {
-        link: LinkId,
-        keys: VRegSlice,
-        args: VRegSlice,
-        rets: VRegSlice,
-        /// As for [`Self::CallLink`]: the fallback takes the same contracts for these
-        /// arguments, after plain `u64` link index and keys.
-        args_proved: bool,
-    },
     ClosureNew {
         dst: ClosureReg,
         func: FuncReg,
@@ -1863,9 +1845,7 @@ impl ExecInstr {
     /// none to prove.
     pub(crate) fn set_proved(&mut self) {
         match self {
-            Self::Call { args_proved, .. }
-            | Self::CallLink { args_proved, .. }
-            | Self::CallLinkGuard { args_proved, .. } => *args_proved = true,
+            Self::Call { args_proved, .. } => *args_proved = true,
             Self::Ret { rets_proved, .. } => *rets_proved = true,
             _ => {}
         }
@@ -1874,9 +1854,7 @@ impl ExecInstr {
     /// Whether this is a call or return whose contracts the verifier proved.
     pub(crate) fn boundary_proved(&self) -> bool {
         match self {
-            Self::Call { args_proved, .. }
-            | Self::CallLink { args_proved, .. }
-            | Self::CallLinkGuard { args_proved, .. } => *args_proved,
+            Self::Call { args_proved, .. } => *args_proved,
             Self::Ret { rets_proved, .. } => *rets_proved,
             _ => false,
         }

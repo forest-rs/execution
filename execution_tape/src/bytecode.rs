@@ -741,6 +741,20 @@ pub(crate) enum Instr {
         args: Vec<u32>,
     },
 
+    /// Linked call inheriting the current return destination.
+    TailCallLink {
+        link: u32,
+        eff_in: u32,
+        args: Vec<u32>,
+    },
+    /// Guarded linked call inheriting the current return destination on either path.
+    TailCallLinkGuard {
+        link: u32,
+        eff_in: u32,
+        keys: Vec<u32>,
+        args: Vec<u32>,
+    },
+
     /// Return from the current function.
     Ret { eff_in: u32, rets: Vec<u32> },
 

@@ -3948,6 +3948,37 @@ impl Asm {
         self
     }
 
+    /// Tail-calls the current target of an unguarded link.
+    ///
+    /// Resolution follows [`Self::call_link`]. The link's result contracts must
+    /// match the current function's exactly. The target inherits its caller.
+    pub fn tail_call_link(&mut self, link: LinkId, eff_in: Reg, args: &[Reg]) -> &mut Self {
+        self.opcode(Opcode::TailCallLink);
+        self.uleb(link.0);
+        self.reg(eff_in);
+        self.reg_list(args);
+        self
+    }
+
+    /// Tail-calls a guarded link's target or fallback.
+    ///
+    /// Keys and fallback arguments follow [`Self::call_link_guard`]. Both paths
+    /// replace the current frame and require the current function's result contracts.
+    pub fn tail_call_link_guard(
+        &mut self,
+        link: LinkId,
+        eff_in: Reg,
+        keys: &[Reg],
+        args: &[Reg],
+    ) -> &mut Self {
+        self.opcode(Opcode::TailCallLinkGuard);
+        self.uleb(link.0);
+        self.reg(eff_in);
+        self.reg_list(keys);
+        self.reg_list(args);
+        self
+    }
+
     /// Encodes `ret eff_in, retc, rets...`.
     pub fn ret(&mut self, eff_in: Reg, rets: &[Reg]) -> &mut Self {
         self.opcode(Opcode::Ret);

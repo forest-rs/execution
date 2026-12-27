@@ -4043,6 +4043,7 @@ impl<H: Host> Vm<H> {
                         continue;
                     }
 
+                    let mut fallback = None;
                     let (target, callee_program, callee_fn, callee_vf, environment) = match *target
                     {
                         GuestTarget::Direct(id) => {
@@ -4077,6 +4078,52 @@ impl<H: Host> Vm<H> {
                                 Some(closure.env),
                             )
                         }
+                        GuestTarget::Link(link) | GuestTarget::GuardedLink(link, _) => {
+                            // Relinking already checked the full signature. Resolve in the
+                            // calling unit before replacing its activation.
+                            let mut resolved = current.link(link);
+                            if let GuestTarget::GuardedLink(_, keys) = *target {
+                                let keys = vf.vregs(keys);
+                                let hit = match current.guard(link) {
+                                    Some(LinkGuard::Keys(guard)) => guard
+                                        .as_slice()
+                                        .iter()
+                                        .zip(keys)
+                                        .all(|(&expected, key)| match *key {
+                                            VReg::U64(key) => ctx.read_u64(base, key) == expected,
+                                            _ => false,
+                                        }),
+                                    Some(LinkGuard::Megamorphic) => true,
+                                    Some(LinkGuard::Unfilled) | None => false,
+                                };
+                                if !hit {
+                                    current.count_miss(link);
+                                    let guard = program_ref
+                                        .link(link)
+                                        .and_then(|entry| entry.guard)
+                                        .ok_or_else(|| {
+                                            ctx.trap(func_id, pc, span_id, Trap::InvalidPc)
+                                        })?;
+                                    resolved = FuncRef::new(unit_id, guard.fallback);
+                                    fallback = Some((link, keys));
+                                }
+                            }
+                            let unit = if resolved.unit == unit_id {
+                                program
+                            } else {
+                                &self.units.unit(resolved.unit).program
+                            };
+                            let body = unit
+                                .verified(resolved.func)
+                                .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?;
+                            (
+                                resolved,
+                                unit.program(),
+                                &unit.program().functions[resolved.func.0 as usize],
+                                body,
+                                None,
+                            )
+                        }
                     };
                     debug_assert_eq!(
                         callee_fn.bytecode.len, callee_vf.byte_len,
@@ -4092,6 +4139,21 @@ impl<H: Host> Vm<H> {
                             return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
                         };
                         ctx.write_agg_handle(callee_base, dst, env);
+                        destinations = rest;
+                    }
+                    if let Some((link, keys)) = fallback {
+                        // Fallback parameters start with the link index and the guard keys.
+                        let Some((&VReg::U64(index), rest)) = destinations.split_first() else {
+                            return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
+                        };
+                        ctx.write_u64(callee_base, index, u64::from(link.0));
+                        let Some((params, rest)) = rest.split_at_checked(keys.len()) else {
+                            return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
+                        };
+                        for (&src, &dst) in keys.iter().zip(params) {
+                            ctx.copy_vreg(base, src, callee_base, dst)
+                                .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
+                        }
                         destinations = rest;
                     }
                     let args = vf.vregs(*args);
@@ -4577,165 +4639,6 @@ impl<H: Host> Vm<H> {
                             pc: Pc(pc),
                         },
                         span_id,
-                    );
-                }
-                ExecInstr::CallLink {
-                    link,
-                    args,
-                    rets: dst_rets,
-                    args_proved,
-                }
-                | ExecInstr::CallLinkGuard {
-                    link,
-                    args,
-                    rets: dst_rets,
-                    args_proved,
-                    ..
-                } => {
-                    if let Err(trap) = budget.admit_frame() {
-                        self.refuse_call::<P>(
-                            ctx,
-                            budget,
-                            program,
-                            trap,
-                            trace,
-                            control,
-                            TraceLocation {
-                                unit: unit_id,
-                                func: func_id,
-                                pc: Pc(pc),
-                            },
-                            span_id,
-                        )?;
-                        continue;
-                    }
-
-                    // The calling unit's link names the target now. Relinking admitted only
-                    // installed functions with the link's exact signature, so the target needs
-                    // no signature check here; it runs its own unit's program. A guarded call
-                    // whose keys miss the guard calls the link's fallback, a function of the
-                    // calling unit that takes the link index and keys before the arguments.
-                    let missed = match instr {
-                        ExecInstr::CallLinkGuard { keys, .. } => {
-                            let keys = vf.vregs(*keys);
-                            let hit = match current.guard(*link) {
-                                Some(LinkGuard::Keys(guard)) => {
-                                    guard.as_slice().iter().zip(keys).all(|(&expected, key)| {
-                                        match *key {
-                                            VReg::U64(key) => ctx.read_u64(base, key) == expected,
-                                            _ => false,
-                                        }
-                                    })
-                                }
-                                Some(LinkGuard::Megamorphic) => true,
-                                Some(LinkGuard::Unfilled) | None => false,
-                            };
-                            (!hit).then_some(keys)
-                        }
-                        _ => None,
-                    };
-                    let target = match missed {
-                        None => current.link(*link),
-                        Some(_) => {
-                            current.count_miss(*link);
-                            let fallback = program
-                                .program()
-                                .link(*link)
-                                .and_then(|entry| entry.guard)
-                                .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?
-                                .fallback;
-                            FuncRef::new(unit_id, fallback)
-                        }
-                    };
-                    let callee_program = if target.unit == unit_id {
-                        program
-                    } else {
-                        &self.units.unit(target.unit).program
-                    };
-                    let callee_fn = callee_program
-                        .program()
-                        .functions
-                        .get(target.func.0 as usize)
-                        .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?;
-                    let callee_vf = callee_program
-                        .verified(target.func)
-                        .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?;
-
-                    let callee_base = ctx.alloc_frame(callee_vf);
-                    let args = vf.vregs(*args);
-                    // A fallback's leading arguments: the link index, then the keys.
-                    let prefix = missed.map_or(0, |keys| 1 + keys.len());
-                    let params = &callee_vf.reg_layout.arg_regs;
-                    if prefix + args.len() != params.len() {
-                        return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
-                    }
-                    if let Some(keys) = missed {
-                        let VReg::U64(index) = params[0] else {
-                            return Err(ctx.trap(func_id, pc, span_id, Trap::InvalidPc));
-                        };
-                        ctx.write_u64(callee_base, index, u64::from(link.0));
-                        for (src, dst) in keys.iter().copied().zip(params[1..].iter().copied()) {
-                            ctx.copy_vreg(base, src, callee_base, dst)
-                                .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                        }
-                    }
-                    for (src, dst) in args.iter().copied().zip(params[prefix..].iter().copied()) {
-                        ctx.copy_vreg(base, src, callee_base, dst)
-                            .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                    }
-
-                    if !*args_proved {
-                        self.check_arg_contracts(
-                            ctx,
-                            budget,
-                            target.unit,
-                            target.func,
-                            callee_vf,
-                            callee_base,
-                        )
-                        .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                    }
-
-                    budget.frames += 1;
-                    ctx.frames.push(Frame {
-                        unit: target.unit,
-                        func: target.func,
-                        pc: callee_vf.pc_at_ix(0).unwrap_or(0),
-                        instr_ix: 0,
-                        base: callee_base,
-                        return_to: Some(ReturnTo {
-                            dst_rets: *dst_rets,
-                            resumed: false,
-                        }),
-                    });
-
-                    if YIELD {
-                        control.enter(TraceLocation {
-                            unit: unit_id,
-                            func: func_id,
-                            pc: Pc(pc),
-                        });
-                    }
-                    P::call_scope_enter(
-                        trace,
-                        callee_program.program(),
-                        ctx.frames.len(),
-                        TraceLocation {
-                            unit: target.unit,
-                            func: target.func,
-                            pc: Pc(callee_vf.pc_at_ix(0).unwrap_or(0)),
-                        },
-                        callee_vf.span_at_ix(0).map(|id| id.get()),
-                        Some(TraceLocation {
-                            unit: unit_id,
-                            func: func_id,
-                            pc: Pc(pc),
-                        }),
-                    );
-
-                    debug_assert_eq!(
-                        callee_fn.bytecode.len, callee_vf.byte_len,
-                        "verified byte_len must match decoded bytecode length"
                     );
                 }
                 ExecInstr::ClosureNew { dst, func, env } => {
@@ -6805,7 +6708,7 @@ mod tests {
     #[test]
     fn tail_call_cannot_skip_a_refined_return_contract() {
         use crate::asm::FunctionAbi;
-        for indirect in [false, true] {
+        for mode in ["direct", "indirect", "link"] {
             let mut b = ProgramBuilder::new();
             let tuple = b.contract(Contract::Tuple(&[])).unwrap();
             let sig = FunctionSig {
@@ -6823,7 +6726,10 @@ mod tests {
                 })
                 .unwrap();
             let mut a = b.function_asm(caller).unwrap();
-            if indirect {
+            if mode == "link" {
+                let link = b.declare_link("target", target).unwrap();
+                a.tail_call_link(link, Reg::EFFECT, &[Reg(1)]);
+            } else if mode == "indirect" {
                 let r = a.alloc_register(ValueType::Func);
                 a.const_func(r, target).tail_call_indirect(
                     b.call_sig(sig).unwrap(),
