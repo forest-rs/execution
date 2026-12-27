@@ -14,6 +14,11 @@ Changes for Execution Tape [0.2.0](#020-2026-12-24), dated 2026-12-24, are docum
 
 This release has an [MSRV][] of 1.88.
 
+### Changed
+
+- The tape wire format advances from 0.6 to 0.7. Rebuild serialized programs
+  and matching source maps together. Readers require an exact version match.
+
 ## [0.2.0][] (2026-12-24)
 
 This release has an [MSRV][] of 1.88.
