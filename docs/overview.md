@@ -267,6 +267,17 @@ type, handle and field number. Host calls touching the same field should use the
 For a slot chosen at runtime, `obj.field_at` and `obj.set_field_at` read its number
 from a `U32` register. Both forms use the same host hooks and access keys.
 
+### Debugger motion
+
+For instruction breakpoints, give `turn.drive_until(512, &StepMode::Continue, predicate)`
+a predicate over `TraceLocation`. The initial location is skipped once. Each matching
+location is reported before execution, even on the last boundary of the slice.
+For source stepping, resolve each location through the corresponding unit's bound
+source map. Use `StepMode::Over(frame.activation)` or `StepMode::Out(frame.activation)`
+with the innermost frame from `turn.inspect().frames().next()`. Retain the mode
+across `DebugStop::Status(RunStatus::Suspended)` slices. A tail call replaces the
+activation at the same depth. Handle pending requests before continuing.
+
 ### Computation globals
 
 At a pause, use `turn.inspect().global(unit, index)` or

@@ -11,7 +11,9 @@ use execution_tape::{
     source::{BoundSources, SourceError, SourceMap},
     trace::TraceLocation,
     value::{AggHandle, AggType, Obj, UnitId, Value},
-    vm::{ActivationId, ObjectRootOrigin, PausedFrame, RunStatus, TrapInfo, Turn, TurnOutcome},
+    vm::{
+        DebugStop, ObjectRootOrigin, PausedFrame, RunStatus, StepMode, TrapInfo, Turn, TurnOutcome,
+    },
 };
 mod objects;
 mod origin;
@@ -45,12 +47,6 @@ impl Focus {
             Self::Source => Self::Stack,
         }
     }
-}
-
-enum Motion {
-    Continue,
-    Over(ActivationId),
-    Out(ActivationId),
 }
 
 #[derive(Clone, Copy)]
@@ -113,8 +109,7 @@ pub struct LiveExplorer<'view, 'vm, H: Host> {
     roots: bool,
     /// Breakpoints as unit, function and pc.
     breakpoints: BTreeSet<(u32, u32, u32)>,
-    motion: Option<Motion>,
-    skip_breakpoint: bool,
+    motion: Option<StepMode>,
     status: String,
 }
 impl<H: Host> fmt::Debug for LiveExplorer<'_, '_, H> {
@@ -155,7 +150,6 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
             roots: false,
             breakpoints: BTreeSet::new(),
             motion: None,
-            skip_breakpoint: false,
             status: "PAUSED · before next instruction".into(),
         };
         view.refresh();
@@ -580,53 +574,32 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
             .activation
             .clone();
         self.motion = Some(match kind {
-            KeyCode::Char('n') => Motion::Over(origin),
-            KeyCode::Char('u') => Motion::Out(origin),
-            _ => Motion::Continue,
+            KeyCode::Char('n') => StepMode::Over(origin),
+            KeyCode::Char('u') => StepMode::Out(origin),
+            _ => StepMode::Continue,
         });
-        self.skip_breakpoint = true;
         self.status = "RUNNING · Space pauses between instructions".into();
     }
 
     fn advance(&mut self) {
-        if self.motion.is_none() {
-            return;
-        }
-        let precise =
-            !self.breakpoints.is_empty() || !matches!(self.motion, Some(Motion::Continue));
-        for _ in 0..if precise { 512 } else { 1 } {
-            let leaf = self.turn.inspect().frames().next();
-            let Some(leaf) = leaf else {
-                self.motion = None;
-                break;
-            };
-            if !self.skip_breakpoint && self.breakpoints.contains(&breakpoint(leaf.location)) {
+        let Some(mode) = &self.motion else { return };
+        let result = if self.breakpoints.is_empty() && matches!(mode, StepMode::Continue) {
+            self.turn.drive(512).map(DebugStop::Status)
+        } else {
+            self.turn
+                .drive_until(512, mode, |loc| self.breakpoints.contains(&breakpoint(loc)))
+        };
+        match result {
+            Ok(DebugStop::Status(RunStatus::Suspended)) => {}
+            Ok(DebugStop::Breakpoint(_)) => {
                 self.motion = None;
                 self.status = "PAUSED · instruction breakpoint (before execution)".into();
-                break;
             }
-            self.skip_breakpoint = false;
-            if !matches!(
-                self.turn.drive(if precise { 1 } else { 512 }),
-                Ok(RunStatus::Suspended)
-            ) {
-                self.motion = None;
-                break;
-            }
-            let now = self.turn.inspect();
-            let stop = match &self.motion {
-                Some(Motion::Over(id)) => {
-                    now.frames().next().is_some_and(|f| &f.activation == id)
-                        || !now.frames().any(|f| &f.activation == id)
-                }
-                Some(Motion::Out(id)) => !now.frames().any(|f| &f.activation == id),
-                _ => false,
-            };
-            if stop {
+            Ok(DebugStop::Step(_) | DebugStop::InactiveActivation) => {
                 self.motion = None;
                 self.status = "PAUSED · step completed".into();
-                break;
             }
+            _ => self.motion = None,
         }
         self.selected_frame = 0;
         self.origin_selected = false;

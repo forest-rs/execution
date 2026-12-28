@@ -348,3 +348,103 @@ fn saved_id<H: Host>(turn: execution_tape::vm::Turn<'_, H>) -> execution_tape::v
         other => panic!("the computation was not saved: {other:?}"),
     }
 }
+
+#[test]
+fn debugger_motion_tracks_identity_and_breakpoints_across_slices() {
+    use execution_tape::vm::{DebugStop, StepMode};
+    let mut b = ProgramBuilder::new();
+    let entry = b.declare_function(sig(&[], &[])).unwrap();
+    let child = b.declare_function(sig(&[], &[])).unwrap();
+    let leaf = b.declare_function(sig(&[], &[])).unwrap();
+    let mut a = b.function_asm(entry).unwrap();
+    a.call(Reg::EFFECT, child, Reg::EFFECT, &[], &[])
+        .ret(Reg::EFFECT, &[]);
+    b.define_function(entry, a).unwrap();
+    let mut a = b.function_asm(child).unwrap();
+    a.nop().tail_call(leaf, Reg::EFFECT, &[]);
+    b.define_function(child, a).unwrap();
+    let mut a = b.function_asm(leaf).unwrap();
+    a.ret(Reg::EFFECT, &[]);
+    b.define_function(leaf, a).unwrap();
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let unit = vm.install(b.build_verified().unwrap()).unwrap();
+    let mut t = vm
+        .start(FuncRef::new(unit, entry), &[], TurnOptions::default())
+        .unwrap();
+    let over = StepMode::Over(t.inspect().frames().next().unwrap().activation);
+    assert_eq!(
+        t.drive_until(0, &over, |_| panic!()).unwrap(),
+        DebugStop::Status(RunStatus::Suspended)
+    );
+    assert_eq!(
+        t.drive_until(1, &over, |_| false).unwrap(),
+        DebugStop::Status(RunStatus::Suspended)
+    );
+    let out = StepMode::Out(t.inspect().frames().next().unwrap().activation);
+    assert!(
+        matches!(t.drive_until(1,&StepMode::Into, |_| true),Ok(DebugStop::Breakpoint(loc)) if loc.func == child)
+    );
+    assert!(
+        matches!(t.drive_until(10,&out, |loc| loc.func==child),Ok(DebugStop::Step(loc)) if loc.func == leaf)
+    );
+    let before = t.work();
+    assert_eq!(
+        t.drive_until(2, &out, |_| false).unwrap(),
+        DebugStop::InactiveActivation
+    );
+    assert_eq!(t.work(), before);
+    assert!(
+        matches!(t.drive_until(5,&over, |_| false),Ok(DebugStop::Step(loc)) if loc.func == entry)
+    );
+    assert_eq!(
+        t.drive_until(5, &StepMode::Into, |_| true).unwrap(),
+        DebugStop::Status(RunStatus::Complete)
+    );
+    assert_eq!(t.work().instructions, 5);
+}
+
+#[test]
+fn debugger_waits_for_the_host_and_reports_traps_without_reexecuting() {
+    use execution_tape::vm::{DebugStop, StepMode};
+    let mut b = ProgramBuilder::new();
+    let f = b.declare_function(sig(&[], &[])).unwrap();
+    let host = b.host_sig_for(
+        "wait",
+        HostSig {
+            args: vec![],
+            rets: vec![],
+        },
+    );
+    let mut a = b.function_asm(f).unwrap();
+    a.host_call_sig_id(Reg::EFFECT, host, Reg::EFFECT, &[], &[])
+        .trap(9);
+    b.define_function(f, a).unwrap();
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let unit = vm.install(b.build_verified().unwrap()).unwrap();
+    let mut t = vm
+        .start(
+            FuncRef::new(unit, f),
+            &[],
+            TurnOptions::default().yield_host_calls(),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            t.drive_until(10, &StepMode::Continue, |_| panic!())
+                .unwrap(),
+            DebugStop::Status(RunStatus::AwaitingHost)
+        );
+        assert_eq!(t.work().instructions, 1);
+    }
+    t.pending_host_call()
+        .unwrap()
+        .complete(&mut [], Ok(0))
+        .unwrap();
+    assert!(matches!(
+        t.drive_until(10, &StepMode::Continue, |_| panic!())
+            .unwrap_err()
+            .trap,
+        Trap::TrapCode(9)
+    ));
+    assert_eq!(t.work().instructions, 2);
+}

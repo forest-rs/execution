@@ -57,6 +57,8 @@ use exec::Exec;
 use frames::Frames;
 mod host_call;
 mod inspection;
+mod stepping;
+pub use stepping::{DebugStop, StepMode};
 mod turn;
 use inspection::ExecutionControl;
 pub use inspection::{

@@ -643,7 +643,7 @@ impl<'a> ComputationInspection<'a> {
             ordinal: activation.ordinal,
         }
     }
-    fn index(&self, id: &ActivationId) -> Option<usize> {
+    pub(super) fn index(&self, id: &ActivationId) -> Option<usize> {
         if !self.active || self.control.owner != id.stack || !Arc::ptr_eq(self.vm, &id.vm) {
             return None;
         }
