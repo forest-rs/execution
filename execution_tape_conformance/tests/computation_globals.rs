@@ -353,3 +353,73 @@ fn recordings_replay_globals_without_the_host() {
         ReplayOutcome::Trapped(error) => panic!("replay trapped: {error:?}"),
     }
 }
+
+#[test]
+fn inspection_distinguishes_scope_lifetime_and_unset_slots() {
+    use execution_tape::{
+        value::UnitId,
+        vm::{GlobalValue, RunStatus, TurnOptions, TurnOutcome},
+    };
+    let g = globals();
+    let mut vm = Vm::new(Silent, Limits::default());
+    let unit = vm.install(g.program.clone()).unwrap();
+    let other = vm.install(g.program).unwrap();
+    let entry = FuncRef::new(unit, g.remember);
+    let args = [shape(7)];
+    let mut turn = vm.start(entry, &args, TurnOptions::default()).unwrap();
+    assert_eq!(turn.inspect().global(unit, 0), GlobalValue::Unset);
+    assert_eq!(
+        turn.inspect().global(unit, 2),
+        GlobalValue::OutOfRange { count: 2 }
+    );
+    assert_eq!(
+        turn.inspect().global(UnitId(u32::MAX), 0),
+        GlobalValue::UnknownUnit
+    );
+    assert_eq!(turn.drive(2).unwrap(), RunStatus::Suspended);
+    assert_eq!(turn.work().instructions, 2);
+    assert_eq!(turn.inspect().global(other, 0), GlobalValue::Unset);
+    let TurnOutcome::Saved(id) = turn.finish().unwrap() else {
+        panic!("expected save")
+    };
+    assert_eq!(
+        vm.inspect(id).unwrap().global(unit, 0),
+        GlobalValue::Set(&args[0])
+    );
+    let mut turn = vm.resume(id, TurnOptions::default()).unwrap();
+    assert_eq!(turn.inspect().global(unit, 0), GlobalValue::Set(&args[0]));
+    assert_eq!(turn.drive(512).unwrap(), RunStatus::Complete);
+    assert_eq!(turn.work().instructions, 1);
+    assert_eq!(turn.inspect().global(unit, 0), GlobalValue::Inactive);
+    drop(turn);
+    let turn = vm.start(entry, &args, TurnOptions::default()).unwrap();
+    assert_eq!(turn.inspect().global(unit, 0), GlobalValue::Unset);
+}
+
+#[test]
+fn a_trapping_instruction_counts_but_a_refused_one_does_not() {
+    for fuel in [0, 1] {
+        let g = globals();
+        let mut vm = Vm::new(
+            Silent,
+            Limits {
+                fuel,
+                ..Limits::default()
+            },
+        );
+        let unit = vm.install(g.program).unwrap();
+        let mut turn = vm
+            .start(
+                FuncRef::new(unit, g.recall),
+                &[],
+                execution_tape::vm::TurnOptions::default(),
+            )
+            .unwrap();
+        turn.drive(10).unwrap_err();
+        assert_eq!(turn.work().instructions, fuel);
+        assert_eq!(
+            turn.inspect().global(unit, 0),
+            execution_tape::vm::GlobalValue::Inactive
+        );
+    }
+}

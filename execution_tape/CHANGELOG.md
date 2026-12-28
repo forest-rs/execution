@@ -16,6 +16,9 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Inspect live and saved globals with `ComputationInspection::global`.
+  `ExecutionWork::instructions` counts guest instructions separately from fuel.
+  Include `instructions` in explicit work literals or use `..Default::default()`.
 - `tail_call_link` and `tail_call_link_guard` support constant-depth dispatch
   through relinkable functions, including guarded fallbacks.
 - `obj_field_at` and `obj_set_field_at` select a host object slot at runtime
