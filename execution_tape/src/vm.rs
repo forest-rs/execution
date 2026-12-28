@@ -60,8 +60,8 @@ mod inspection;
 mod turn;
 use inspection::ExecutionControl;
 pub use inspection::{
-    ActivationId, ComputationInspection, ObjectRoot, ObjectRootOrigin, PausedFrame, RegisterValue,
-    StackId,
+    ActivationId, ComputationInspection, GlobalValue, ObjectRoot, ObjectRootOrigin, PausedFrame,
+    RegisterValue, StackId,
 };
 mod observations;
 mod roots;
@@ -2022,6 +2022,10 @@ impl<H: Host> Vm<H> {
                 ));
             }
             budget.fuel -= 1;
+            if YIELD {
+                // Every admitted instruction spends at least one fuel, bounding this counter.
+                budget.instructions += 1;
+            }
 
             let (pc, instr_ix) = {
                 let f = &ctx.frames[frame_index];

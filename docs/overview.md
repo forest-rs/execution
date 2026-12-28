@@ -268,6 +268,15 @@ For a slot chosen at runtime, `obj.field_at` and `obj.set_field_at` read its num
 from a `U32` register. Both forms use the same host hooks and access keys.
 
 ### Computation globals
+
+At a pause, use `turn.inspect().global(unit, index)` or
+`vm.inspect(saved)?.global(unit, index)`. Match `GlobalValue::Set(value)` to read
+the current value. An unset slot, out-of-range index, unknown unit and terminal
+turn have distinct outcomes. Across a frame slice, subtract snapshots with
+`turn.work().checked_sub(before)` and read `instructions` for the exact number of
+admitted instructions. A host call can spend extra fuel and still count once.
+Take fresh snapshots after resuming a saved computation in a new turn.
+
 `global.set` keeps a scalar, host object or function reference in one of a unit's globals for the rest of a
 computation, and `global.has` and `global.get` read it back, so a guest computes something once
 per computation, such as a constant's value or an object the host made, and then reads it like

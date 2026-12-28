@@ -11,7 +11,11 @@ use super::DataWork;
 /// Checked arithmetic makes overflow and snapshots taken in the wrong order explicit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExecutionWork {
-    /// Debited instruction and host extra fuel.
+    /// Guest instructions admitted, including trapping instructions and yielded
+    /// calls, counted once. Excludes refused instructions, callback entry and
+    /// additional fuel charged by the host or decimal arithmetic.
+    pub instructions: u64,
+    /// Total debited fuel, including instructions and extra charges.
     pub fuel: u64,
     /// Admitted host instructions, including requests still waiting for completion.
     pub host_calls: u64,
@@ -26,6 +30,7 @@ impl ExecutionWork {
     #[must_use]
     pub fn checked_add(self, other: Self) -> Option<Self> {
         Some(Self {
+            instructions: self.instructions.checked_add(other.instructions)?,
             fuel: self.fuel.checked_add(other.fuel)?,
             host_calls: self.host_calls.checked_add(other.host_calls)?,
             contract: self.contract.checked_add(other.contract)?,
@@ -41,6 +46,7 @@ impl ExecutionWork {
     #[must_use]
     pub fn checked_sub(self, earlier: Self) -> Option<Self> {
         Some(Self {
+            instructions: self.instructions.checked_sub(earlier.instructions)?,
             fuel: self.fuel.checked_sub(earlier.fuel)?,
             host_calls: self.host_calls.checked_sub(earlier.host_calls)?,
             contract: self.contract.checked_sub(earlier.contract)?,
@@ -122,6 +128,9 @@ mod tests {
         assert_eq!(turn.drive(10).unwrap(), RunStatus::AwaitingHost);
         assert_eq!(turn.work().host_calls, 1);
         let before = turn.work();
+        assert_eq!(before.instructions, 1);
+        assert_eq!(turn.drive(10).unwrap(), RunStatus::AwaitingHost);
+        assert_eq!(turn.work(), before);
         let mut request = turn.pending_host_call().unwrap();
         let aggregate = request
             .context()
@@ -145,6 +154,7 @@ mod tests {
         assert_eq!(turn.drive(10).unwrap(), RunStatus::Complete);
         let work = turn.work();
         assert_eq!(work.fuel, 9);
+        assert_eq!(work.instructions, 2);
         assert_eq!(work.host_calls, 1);
         assert!(work.contract > 0);
         assert_eq!(work.data, staged.data);
@@ -186,6 +196,7 @@ mod tests {
             "fuel reports the actual debit, not the host's request"
         );
         assert_eq!(work.host_calls, 1);
+        assert_eq!(work.instructions, 1);
         assert_eq!(work.data, DataWork::default());
         assert!(turn.drive(10).is_err());
         assert_eq!(turn.work(), work);
@@ -194,6 +205,7 @@ mod tests {
     #[test]
     fn work_arithmetic_checks_every_dimension() {
         let unit = ExecutionWork {
+            instructions: 1,
             fuel: 1,
             host_calls: 1,
             contract: 1,
@@ -203,6 +215,10 @@ mod tests {
             },
         };
         let maxima: Vec<_> = [
+            ExecutionWork {
+                instructions: u64::MAX,
+                ..Default::default()
+            },
             ExecutionWork {
                 fuel: u64::MAX,
                 ..Default::default()

@@ -477,6 +477,24 @@ impl<'a> LiveRegisters<'a> {
     }
 }
 
+/// Result of inspecting a computation global with [`ComputationInspection::global`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GlobalValue<'a> {
+    /// The turn returned or trapped, so it has no live globals.
+    Inactive,
+    /// The requested unit is not installed in this VM.
+    UnknownUnit,
+    /// The index exceeds the verified extent of this unit's globals.
+    OutOfRange {
+        /// Exclusive upper bound on valid indices.
+        count: u32,
+    },
+    /// The slot exists but this computation has never written it.
+    Unset,
+    /// The last inline value stored in this computation and unit.
+    Set(&'a Value),
+}
+
 /// Borrowed live state plus lazily built register indexes.
 ///
 /// Only queried functions and locations allocate mapping data; the initialization facts behind
@@ -633,6 +651,28 @@ impl<'a> ComputationInspection<'a> {
             .frames
             .iter()
             .position(|frame| frame.ordinal == id.ordinal)
+    }
+
+    /// Reads a global without running the guest or allocating its storage.
+    ///
+    /// Use the unit of the relevant [`PausedFrame`]. Each installed unit has a
+    /// separate address space in each computation, shared by that computation's
+    /// frames across saves and resumptions. The extent is [`VerifiedProgram::global_count`].
+    #[must_use]
+    pub fn global(&self, unit: UnitId, index: u32) -> GlobalValue<'a> {
+        if !self.active {
+            return GlobalValue::Inactive;
+        }
+        let Some(installed) = self.units.get(unit) else {
+            return GlobalValue::UnknownUnit;
+        };
+        let count = installed.program.global_count();
+        if index >= count {
+            return GlobalValue::OutOfRange { count };
+        }
+        self.ctx
+            .global(unit, index)
+            .map_or(GlobalValue::Unset, GlobalValue::Set)
     }
 
     /// Visits active frames, innermost first, without constructing register indexes.

@@ -561,6 +561,7 @@ impl<H: Host> Turn<'_, H> {
     pub fn work(&self) -> ExecutionWork {
         ExecutionWork {
             fuel: self.limits.fuel - self.budget.fuel,
+            instructions: self.budget.instructions,
             host_calls: self.budget.host_calls,
             contract: self.budget.contract_scratch.work_used(),
             data: self.data_work(),

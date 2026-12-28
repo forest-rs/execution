@@ -9,6 +9,8 @@ use super::*;
 pub(super) struct Budget {
     /// Remaining instruction budget for the current run.
     pub(super) fuel: u64,
+    /// Guest instructions admitted during the current turn.
+    pub(super) instructions: u64,
     /// Frames retained by all stacks in this execution, including suspended parents.
     pub(super) frames: usize,
     /// How many frames this execution may hold: the smaller of its call-depth limit and what
@@ -51,6 +53,7 @@ impl Budget {
 
     pub(super) fn clear(&mut self) {
         self.fuel = 0;
+        self.instructions = 0;
         self.frames = 0;
         self.host_calls = 0;
         self.payload_work = 0;
