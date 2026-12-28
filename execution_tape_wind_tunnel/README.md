@@ -15,7 +15,7 @@ execution_tape_wind_tunnel`; use `--bench vm -- --list` to inspect individual ca
 cargo bench -p execution_tape_wind_tunnel --bench linear_memory -- --sample-size 20 --warm-up-time 1 --measurement-time 2
 ```
 
-Each invocation copies 256 big-endian 32-bit words between disjoint regions of
+Each `linear_memory` invocation copies 256 big-endian 32-bit words between disjoint regions of
 one host buffer at byte offsets 0 and 1. The benchmark verifies the destination
 against the original 1 KiB before timing. Throughput counts payload once.
 `byte_imports` assembles a word from four imported loads and issues four stores.
@@ -23,6 +23,21 @@ against the original 1 KiB before timing. Throughput counts payload once.
 checked word operations behind a RAM object, with the field number as byte address.
 The latter two validate the whole word before writing. Byte stores can partially
 succeed near a boundary. Only valid addresses are timed.
+
+`masked_blit` reads foreground, background and selection mask words, then
+writes a fourth plane. It measures 1 KiB of output and checks every byte
+against an independent scalar implementation before timing. Run just this
+group with
+
+```sh
+cargo bench -p execution_tape_wind_tunnel --bench linear_memory -- masked_blit --sample-size 30 --warm-up-time 2 --measurement-time 4
+```
+
+The 3:1 read/write mix comes from a [Wave profile](https://github.com/waywardmonkeys/tiny-languages/blob/d625be2/scripts/profile_wave.md).
+The kernel isolates fixed-width memory access. It does not reproduce Wave's
+address stream, mixed widths, graphics conversion or JavaScript host costs.
+A faster kernel alone cannot establish how much frame time a new instruction
+would save.
 
 Use the wide imports when a host-call boundary, explicit host fuel or yielded
 request matters. Indexed fields work well for a single access width per object.
