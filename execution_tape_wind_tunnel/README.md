@@ -9,6 +9,28 @@ aggregate operations, and byte/string boundaries. The `recording` benchmark
 measures capture/replay work separately. Run them with `cargo bench -p
 execution_tape_wind_tunnel`; use `--bench vm -- --list` to inspect individual cases.
 
+## Linear memory
+
+```sh
+cargo bench -p execution_tape_wind_tunnel --bench linear_memory -- --sample-size 20 --warm-up-time 1 --measurement-time 2
+```
+
+Each invocation copies 256 big-endian 32-bit words between disjoint regions of
+one host buffer at byte offsets 0 and 1. The benchmark verifies the destination
+against the original 1 KiB before timing. Throughput counts payload once.
+`byte_imports` assembles a word from four imported loads and issues four stores.
+`wide_imports` uses two range-checked imports. `indexed_fields` uses the same
+checked word operations behind a RAM object, with the field number as byte address.
+The latter two validate the whole word before writing. Byte stores can partially
+succeed near a boundary. Only valid addresses are timed.
+
+Use the wide imports when a host-call boundary, explicit host fuel or yielded
+request matters. Indexed fields work well for a single access width per object.
+Overlapping byte addresses alias, so an access sink needs host-side range tracking
+before treating different field keys as independent. Multiple widths, read-only
+regions, alignment rules and memory-mapped devices remain embedding decisions.
+Measure a representative application before adding dedicated memory instructions.
+
 ## Borrowed hosts
 
 `borrowed_host` compares three ways to run installed code for a host that borrows per-call
