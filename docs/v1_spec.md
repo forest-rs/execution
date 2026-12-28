@@ -1,6 +1,6 @@
 # `execution_tape` bytecode and execution specification
 
-This document describes wire format 0.6 and the execution contract of the Rust 0.2 API.
+This document describes wire format 0.7 and the execution contract of the development API.
 The filename is historical: it does not name a 1.0 format or promise durable interchange.
 Decoding requires an exact wire-version match; regenerate compiled programs when upgrading
 from an older format. The core remains `no_std + alloc`.
@@ -398,7 +398,7 @@ The serialized program is:
   - `len: ULEB128`
   - `payload[len]`
 
-The header must match version 0.6 exactly. Within that version, unknown section tags are skipped;
+The header must match version 0.7 exactly. Within that version, unknown section tags are skipped;
 this does not imply compatibility with future wire versions. Known sections are rejected if duplicated.
 
 ## Tracing (hooks)
@@ -534,7 +534,7 @@ Stores per-function metadata and references into blob sections:
   - `bytecode_index: ULEB128`
   - `span_table_index: ULEB128`
 
-The current wire version is 0.6. Older versions are rejected; rebuild serialized programs
+The current wire version is 0.7. Older versions are rejected; rebuild serialized programs
 from their producer. Each declaration is authoritative for the register's entire function lifetime.
 Every instruction definition and operand must match, including inactive instructions and unused
 results. A declaration does not initialize a register or supply a projection's aggregate shape proof.
@@ -1093,6 +1093,11 @@ NaN `a` gives a NaN). They are exact and do not use `libm`.
     so a proof covers whichever function the call enters, and changing the guard or target needs
     no reverification.
   - Threads `eff` like `call`. Fuel cost: one instruction.
+- `tail_call_link link_id, r_eff_in, args...` and
+  `tail_call_link_guard link_id, r_eff_in, keys..., args...` resolve the calling
+  unit's links as above. Both inherit the return destination and require the same
+  result contracts as `tail_call`. A guard miss replaces the frame with the
+  fallback, including the link index and keys before the explicit arguments.
 - `closure_new r_dst, r_func, r_env`
   - Builds a `Closure` pairing the `Func` in `r_func` with a captured environment aggregate in `r_env`.
     The target must accept an aggregate environment first; construction checks that concrete
@@ -1315,8 +1320,12 @@ guest reads and stores without a host call. A field holds an inline value
     query (`ObjectAnswer::FieldSet`). Replay checks that the guest stores the same value into
     the same field, and answers it without the host. Since host code ran, recordings treat it
     as they treat a host call when deciding which object bytes to record again.
-- No host call happens, for either: no symbol, signature, host-call count or request, even in a
-  turn that yields host calls. Each instruction costs one unit of fuel. An attached access
+- `obj.field_at r_dst, r_obj, r_index` and `obj.set_field_at r_obj, r_index, r_src`
+  have the same behavior as the immediate forms. The verifier requires an initialized
+  `U32` index. The VM reads it before writing any destination and passes all 32 bits
+  to the host. Traps, observations, replay and access keys use that field number.
+- Field instructions use no host symbol or signature, count no host calls and issue no
+  requests even in a turn that yields host calls. Each costs one unit of fuel. An attached access
   sink receives a read for each field lookup and a write for each accepted store, keyed by
   host type, handle and field number. A later trap does not undo the write. A refused store
   reports no write. Hosts with aliases or other side effects must account for those separately.
@@ -1479,6 +1488,8 @@ Host object bytes and UTF-8 decoding (`0xFC 0x20`; see
 - `0xFC 0x26 global.set index, src`
 - `0xFC 0x27 obj.field dst, obj, field` (see [Host object fields](#host-object-fields))
 - `0xFC 0x28 obj.set_field obj, field, src`
+- `0xFC 0x29 obj.field_at dst, obj, index`
+- `0xFC 0x2A obj.set_field_at obj, index, src`
 
 Under the `0xFD` prefix, the 32-bit numerics in aligned family blocks (operands in encoding
 order; `const.i32` takes an SLEB128 `i32`, `const.u32` a ULEB128 `u32` and `const.f32` its bits
@@ -1650,6 +1661,8 @@ Checked conversions (`0xE0..`; `dst` and the `bool` flag are both written, see
   single byte: a dynamic language's sends are as frequent as calls)
 - `0x58 tail_call func_id, eff_in, argc, args...`
 - `0x59 tail_call_indirect call_sig_id, callee, eff_in, argc, args...`
+- `0x5A tail_call_link link_id, eff_in, argc, args...`
+- `0x5B tail_call_link_guard link_id, eff_in, keyc, keys..., argc, args...`
 
 ### Aggregates
 Construction (all allocate):
@@ -1733,8 +1746,8 @@ The embedder may also answer `Host::object_key(obj)` for `obj.key`,
 no context, effects or fuel of their own. `BoundHost::with_object_key`,
 `BoundHost::with_object_conversion` and `BoundHost::with_object_bytes` supply them for a bound
 host. `Host::object_field` and `Host::set_object_field` likewise read and store an object's
-fields for `obj.field` and `obj.set_field`, outside any host call; a store is the host's own
-effect (`BoundHost::with_object_fields` for a bound host).
+fields for `obj.field`, `obj.set_field` and their register-indexed forms outside any host call.
+The host owns the effect of a store (`BoundHost::with_object_fields` for a bound host).
 
 The embedder owns:
 - `Obj` handle creation/lifetimes

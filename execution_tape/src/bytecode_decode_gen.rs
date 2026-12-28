@@ -625,6 +625,28 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
                 args,
             }
         },
+        Opcode::TailCallLink => {
+            let link = crate::codec_primitives::read_u32_uleb(r)?;
+            let eff_in = crate::codec_primitives::read_reg(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            Instr::TailCallLink {
+                link,
+                eff_in,
+                args,
+            }
+        },
+        Opcode::TailCallLinkGuard => {
+            let link = crate::codec_primitives::read_u32_uleb(r)?;
+            let eff_in = crate::codec_primitives::read_reg(r)?;
+            let keys = crate::codec_primitives::read_u32_list(r)?;
+            let args = crate::codec_primitives::read_u32_list(r)?;
+            Instr::TailCallLinkGuard {
+                link,
+                eff_in,
+                keys,
+                args,
+            }
+        },
         Opcode::TupleNew => {
             let dst = crate::codec_primitives::read_reg(r)?;
             let values = crate::codec_primitives::read_u32_list(r)?;
@@ -1618,6 +1640,26 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
             Instr::ObjSetField {
                 obj,
                 field,
+                src,
+            }
+        },
+        Opcode::ObjFieldAt => {
+            let dst = crate::codec_primitives::read_reg(r)?;
+            let obj = crate::codec_primitives::read_reg(r)?;
+            let index = crate::codec_primitives::read_reg(r)?;
+            Instr::ObjFieldAt {
+                dst,
+                obj,
+                index,
+            }
+        },
+        Opcode::ObjSetFieldAt => {
+            let obj = crate::codec_primitives::read_reg(r)?;
+            let index = crate::codec_primitives::read_reg(r)?;
+            let src = crate::codec_primitives::read_reg(r)?;
+            Instr::ObjSetFieldAt {
+                obj,
+                index,
                 src,
             }
         },

@@ -691,7 +691,7 @@ fn malformed_unused_decimal_ranges_are_rejected_before_preparation() {
 #[test]
 fn previous_wire_version_is_rejected_explicitly() {
     let mut bytes = ProgramBuilder::new().build().encode();
-    for minor in [4_u16, 5] {
+    for minor in [4_u16, 5, 6] {
         bytes[10..12].copy_from_slice(&minor.to_le_bytes());
         assert!(
             matches!(

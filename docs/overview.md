@@ -1,6 +1,6 @@
 # `execution_tape` — execution design
 
-This document describes the Rust 0.2 API and wire format 0.6. See the
+This document describes the development API and wire format 0.7. See the
 [bytecode and execution specification](v1_spec.md) for encoding details; its filename is historical.
 Rust package versions and wire versions are independent. Decoding requires an exact wire-version
 match, so compiled programs must be regenerated when the wire format changes.
@@ -231,6 +231,11 @@ with live replacement can call a statically selected method directly, at roughly
 every unit's current targets. Relinking keeps no history, so it never grows the VM; a recording
 snapshots the targets at entry and replay restores them.
 
+Use `Asm::tail_call_link` in tail position when the result contracts match exactly.
+`Asm::tail_call_link_guard` does the same for a guarded link. A hit or miss replaces
+the current frame, so a loop through a generic function can run at constant call depth.
+Keep an ordinary call when a handler or cleanup in the caller must remain active.
+
 ### Object keys
 A host object stays opaque, but its host can give it a *key*: a `u64` such as its class, which
 `obj.key` reads through `Host::object_key` with no host call, request or marshalling, for about
@@ -259,6 +264,8 @@ object or a function reference. A store is the host's own, so a host that logs s
 them does so here too. Recordings keep each read and store, so replay needs no host.
 An attached access sink receives each lookup and successful store under the object's host
 type, handle and field number. Host calls touching the same field should use the same key.
+For a slot chosen at runtime, `obj.field_at` and `obj.set_field_at` read its number
+from a `U32` register. Both forms use the same host hooks and access keys.
 
 ### Computation globals
 `global.set` keeps a scalar, host object or function reference in one of a unit's globals for the rest of a

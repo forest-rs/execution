@@ -304,10 +304,144 @@ fn the_verifier_requires_an_object_and_an_inline_value() {
 }
 
 #[test]
+fn replay_preserves_the_object_and_field_of_a_missing_read() {
+    let f = fields();
+    let mut vm = Vm::new(Points::with(2), Limits::default());
+    let unit = vm.install(f.program.clone()).unwrap();
+    let mut recorder = Recorder::new(f.program, RecordLimits::default());
+    vm.run(
+        FuncRef::new(unit, f.field_two),
+        &[point(1)],
+        recorder.mask(),
+        Some(&mut recorder),
+    )
+    .unwrap_err();
+    let recording = recorder.finish();
+    let ReplayOutcome::Trapped(error) = recording.replay().unwrap() else {
+        panic!("missing field")
+    };
+    assert!(
+        matches!(error.trap, Trap::NoObjectField { object, field: 2 } if Value::Obj(object) == point(1))
+    );
+}
+
+#[test]
+fn indexed_fields_use_the_original_register_value_and_replay_the_resolved_slot() {
+    let mut b = ProgramBuilder::new();
+    let entry = b
+        .declare_function(FunctionSig {
+            arg_types: vec![ValueType::Obj(POINTS), ValueType::U32, ValueType::U32],
+            ret_types: vec![ValueType::U32],
+        })
+        .unwrap();
+    let mut body = b.function_asm(entry).unwrap();
+    body.obj_set_field_at(Reg(1), Reg(2), Reg(3))
+        .obj_field_at(Reg(2), Reg(1), Reg(2))
+        .ret(Reg::EFFECT, &[Reg(2)]);
+    b.define_function(entry, body).unwrap();
+    let decoded = Program::decode(&b.build().encode()).unwrap();
+    let program = Arc::new(
+        execution_tape::verifier::verify_program_owned(decoded, &VerifyConfig::default()).unwrap(),
+    );
+    let mut vm = Vm::new(
+        Points::with(1),
+        Limits {
+            max_host_calls: 0,
+            ..Limits::default()
+        },
+    );
+    let unit = vm.install(program.clone()).unwrap();
+    for field in [1, 0, u32::MAX] {
+        let mut recorder = Recorder::new(program.clone(), RecordLimits::default());
+        let result = vm.run(
+            FuncRef::new(unit, entry),
+            &[point(0), Value::U32(field), Value::U32(42)],
+            recorder.mask(),
+            Some(&mut recorder),
+        );
+        let recording = recorder.finish();
+        let queries = recording.object_queries();
+        assert_eq!(
+            queries[0].answer,
+            ObjectAnswer::FieldSet {
+                field,
+                value: 0,
+                accepted: field == 1
+            }
+        );
+        if field == 1 {
+            assert_eq!(result.unwrap(), [Value::U32(42)]);
+            assert_eq!(
+                queries[1].answer,
+                ObjectAnswer::Field {
+                    field,
+                    value: Some(1)
+                }
+            );
+            let ReplayOutcome::Returned(values) = recording.replay().unwrap() else {
+                panic!("expected return")
+            };
+            assert_eq!(values.values(), &[Value::U32(42)]);
+        } else {
+            assert_eq!(queries.len(), 1);
+            let trap = result.unwrap_err().trap;
+            assert!(matches!(trap, Trap::NoObjectField { field: f, .. } if f == field));
+            let ReplayOutcome::Trapped(error) = recording.replay().unwrap() else {
+                panic!("expected refusal")
+            };
+            assert!(matches!(error.trap, Trap::NoObjectField { field: f, .. } if f == field));
+        }
+    }
+    assert_eq!(vm.host().stores, 3);
+}
+
+#[test]
+fn both_indexed_field_instructions_require_initialized_u32_indices() {
+    for store in [false, true] {
+        for initialized in [false, true] {
+            let mut b = ProgramBuilder::new();
+            let entry = b
+                .declare_function(FunctionSig {
+                    arg_types: vec![ValueType::Obj(POINTS), ValueType::I64],
+                    ret_types: vec![],
+                })
+                .unwrap();
+            let mut body = b.function_asm(entry).unwrap();
+            let index = if initialized {
+                Reg(2)
+            } else {
+                body.alloc_register(ValueType::U32)
+            };
+            if store {
+                body.obj_set_field_at(Reg(1), index, Reg(2));
+            } else {
+                body.obj_field_at(Reg(2), Reg(1), index);
+            }
+            body.ret(Reg::EFFECT, &[]);
+            b.define_function(entry, body).unwrap();
+            let error = verify_program(&b.build(), &VerifyConfig::default()).unwrap_err();
+            if initialized {
+                assert!(
+                    matches!(error, VerifyError::RegisterTypeMismatch { reg, .. } if reg == index),
+                    "{error:?}"
+                );
+            } else {
+                assert!(
+                    matches!(error, VerifyError::UninitializedRead { reg, .. } if reg == index),
+                    "{error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn field_opcodes_are_prefixed_with_a_disassembly() {
     for (opcode, code, mnemonic) in [
         (Opcode::ObjField, 0xFC27, "obj.field"),
         (Opcode::ObjSetField, 0xFC28, "obj.set_field"),
+        (Opcode::ObjFieldAt, 0xFC29, "obj.field_at"),
+        (Opcode::ObjSetFieldAt, 0xFC2A, "obj.set_field_at"),
     ] {
         assert_eq!(opcode.prefix(), Some(OpcodePrefix::Extended));
         assert_eq!(opcode.code(), code);
@@ -517,9 +651,11 @@ fn field_accesses_survive_a_later_trap_and_exclude_refused_stores() {
         .unwrap();
     let mut body = builder.function_asm(entry).unwrap();
     let n = body.alloc_register(ValueType::I64);
-    body.obj_field(n, Reg(1), 0)
+    let index = body.alloc_register(ValueType::U32);
+    body.const_u32(index, 0)
+        .obj_field_at(n, Reg(1), index)
         .obj_set_field(Reg(1), 1, Reg(1))
-        .obj_set_field(Reg(1), 0, Reg(1))
+        .obj_set_field_at(Reg(1), index, Reg(1))
         .ret(Reg::EFFECT, &[]);
     builder.define_function(entry, body).unwrap();
 

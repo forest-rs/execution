@@ -1894,6 +1894,77 @@
       ]
     },
     {
+      "name": "TailCallLink",
+      "mnemonic": "tail_call.link",
+      "byte": "0x5A",
+      "terminator": true,
+      "flags": [
+        "call_like"
+      ],
+      "doc": "Replace the current activation with the current target of a link.",
+      "operands": [
+        {
+          "kind": "imm_u32",
+          "role": "imm",
+          "encoding": "u32_uleb",
+          "field": "link"
+        },
+        {
+          "kind": "reg",
+          "role": "eff_in",
+          "encoding": "reg_u32_uleb",
+          "field": "eff_in",
+          "access": "read"
+        },
+        {
+          "kind": "reg_list",
+          "role": "args",
+          "encoding": "reg_list_u32_uleb_count_then_regs",
+          "field": "args",
+          "access": "read"
+        }
+      ]
+    },
+    {
+      "name": "TailCallLinkGuard",
+      "mnemonic": "tail_call.link.guard",
+      "byte": "0x5B",
+      "terminator": true,
+      "flags": [
+        "call_like"
+      ],
+      "doc": "Replace the current activation with a guarded target or its fallback.",
+      "operands": [
+        {
+          "kind": "imm_u32",
+          "role": "imm",
+          "encoding": "u32_uleb",
+          "field": "link"
+        },
+        {
+          "kind": "reg",
+          "role": "eff_in",
+          "encoding": "reg_u32_uleb",
+          "field": "eff_in",
+          "access": "read"
+        },
+        {
+          "kind": "reg_list",
+          "role": "args",
+          "encoding": "reg_list_u32_uleb_count_then_regs",
+          "field": "keys",
+          "access": "read"
+        },
+        {
+          "kind": "reg_list",
+          "role": "args",
+          "encoding": "reg_list_u32_uleb_count_then_regs",
+          "field": "args",
+          "access": "read"
+        }
+      ]
+    },
+    {
       "name": "ClosureNew",
       "mnemonic": "closure.new",
       "byte": "0x55",
@@ -4987,6 +5058,70 @@
           "role": "index",
           "encoding": "u32_uleb",
           "field": "field"
+        },
+        {
+          "kind": "reg",
+          "role": "src",
+          "encoding": "reg_u32_uleb",
+          "field": "src",
+          "access": "read"
+        }
+      ]
+    },
+    {
+      "name": "ObjFieldAt",
+      "mnemonic": "obj.field_at",
+      "prefix": "0xFC",
+      "byte": "0x29",
+      "terminator": false,
+      "flags": [],
+      "doc": "Read an inline object field selected by a u32 register.",
+      "operands": [
+        {
+          "kind": "reg",
+          "role": "dst",
+          "encoding": "reg_u32_uleb",
+          "field": "dst",
+          "access": "write"
+        },
+        {
+          "kind": "reg",
+          "role": "src",
+          "encoding": "reg_u32_uleb",
+          "field": "obj",
+          "access": "read"
+        },
+        {
+          "kind": "reg",
+          "role": "index",
+          "encoding": "reg_u32_uleb",
+          "field": "index",
+          "access": "read"
+        }
+      ]
+    },
+    {
+      "name": "ObjSetFieldAt",
+      "mnemonic": "obj.set_field_at",
+      "prefix": "0xFC",
+      "byte": "0x2A",
+      "terminator": false,
+      "flags": [],
+      "doc": "Store an inline value in the object field selected by a u32 register.",
+      "operands": [
+        {
+          "kind": "reg",
+          "role": "src",
+          "encoding": "reg_u32_uleb",
+          "field": "obj",
+          "access": "read"
+        },
+        {
+          "kind": "reg",
+          "role": "index",
+          "encoding": "reg_u32_uleb",
+          "field": "index",
+          "access": "read"
         },
         {
           "kind": "reg",

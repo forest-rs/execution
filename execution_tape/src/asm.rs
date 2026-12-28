@@ -2473,6 +2473,28 @@ impl Asm {
         self
     }
 
+    /// Reads an inline object field as in [`Self::obj_field`], taking the field
+    /// number from the `U32` register `index`. The index is read before writing
+    /// `dst`, so a `U32` destination may reuse that register.
+    pub fn obj_field_at(&mut self, dst: Reg, obj: Reg, index: Reg) -> &mut Self {
+        self.opcode(Opcode::ObjFieldAt);
+        self.reg(dst);
+        self.reg(obj);
+        self.reg(index);
+        self
+    }
+
+    /// Stores an inline object field as in [`Self::obj_set_field`], taking the
+    /// field number from the `U32` register `index`. The host decides which
+    /// indices it accepts and receives the full field number.
+    pub fn obj_set_field_at(&mut self, obj: Reg, index: Reg, src: Reg) -> &mut Self {
+        self.opcode(Opcode::ObjSetFieldAt);
+        self.reg(obj);
+        self.reg(index);
+        self.reg(src);
+        self
+    }
+
     /// Encodes `const.i32 dst, imm_sleb`.
     pub fn const_i32(&mut self, dst: Reg, imm: i32) -> &mut Self {
         self.opcode(Opcode::ConstI32);
@@ -3944,6 +3966,37 @@ impl Asm {
         self.uleb(call_sig.0);
         self.reg(callee);
         self.reg(eff_in);
+        self.reg_list(args);
+        self
+    }
+
+    /// Tail-calls the current target of an unguarded link.
+    ///
+    /// Resolution follows [`Self::call_link`]. The link's result contracts must
+    /// match the current function's exactly. The target inherits its caller.
+    pub fn tail_call_link(&mut self, link: LinkId, eff_in: Reg, args: &[Reg]) -> &mut Self {
+        self.opcode(Opcode::TailCallLink);
+        self.uleb(link.0);
+        self.reg(eff_in);
+        self.reg_list(args);
+        self
+    }
+
+    /// Tail-calls a guarded link's target or fallback.
+    ///
+    /// Keys and fallback arguments follow [`Self::call_link_guard`]. Both paths
+    /// replace the current frame and require the current function's result contracts.
+    pub fn tail_call_link_guard(
+        &mut self,
+        link: LinkId,
+        eff_in: Reg,
+        keys: &[Reg],
+        args: &[Reg],
+    ) -> &mut Self {
+        self.opcode(Opcode::TailCallLinkGuard);
+        self.uleb(link.0);
+        self.reg(eff_in);
+        self.reg_list(keys);
         self.reg_list(args);
         self
     }

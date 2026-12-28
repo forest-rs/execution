@@ -14,6 +14,23 @@ Changes for Execution Tape [0.2.0](#020-2026-12-24), dated 2026-12-24, are docum
 
 This release has an [MSRV][] of 1.88.
 
+### Added
+
+- `tail_call_link` and `tail_call_link_guard` support constant-depth dispatch
+  through relinkable functions, including guarded fallbacks.
+- `obj_field_at` and `obj_set_field_at` select a host object slot at runtime
+  with a `U32` register. Exhaustive `Opcode` matches need the four new variants.
+
+### Fixed
+
+- Guarded calls with no keys now reject unguarded links before execution.
+- Replay recognizes matching traps for missing object fields and refused stores.
+
+### Changed
+
+- The tape wire format advances from 0.6 to 0.7. Rebuild serialized programs
+  and matching source maps together. Readers require an exact version match.
+
 ## [0.2.0][] (2026-12-24)
 
 This release has an [MSRV][] of 1.88.

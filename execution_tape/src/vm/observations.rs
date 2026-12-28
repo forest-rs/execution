@@ -71,6 +71,8 @@ pub(super) fn emit(
             Instr::Call { .. }
                 | Instr::TailCall { .. }
                 | Instr::TailCallIndirect { .. }
+                | Instr::TailCallLink { .. }
+                | Instr::TailCallLinkGuard { .. }
                 | Instr::CallIndirect { .. }
                 | Instr::CallLink { .. }
                 | Instr::CallLinkGuard { .. }

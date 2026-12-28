@@ -369,6 +369,10 @@ pub(crate) enum Instr {
     ObjField { dst: u32, obj: u32, field: u32 },
     /// `host.set_object_field(obj, field, src)` (a scalar or `Obj`).
     ObjSetField { obj: u32, field: u32, src: u32 },
+    /// Read an object field by register index.
+    ObjFieldAt { dst: u32, obj: u32, index: u32 },
+    /// Store an object field by register index.
+    ObjSetFieldAt { obj: u32, index: u32, src: u32 },
     /// `dst = i32`.
     ConstI32 { dst: u32, imm: i32 },
     /// `dst = u32`.
@@ -738,6 +742,20 @@ pub(crate) enum Instr {
         call_sig: u32,
         callee: u32,
         eff_in: u32,
+        args: Vec<u32>,
+    },
+
+    /// Linked call inheriting the current return destination.
+    TailCallLink {
+        link: u32,
+        eff_in: u32,
+        args: Vec<u32>,
+    },
+    /// Guarded linked call inheriting the current return destination on either path.
+    TailCallLinkGuard {
+        link: u32,
+        eff_in: u32,
+        keys: Vec<u32>,
         args: Vec<u32>,
     },
 

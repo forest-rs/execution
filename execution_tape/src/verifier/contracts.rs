@@ -1079,7 +1079,10 @@ fn validate(
                     })?;
             }
         }
-        Instr::CallLink { link, args, .. } | Instr::CallLinkGuard { link, args, .. } => {
+        Instr::CallLink { link, args, .. }
+        | Instr::CallLinkGuard { link, args, .. }
+        | Instr::TailCallLink { link, args, .. }
+        | Instr::TailCallLinkGuard { link, args, .. } => {
             // Any target the link can name takes exactly these argument contracts, and so does
             // a guarded link's fallback, after its link index and keys.
             let call_sig = arena

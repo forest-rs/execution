@@ -2270,6 +2270,16 @@ fn same_trap(a: &TrapInfo, b: &TrapInfo) -> bool {
             },
         ) => al == bl && au == bu && ar == br,
         (Trap::AggError(a), Trap::AggError(b)) => a == b,
+        (
+            Trap::NoObjectField {
+                object: a,
+                field: af,
+            },
+            Trap::NoObjectField {
+                object: b,
+                field: bf,
+            },
+        ) => a == b && af == bf,
         (Trap::NoObjectKey { object: a }, Trap::NoObjectKey { object: b })
         | (Trap::NoObjectBytes { object: a }, Trap::NoObjectBytes { object: b }) => a == b,
         (

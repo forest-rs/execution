@@ -508,7 +508,12 @@ fn the_verifier_checks_guards_and_their_fallbacks() {
         })
     );
     let out = a.alloc_register(I64);
-    let cases: [(LinkId, &[Reg], usize, usize); 3] = [
+    assert!(matches!(
+        b.emit_guarded_call::<1>(&mut a, plain, &[], &[Reg(1)]),
+        Err(CallBuildError::GuardKeys { link: None, .. })
+    ));
+    let cases: [(LinkId, &[Reg], usize, usize); 4] = [
+        (plain, &[], 0, 0),
         (plain, &[key], 0, 1),
         (guarded, &[], 1, 0),
         (guarded, &[key, key], 1, 2),
@@ -700,6 +705,86 @@ fn a_guard_changed_while_the_computation_is_saved_replays() {
             ));
         }
     }
+}
+
+#[test]
+fn linked_tail_calls_replace_the_root_on_hits_and_misses() {
+    use ValueType::U64;
+    let mut b = ProgramBuilder::new();
+    let sig = FunctionSig {
+        arg_types: vec![U64, U64],
+        ret_types: vec![U64, U64],
+    };
+    let identity = b.declare_function(sig.clone()).unwrap();
+    let mut a = b.function_asm(identity).unwrap();
+    a.ret(Reg::EFFECT, &[Reg(1), Reg(2)]);
+    b.define_function(identity, a).unwrap();
+
+    // The fallback returns the link index and the second key.
+    let miss = b
+        .declare_function(FunctionSig {
+            arg_types: vec![U64; 5],
+            ret_types: vec![U64; 2],
+        })
+        .unwrap();
+    let mut a = b.function_asm(miss).unwrap();
+    a.ret(Reg::EFFECT, &[Reg(1), Reg(3)]);
+    b.define_function(miss, a).unwrap();
+
+    let plain = b.declare_link("entry", identity).unwrap();
+    let guarded = b
+        .declare_guarded_link("dispatch", identity, 2, miss)
+        .unwrap();
+    let entry = b.declare_function(sig.clone()).unwrap();
+    let mut a = b.function_asm(entry).unwrap();
+    a.tail_call_link(plain, Reg::EFFECT, &[Reg(2), Reg(1)]);
+    b.define_function(entry, a).unwrap();
+    let dispatch = b.declare_function(sig).unwrap();
+    let mut a = b.function_asm(dispatch).unwrap();
+    a.tail_call_link_guard(guarded, Reg::EFFECT, &[Reg(1), Reg(2)], &[Reg(2), Reg(1)]);
+    b.define_function(dispatch, a).unwrap();
+
+    let program = Program::decode(&b.build().encode()).unwrap();
+    let disasm = execution_tape::disasm::disassemble_function(&program, dispatch).unwrap();
+    let instr = disasm.instrs().next().unwrap().to_string();
+    assert!(
+        instr.contains("tail_call.link.guard") && instr.contains("keys=[r1, r2]"),
+        "{instr}"
+    );
+    let verified = Arc::new(
+        execution_tape::verifier::verify_program_owned(program, &VerifyConfig::default()).unwrap(),
+    );
+    let mut vm = Vm::new(
+        Shapes,
+        Limits {
+            max_call_depth: 1,
+            ..Limits::default()
+        },
+    );
+    let first = vm.install(verified.clone()).unwrap();
+    let second = vm.install(verified).unwrap();
+    vm.relink(first, plain, FuncRef::new(second, dispatch))
+        .unwrap();
+    let run = |vm: &mut Vm<Shapes>| {
+        vm.run(
+            FuncRef::new(first, entry),
+            &[Value::U64(7), Value::U64(9)],
+            TraceMask::NONE,
+            None,
+        )
+        .unwrap()
+    };
+    assert_eq!(run(&mut vm), [Value::U64(1), Value::U64(7)]);
+    assert_eq!(vm.units().guarded_link(second, guarded).unwrap().misses, 1);
+    vm.relink_guarded(
+        second,
+        guarded,
+        LinkGuard::Keys(GuardKeys::new(&[9, 7]).unwrap()),
+        FuncRef::new(first, identity),
+    )
+    .unwrap();
+    assert_eq!(run(&mut vm), [Value::U64(7), Value::U64(9)]);
+    assert_eq!(vm.units().guarded_link(second, guarded).unwrap().misses, 1);
 }
 
 #[test]
