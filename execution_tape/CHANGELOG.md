@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- `Turn::drive_until` supports bounded breakpoint checks and activation-aware
+  stepping with structured stop reasons.
 - Inspect live and saved globals with `ComputationInspection::global`.
   `ExecutionWork::instructions` counts guest instructions separately from fuel.
   Include `instructions` in explicit work literals or use `..Default::default()`.
