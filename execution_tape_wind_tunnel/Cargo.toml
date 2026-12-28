@@ -121,3 +121,7 @@ harness = false
 [[bench]]
 name = "procedural"
 harness = false
+
+[[bench]]
+name = "linear_memory"
+harness = false
