@@ -195,5 +195,100 @@ fn linear_memory(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, linear_memory);
+// One output word combines three disjoint input planes. The host ABI
+// changes between runs, but the pixel operations and loop are identical.
+fn masked_program(fields: bool) -> VerifiedProgram {
+    use ValueType::{Bool, U32};
+    let mut b = ProgramBuilder::new();
+    let load = b.host_sig_for(
+        "get32",
+        HostSig {
+            args: vec![U32],
+            rets: vec![U32],
+        },
+    );
+    let store = b.host_sig_for(
+        "put32",
+        HostSig {
+            args: vec![U32, U32],
+            rets: vec![],
+        },
+    );
+    let f = b
+        .declare_function(FunctionSig {
+            arg_types: vec![ValueType::Obj(RAM.host_type), U32],
+            ret_types: vec![],
+        })
+        .unwrap();
+    let mut a = b.function_asm(f).unwrap();
+    let (ram, src) = (Reg(1), Reg(2));
+    let [stride, addr, end, fg, bg, mask, four] = [(); 7].map(|_| a.alloc_register(U32));
+    let more = a.alloc_register(Bool);
+    let (head, done) = (a.label(), a.label());
+    a.const_u32(stride, LEN)
+        .u32_add(end, src, stride)
+        .const_u32(four, 4)
+        .jmp(head);
+    a.place(head).unwrap();
+    a.mov(addr, src);
+    for dst in [fg, bg, mask] {
+        if fields {
+            a.obj_field_at(dst, ram, addr);
+        } else {
+            a.host_call_sig_id(Reg::EFFECT, load, Reg::EFFECT, &[addr], &[dst]);
+        }
+        a.u32_add(addr, addr, stride);
+    }
+    // Select foreground where mask bits are set, background elsewhere.
+    a.u32_xor(fg, fg, bg)
+        .u32_and(fg, fg, mask)
+        .u32_xor(fg, fg, bg);
+    if fields {
+        a.obj_set_field_at(ram, addr, fg);
+    } else {
+        a.host_call_sig_id(Reg::EFFECT, store, Reg::EFFECT, &[addr, fg], &[]);
+    }
+    a.u32_add(src, src, four)
+        .u32_lt(more, src, end)
+        .br(more, head, done);
+    a.place(done).unwrap();
+    a.ret(Reg::EFFECT, &[]);
+    b.define_function(f, a).unwrap();
+    b.build_verified().unwrap()
+}
+
+fn masked_blit(c: &mut Criterion) {
+    let mut group = c.benchmark_group("masked_blit");
+    group.throughput(Throughput::Bytes(LEN.into()));
+    for (name, fields) in [("wide_imports", false), ("indexed_fields", true)] {
+        let n = LEN as usize;
+        let mut ram = Memory(vec![0; 4 * n]);
+        let mut expected = Vec::with_capacity(n);
+        for i in 0..n {
+            let (fg, bg, mask) = ((i * 31 + 5) as u8, (i * 17 + 9) as u8, (i * 7 + 2) as u8);
+            ram.0[i] = fg;
+            ram.0[n + i] = bg;
+            ram.0[2 * n + i] = mask;
+            expected.push((fg & mask) | (bg & !mask));
+        }
+        let mut vm = Vm::new(ram, Limits::default());
+        let unit = vm.install(masked_program(fields)).unwrap();
+        let f = FuncRef::new(unit, FuncId(0));
+        let args = [Value::Obj(RAM), Value::U32(0)];
+        let mut out = Vec::new();
+        vm.run_into(f, &args, &mut out, TraceMask::NONE, None, None)
+            .unwrap();
+        assert_eq!(&vm.host().0[3 * n..], expected);
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                vm.run_into(f, black_box(&args), &mut out, TraceMask::NONE, None, None)
+                    .unwrap();
+                black_box(&vm.host().0);
+            })
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, linear_memory, masked_blit);
 criterion_main!(benches);
