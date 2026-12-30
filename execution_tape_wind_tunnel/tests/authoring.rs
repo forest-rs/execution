@@ -75,7 +75,7 @@ fn lowered_callers_preserve_closure_contracts_and_source_metadata() {
                 .function_spans(&source.functions[function as usize])
                 .unwrap();
             assert_eq!(spans.len(), 1);
-            assert_eq!(spans[0].span_id.get(), u64::from(function) + 1);
+            assert_eq!(spans[0].span_id.unwrap().get(), u64::from(function) + 1);
             let unit = vm.install(program.clone()).unwrap();
             assert_eq!(
                 vm.run(

@@ -1964,7 +1964,7 @@ fn build_span_by_instr_ix(
                 break;
             }
             span_pc = next_pc;
-            cur_span = Some(s.span_id);
+            cur_span = s.span_id;
             span_ix += 1;
         }
         if !matches!(di.instr, Instr::Block { .. }) {
@@ -6022,7 +6022,7 @@ mod tests {
                 bytecode: vec![Opcode::ConstUnit as u8, 0x01, Opcode::Ret as u8, 0x00, 0x00],
                 spans: vec![SpanEntry {
                     pc_delta: 0,
-                    span_id: sid(1),
+                    span_id: Some(sid(1)),
                 }],
             }],
         );
@@ -6778,7 +6778,7 @@ mod tests {
                 bytecode: vec![0, 1, 2],
                 spans: vec![SpanEntry {
                     pc_delta: 999,
-                    span_id: sid(1),
+                    span_id: Some(sid(1)),
                 }],
             }],
         );

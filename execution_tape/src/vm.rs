@@ -6212,7 +6212,7 @@ impl Registers {
             if cur_pc > u64::from(pc) {
                 break;
             }
-            out = Some(s.span_id.get());
+            out = s.span_id.map(SpanId::get);
         }
         out
     }

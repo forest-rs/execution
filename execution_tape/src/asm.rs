@@ -1162,7 +1162,7 @@ pub struct Asm {
     label_names: Vec<Option<String>>,
     block_params: Vec<Option<Vec<Reg>>>,
     fixups: Vec<Fixup>,
-    span_marks: Vec<(u32, SpanId)>,
+    span_marks: Vec<(u32, Option<SpanId>)>,
     sources: sources::Sources,
     regions: regions::Regions,
 }
@@ -1374,6 +1374,16 @@ impl Asm {
     /// [`VerifiedFunction::instructions`]: crate::verifier::VerifiedFunction::instructions
     /// [`InstructionInfo::span`]: crate::verifier::InstructionInfo::span
     pub fn span(&mut self, span_id: SpanId) -> &mut Self {
+        self.mark_span(Some(span_id))
+    }
+
+    /// Ends source attribution at the next instruction until [`Self::span`] is called.
+    /// The last mark at a given byte offset wins, including a clear.
+    pub fn clear_span(&mut self) -> &mut Self {
+        self.mark_span(None)
+    }
+
+    fn mark_span(&mut self, span_id: Option<SpanId>) -> &mut Self {
         let pc = self.pc();
         if let Some((last_pc, last_span)) = self.span_marks.last_mut()
             && *last_pc == pc.0
@@ -5055,11 +5065,11 @@ mod tests {
             vec![
                 SpanEntry {
                     pc_delta: 0,
-                    span_id: SpanId::new(2)
+                    span_id: Some(SpanId::new(2))
                 },
                 SpanEntry {
                     pc_delta: 2,
-                    span_id: SpanId::new(3)
+                    span_id: Some(SpanId::new(3))
                 }
             ]
         );

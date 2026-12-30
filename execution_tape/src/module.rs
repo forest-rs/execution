@@ -68,8 +68,8 @@ pub enum Const {
 pub struct SpanEntry {
     /// Delta from previous `pc` (or from 0 for the first entry).
     pub pc_delta: u64,
-    /// Stable, non-zero span identifier.
-    pub span_id: SpanId,
+    /// Mapping starting here, or `None` to clear a previous mapping.
+    pub span_id: Option<SpanId>,
 }
 
 /// Stable, non-zero span identifier.
@@ -1791,7 +1791,7 @@ impl Module {
                 payload.write_uleb128_u64(spans.len() as u64);
                 for s in spans {
                     payload.write_uleb128_u64(s.pc_delta);
-                    payload.write_uleb128_u64_nz(s.span_id.0);
+                    payload.write_uleb128_u64(s.span_id.map_or(0, SpanId::get));
                 }
             }
             write_section(&mut w, SectionTag::SpanTables, payload.as_slice());
@@ -3532,7 +3532,7 @@ fn decode_span_tables(payload: &[u8]) -> Result<(Vec<SpanEntry>, Vec<ByteRange>)
         for _ in 0..span_count {
             spans.push(SpanEntry {
                 pc_delta: r.read_uleb128_u64()?,
-                span_id: SpanId(r.read_uleb128_u64_nz()?),
+                span_id: NonZeroU64::new(r.read_uleb128_u64()?).map(SpanId),
             });
         }
         ranges.push(ByteRange { offset, len });
@@ -3752,7 +3752,7 @@ mod tests {
         let spans = program.function(second).unwrap().spans(&program).unwrap();
         assert_eq!(
             spans.iter().map(|e| e.span_id).collect::<Vec<_>>(),
-            [sid(9)]
+            [Some(sid(9))]
         );
     }
 
@@ -3817,7 +3817,7 @@ mod tests {
                     } else {
                         vec![SpanEntry {
                             pc_delta: 0,
-                            span_id: sid(u64::from(i)),
+                            span_id: Some(sid(u64::from(i))),
                         }]
                     },
                 })
@@ -3909,7 +3909,7 @@ mod tests {
                     bytecode: vec![1, 2, 3],
                     spans: vec![SpanEntry {
                         pc_delta: 0,
-                        span_id: sid(123),
+                        span_id: Some(sid(123)),
                     }],
                 },
                 FunctionDef {
@@ -3919,7 +3919,7 @@ mod tests {
                     bytecode: vec![0xff; 32],
                     spans: vec![SpanEntry {
                         pc_delta: 5,
-                        span_id: sid(9999),
+                        span_id: Some(sid(9999)),
                     }],
                 },
             ],
@@ -3987,7 +3987,7 @@ mod tests {
                 bytecode: vec![1, 2, 3],
                 spans: vec![SpanEntry {
                     pc_delta: 0,
-                    span_id: sid(123),
+                    span_id: Some(sid(123)),
                 }],
             }],
         );

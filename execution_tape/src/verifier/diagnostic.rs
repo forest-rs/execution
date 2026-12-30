@@ -375,7 +375,7 @@ fn span_at(program: &Module, func: FuncId, pc: Pc) -> Option<SpanId> {
         if at > u64::from(pc.0) {
             break;
         }
-        span = Some(entry.span_id);
+        span = entry.span_id;
     }
     span
 }

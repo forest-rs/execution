@@ -386,9 +386,9 @@ fixed-width window (e.g. 5 bytes for a `u32` PC) and patch in-place without shif
 ### Span table encoding (compact)
 Per function, store a list of entries:
 - `pc_delta: ULEB128`
-- `span_id: ULEB128` (nonzero)
+- `span_id: ULEB128` (zero clears attribution)
 
-Meaning: starting at `pc += pc_delta`, current span becomes `span_id` until the next entry.
+Meaning: starting at `pc += pc_delta`, current span becomes `span_id` until the next entry. A zero value leaves instructions unmapped until the next nonzero mark.
 
 SpanId meaning and stability are the frontend's responsibility. A SpanId alone is not a source
 range. Optional `source::SourceMap` metadata binds exact instruction locations to validated UTF-8

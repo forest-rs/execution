@@ -46,6 +46,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- End attribution for generated code with `Asm::clear_span()`.
+  `SpanEntry::span_id` now holds `Option<SpanId>`.
 - Rename `program::Program`, `ProgramBuilder` and `VerifiedProgram` to
   `module::Module`, `ModuleBuilder` and `VerifiedModule`. Use `verify_module*`,
   `set_module_name` and `module()` in place of their program counterparts.

@@ -72,7 +72,7 @@ pub(super) struct Browser<'a> {
     source: Option<FunctionDisassembly<'a>>,
     instruction: usize,
     flow: Flow,
-    spans: Vec<(u64, SpanId)>,
+    spans: Vec<(u64, Option<SpanId>)>,
     history: Vec<(FuncId, usize)>,
     details_offset: u16,
     details_end: u16,
@@ -212,7 +212,9 @@ impl<'a> Browser<'a> {
         let index = self
             .spans
             .partition_point(|&(start, _)| start <= u64::from(pc.0));
-        self.spans.get(index.checked_sub(1)?).map(|&(_, id)| id)
+        self.spans
+            .get(index.checked_sub(1)?)
+            .and_then(|&(_, id)| id)
     }
 
     fn select(&mut self) {
