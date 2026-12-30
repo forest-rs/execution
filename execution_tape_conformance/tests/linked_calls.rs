@@ -14,7 +14,7 @@ use execution_tape::{
     trace::{TraceMask, TraceSink},
     value::{FuncId, FuncRef, UnitId, Value},
     verifier::{MetadataTable, VerifiedModule, VerifyConfig, VerifyError, verify_module},
-    vm::{Limits, LinkMismatch, RelinkError, RunStatus, StoreEvent, TurnOptions, Vm},
+    vm::{InstallError, Limits, LinkMismatch, RelinkError, RunStatus, StoreEvent, TurnOptions, Vm},
 };
 use std::sync::Arc;
 
@@ -291,7 +291,7 @@ fn verification_requires_the_target_to_have_the_link_signature() {
     b.declare_link("right", right).unwrap();
     let mut program = b.build();
     verify_module(&program, &VerifyConfig::default()).unwrap();
-    program.links[0].target = wrong;
+    program.links[0].target = Some(wrong);
     let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
     assert!(
         matches!(
@@ -369,7 +369,7 @@ fn links_survive_encoding_and_appear_in_disassembly() {
     let decoded = Module::decode(&source.encode()).unwrap();
     assert_eq!(&decoded, source);
     assert_eq!(decoded.link_name(LINK), Some("scale"));
-    assert_eq!(decoded.link(LINK).unwrap().target, SCALE);
+    assert_eq!(decoded.link(LINK).unwrap().target, Some(SCALE));
     let text = disassemble(source).to_string();
     assert!(
         text.contains("link#0 \"scale\" -> f0 ; sig=[I64] -> [I64]"),
@@ -798,7 +798,7 @@ fn decoded_links_must_name_existing_signatures_and_functions() {
     let error = reject(&program);
     assert!(bad_links(&error), "{error:?}");
     let mut program = source.clone();
-    program.links[0].target = FuncId(99);
+    program.links[0].target = Some(FuncId(99));
     let error = reject(&program);
     assert!(bad_links(&error), "{error:?}");
 
@@ -1059,4 +1059,149 @@ fn returned_values<H: Host>(turn: execution_tape::vm::Turn<'_, H>) -> Vec<Value>
         Ok(execution_tape::vm::TurnOutcome::Returned(values)) => values,
         other => panic!("the computation did not return: {other:?}"),
     }
+}
+
+fn importing_caller() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
+    assert!(
+        b.import_function("", i64_to_i64()).is_err(),
+        "empty import name"
+    );
+    let link = b.import_function("scale", i64_to_i64()).unwrap();
+    assert!(
+        b.import_function("scale", i64_to_i64()).is_err(),
+        "duplicate import"
+    );
+    let caller = b.declare_function(i64_to_i64()).unwrap();
+    let mut body = b.function_asm(caller).unwrap();
+    let [y] = b
+        .emit_call(&mut body, link, &[b.argument(caller, 0).unwrap()])
+        .unwrap();
+    body.ret(Reg::EFFECT, &[y]);
+    b.define_function(caller, body).unwrap();
+    b.set_entry(caller).unwrap();
+    let raw = b.build();
+    let decoded = Module::decode(&raw.encode()).unwrap();
+    assert_eq!(raw, decoded, "guest import round trip");
+    assert!(
+        disassemble(&decoded).to_string().contains("-> import"),
+        "disassembly identifies guest imports"
+    );
+    Arc::new(
+        execution_tape::verifier::verify_module_owned(decoded, &VerifyConfig::default()).unwrap(),
+    )
+}
+
+#[test]
+fn guest_bindings_are_total_and_checked_before_installation() {
+    let program = importing_caller();
+    assert_eq!(program.summary().guest_imports, 1);
+    let required = program.interface().guest_imports().next().unwrap();
+    assert_eq!((required.name, required.link), ("scale", LINK));
+    assert_eq!(required.args, required.rets);
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let mut b = ModuleBuilder::new();
+    let wrong = b
+        .declare_function(FunctionSig {
+            arg_types: vec![],
+            ret_types: vec![],
+        })
+        .unwrap();
+    let mut body = b.function_asm(wrong).unwrap();
+    body.ret(Reg::EFFECT, &[]);
+    b.define_function(wrong, body).unwrap();
+    let good = scale(&mut b, 2);
+    let provider = vm.install(b.build_verified().unwrap()).unwrap();
+    let target = FuncRef::new(provider, good);
+    let binding = (LINK, target);
+    assert_eq!(
+        vm.install(program.clone()),
+        Err(InstallError::MissingImport(LINK))
+    );
+    assert_eq!(
+        vm.install_with_imports(program.clone(), &[binding, binding]),
+        Err(InstallError::DuplicateBinding(LINK))
+    );
+    assert_eq!(
+        vm.install_with_imports(linked(3), &[binding]),
+        Err(InstallError::UnexpectedBinding(LINK))
+    );
+    assert!(matches!(
+        vm.install_with_imports(program.clone(), &[(LINK, FuncRef::new(provider, wrong))]),
+        Err(InstallError::SignatureMismatch { .. })
+    ));
+    assert!(matches!(
+        vm.install_with_imports(
+            program.clone(),
+            &[(LINK, FuncRef::new(provider, FuncId(50)))]
+        ),
+        Err(InstallError::UnknownTarget { .. })
+    ));
+    assert_eq!(vm.units().log(), [StoreEvent::Installed(provider)]);
+    let caller = vm.install_with_imports(program, &[binding]).unwrap();
+    let entry = vm.units().entry(caller).unwrap();
+    assert_eq!(
+        vm.run(entry, &[Value::I64(21)], TraceMask::NONE, None)
+            .unwrap(),
+        [Value::I64(42)]
+    );
+}
+
+#[test]
+fn replay_installs_guest_imports_before_restoring_links_to_newer_units() {
+    let program = importing_caller();
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let original = FuncRef::new(vm.install(scaler(2)).unwrap(), SCALE);
+    let caller = vm
+        .install_with_imports(program.clone(), &[(LINK, original)])
+        .unwrap();
+    let entry = vm.units().entry(caller).unwrap();
+    let replacement = FuncRef::new(vm.install(scaler(3)).unwrap(), SCALE);
+    vm.relink(caller, LINK, replacement).unwrap();
+    let mut recorder = Recorder::new(program, RecordLimits::default());
+    let out = vm
+        .run(
+            entry,
+            &[Value::I64(5)],
+            recorder.mask(),
+            Some(&mut recorder),
+        )
+        .unwrap();
+    assert_eq!(out, [Value::I64(15)]);
+    let recording = recorder.finish();
+    let installed = recording.unit(caller).unwrap();
+    assert_eq!(installed.guest_imports, [(LINK, original)]);
+    assert_eq!(installed.links, [replacement]);
+    let ReplayOutcome::Returned(values) = recording.replay().unwrap() else {
+        panic!("expected a return");
+    };
+    assert_eq!(values.values(), out);
+}
+
+#[test]
+fn unused_imports_and_local_links_keep_their_slots_in_mixed_tables() {
+    let mut b = ModuleBuilder::new();
+    let first = b.import_function("first", i64_to_i64()).unwrap();
+    let local = scale(&mut b, 7);
+    b.declare_link("local", local).unwrap();
+    let last = b.import_function("last", i64_to_i64()).unwrap();
+    let module = Arc::new(b.build_verified().unwrap());
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let a = FuncRef::new(vm.install(scaler(2)).unwrap(), SCALE);
+    let z = FuncRef::new(vm.install(scaler(3)).unwrap(), SCALE);
+    assert_eq!(
+        vm.install_with_imports(module.clone(), &[(last, z)]),
+        Err(InstallError::MissingImport(first))
+    );
+    let caller = vm
+        .install_with_imports(module, &[(last, z), (first, a)])
+        .unwrap();
+    assert_eq!(
+        vm.units().guest_imports(caller).unwrap(),
+        [(first, a), (last, z)]
+    );
+    assert_eq!(
+        vm.units().links(caller).unwrap(),
+        [a, FuncRef::new(caller, local), z]
+    );
 }

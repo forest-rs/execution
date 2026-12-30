@@ -324,7 +324,7 @@ mod tests {
         let mut heap = AggHeap::new();
         let mut units = UnitTable::default();
         let unit = units
-            .install(alloc::sync::Arc::clone(&p), &mut heap)
+            .install(alloc::sync::Arc::clone(&p), &mut heap, &[])
             .unwrap();
         let tuple = heap
             .tuple_new(vec![Value::Bytes(vec![3, 4]), Value::Str("field".into())])

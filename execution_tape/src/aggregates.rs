@@ -1686,7 +1686,7 @@ mod tests {
         let p = b.build_verified().unwrap();
         let mut heap = AggHeap::new();
         let mut units = crate::vm::UnitTable::default();
-        let unit = units.install(Arc::new(p), &mut heap).unwrap();
+        let unit = units.install(Arc::new(p), &mut heap, &[]).unwrap();
         let st_shape = units.unit(unit).struct_shape(st_type).unwrap();
         let elem_shape = units.unit(unit).array_shape(elem_type).unwrap();
         let mut scratch = ContractScratch::default();

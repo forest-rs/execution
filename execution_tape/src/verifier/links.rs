@@ -45,9 +45,15 @@ pub(super) fn verify(program: &Module) -> Result<(), VerifyError> {
         }
         names.insert(name, link);
         let signature = program.call_sig(entry.call_sig).ok_or(malformed(index))?;
+        let Some(local) = entry.target else {
+            if name.is_empty() || entry.guard.is_some() {
+                return Err(malformed(index));
+            }
+            continue;
+        };
         let target = program
             .functions
-            .get(entry.target.0 as usize)
+            .get(local.0 as usize)
             .ok_or(malformed(index))?;
         let link_args = program.call_sig_arg_contracts(signature).ok();
         let link_rets = program.call_sig_ret_contracts(signature).ok();
@@ -66,7 +72,7 @@ pub(super) fn verify(program: &Module) -> Result<(), VerifyError> {
             return Err(VerifyError::LinkSignatureMismatch {
                 link: LinkId(link),
                 call_sig: entry.call_sig,
-                target: entry.target,
+                target: local,
             });
         }
     }

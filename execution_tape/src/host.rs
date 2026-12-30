@@ -1104,6 +1104,7 @@ mod tests {
             .install(
                 Arc::new(crate::asm::ModuleBuilder::new().build_verified().unwrap()),
                 &mut heap,
+                &[],
             )
             .unwrap();
         let unit = units.unit(unit);

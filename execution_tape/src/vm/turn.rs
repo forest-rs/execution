@@ -616,7 +616,16 @@ impl<H: Host> Turn<'_, H> {
         &mut self,
         program: impl Into<Arc<VerifiedModule>>,
     ) -> Result<UnitId, InstallError> {
-        install_observed(self.vm, &mut self.continuation, program.into())
+        self.install_with_imports(program, &[])
+    }
+
+    /// Like [`Vm::install_with_imports`], with installation visible to this turn's observers.
+    pub fn install_with_imports(
+        &mut self,
+        program: impl Into<Arc<VerifiedModule>>,
+        bindings: &[(LinkId, FuncRef)],
+    ) -> Result<UnitId, InstallError> {
+        install_observed(self.vm, &mut self.continuation, program.into(), bindings)
     }
 
     /// Inspects the units installed in this turn's VM.
@@ -1241,8 +1250,9 @@ pub(super) fn install_observed<H: Host>(
     vm: &mut Vm<H>,
     continuation: &mut continuation::Continuation<'_>,
     program: Arc<VerifiedModule>,
+    bindings: &[(LinkId, FuncRef)],
 ) -> Result<UnitId, InstallError> {
-    let unit = vm.install(program)?;
+    let unit = vm.install_with_imports(program, bindings)?;
     let units = vm.units();
     let installed = units.module(unit).expect("installed unit");
     continuation

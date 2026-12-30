@@ -199,7 +199,21 @@ impl<H: Host> PendingHostCall<'_, '_, H> {
         &mut self,
         program: impl Into<Arc<VerifiedModule>>,
     ) -> Result<UnitId, InstallError> {
-        install_observed(self.running.vm, self.running.continuation, program.into())
+        self.install_with_imports(program, &[])
+    }
+
+    /// Like [`Vm::install_with_imports`], with installation visible to this turn's observers.
+    pub fn install_with_imports(
+        &mut self,
+        program: impl Into<Arc<VerifiedModule>>,
+        bindings: &[(LinkId, FuncRef)],
+    ) -> Result<UnitId, InstallError> {
+        install_observed(
+            self.running.vm,
+            self.running.continuation,
+            program.into(),
+            bindings,
+        )
     }
     /// Points `link` of `unit` at `target` while the request waits, returning the previous
     /// target.

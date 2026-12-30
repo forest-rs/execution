@@ -261,12 +261,17 @@ impl Recorder {
                         return;
                     }
                     let program = units.module(unit).expect("logged unit");
+                    let guest_imports = units.guest_imports(unit).expect("logged unit");
                     let (links, guards) = if installed.is_some() {
+                        let mut imports = guest_imports.iter();
                         let links = &program.module().links;
                         (
                             links
                                 .iter()
-                                .map(|link| FuncRef::new(unit, link.target))
+                                .map(|link| match link.target {
+                                    Some(func) => FuncRef::new(unit, func),
+                                    None => imports.next().expect("bound guest import").1,
+                                })
                                 .collect(),
                             links
                                 .iter()
@@ -283,6 +288,7 @@ impl Recorder {
                     self.units.push(UnitRecord {
                         unit,
                         program: Arc::clone(program),
+                        guest_imports: guest_imports.into(),
                         tags: units.tags(unit).expect("logged unit").into(),
                         links,
                         guards,

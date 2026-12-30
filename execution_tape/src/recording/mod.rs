@@ -321,6 +321,8 @@ pub struct RecordedUnit<'a> {
     /// [`crate::module::LinkId`] order: at entry for a unit installed before the turn,
     /// and at installation otherwise.
     pub links: &'a [FuncRef],
+    /// Initial guest bindings required to recreate the unit before replaying relinks.
+    pub guest_imports: &'a [(LinkId, FuncRef)],
     /// The guard of each link at the same point, in [`crate::module::LinkId`] order; `None`
     /// for an unguarded link.
     pub guards: &'a [Option<LinkGuard>],
@@ -510,6 +512,7 @@ struct UnitRecord {
     unit: UnitId,
     program: Arc<VerifiedModule>,
     tags: Box<[TagRef]>,
+    guest_imports: Box<[(LinkId, FuncRef)]>,
     links: Box<[FuncRef]>,
     guards: Box<[Option<LinkGuard>]>,
     installed: Option<usize>,
@@ -1086,6 +1089,7 @@ impl UnitRecord {
             unit: self.unit,
             program: &self.program,
             tags: &self.tags,
+            guest_imports: &self.guest_imports,
             links: &self.links,
             guards: &self.guards,
             installed: self.installed,
