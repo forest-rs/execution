@@ -27,7 +27,7 @@
 //! use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
 //! use execution_tape::module::ValueType;
 //! use execution_tape::trace::TraceMask;
-//! use execution_tape::value::{FuncRef, Value};
+//! use execution_tape::value::Value;
 //! use execution_tape::vm::{Limits, Vm};
 //!
 //! struct NoHost;
@@ -60,10 +60,11 @@
 //!     builder.set_function_input_name(entry, 0, "x")?;
 //!     builder.set_function_output_name(entry, 0, "y")?;
 //!
+//!     builder.set_entry(entry)?;
 //!     let program = builder.build_verified()?;
 //!     let mut vm = Vm::new(NoHost, Limits::default());
 //!     let unit = vm.install(program)?;
-//!     let entry = FuncRef::new(unit, entry);
+//!     let entry = vm.units().entry(unit).expect("declared entry");
 //!     let out = vm.run(entry, &[Value::I64(41)], TraceMask::NONE, None)?;
 //!     assert_eq!(out, vec![Value::I64(42)]);
 //!     Ok(())
@@ -86,6 +87,25 @@
 //! [`verifier::VerifiedModule`] pairs it with prepared code. Each installation
 //! gives that code a separate unit identity, link table and local tags. Globals
 //! belong to one computation within one unit, even when units share code.
+//!
+//! ## Loading independent modules
+//!
+//! 1. Choose [`module::DecodeLimits`] for serialized bytes and table sizes, then
+//!    call [`module::Module::decode_with_limits`]. Set [`verifier::VerifyConfig`]
+//!    budgets for instructions and expanded input before [`verifier::verify_module_owned`].
+//!    The new budgets default to unrestricted. They measure logical input sizes.
+//! 2. Use [`verifier::VerifiedModule::interface`] to inspect exports, data, host
+//!    operations, tags and guest imports. Debug names can be stripped. Only
+//!    [`asm::ModuleBuilder::set_entry`] selects a default entry.
+//! 3. Resolve host signatures with [`host_binding::HostFunctions::resolve`]. Bind
+//!    callbacks separately. For each guest import, choose an installed function,
+//!    for example via [`vm::Units::export`]. Pass the link IDs and targets to
+//!    [`vm::Vm::install_with_imports`]. Installation runs no code.
+//! 4. Run the entry or a selected export. [`vm::Vm::relink`] affects future calls.
+//!    Existing frames continue with the code they entered.
+//!
+//! Run `cargo run -p execution_tape_examples --bin modules` in the workspace to
+//! replace a provider between two calls in a single computation.
 //!
 //! ## Sharing code and binding host operations
 //!
