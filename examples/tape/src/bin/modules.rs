@@ -67,22 +67,8 @@ fn client() -> Result<Vec<u8>> {
 }
 
 fn load(bytes: &[u8]) -> Result<Arc<VerifiedModule>> {
-    // These example budgets cover small guest modules.
-    let module = Module::decode_with_limits(
-        bytes,
-        DecodeLimits {
-            max_bytes: 64 * 1024,
-            max_entries: 4096,
-            max_functions: 64,
-            max_constants: 256,
-            max_regs_per_function: 128,
-        },
-    )?;
-    let config = VerifyConfig {
-        max_instructions: 4096,
-        max_work: 1_000_000,
-        ..VerifyConfig::default()
-    };
+    let module = Module::decode_with_limits(bytes, DecodeLimits::bounded())?;
+    let config = VerifyConfig::bounded();
     Ok(Arc::new(
         verify_module_owned(module, &config).map_err(|e| e.error)?,
     ))

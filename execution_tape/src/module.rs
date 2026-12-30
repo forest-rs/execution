@@ -3216,6 +3216,10 @@ fn decode_function_sigs(
         let arg_names = if has_arg_names == 0 {
             Vec::new()
         } else if has_arg_names == 1 {
+            budget.charge(argc)?;
+            if argc > r.remaining() {
+                return Err(DecodeError::UnexpectedEof);
+            }
             let mut names = Vec::with_capacity(argc);
             for _ in 0..argc {
                 names.push(NonZeroU32::new(r.read_uleb128_u32()?).map(SymbolId));
@@ -3233,6 +3237,10 @@ fn decode_function_sigs(
         let ret_names = if has_ret_names == 0 {
             Vec::new()
         } else if has_ret_names == 1 {
+            budget.charge(retc)?;
+            if retc > r.remaining() {
+                return Err(DecodeError::UnexpectedEof);
+            }
             let mut names = Vec::with_capacity(retc);
             for _ in 0..retc {
                 names.push(NonZeroU32::new(r.read_uleb128_u32()?).map(SymbolId));
@@ -3533,7 +3541,7 @@ fn decode_function_table<'a>(
         let reg_count = r.read_uleb128_u32()?;
         check_count(
             reg_count as usize,
-            budget.limits.max_regs_per_function,
+            budget.limits.max_regs_per_function as usize,
             Resource::Registers,
         )?;
         budget.charge(reg_count as usize)?;
@@ -3610,19 +3618,79 @@ fn decode_span_tables(
 
 /// Limits on serialized input and expanded table counts. Defaults preserve
 /// unrestricted loading. These are logical sizes, not allocator byte limits.
-#[derive(Clone, Copy, Debug)]
+///
+/// ```
+/// use execution_tape::{module::DecodeLimits, verifier::VerifyConfig};
+///
+/// const UPLOAD: DecodeLimits = DecodeLimits::bounded().with_max_bytes(2 * 1024 * 1024);
+/// const VERIFY: VerifyConfig = VerifyConfig::bounded().with_max_work(4_000_000);
+/// assert_eq!(UPLOAD.max_regs_per_function, VERIFY.max_regs_per_function);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DecodeLimits {
     /// Maximum serialized length, including unknown sections and data.
     pub max_bytes: usize,
     /// Combined count of all length-prefixed tables (including nested
-    /// signatures, fields and span records) plus register declarations.
+    /// signatures, fields and span records), register declarations and name slots.
     pub max_entries: usize,
     /// Maximum length of either function table.
     pub max_functions: usize,
     /// Maximum number of constant literals.
     pub max_constants: usize,
     /// Maximum declared register count per function.
-    pub max_regs_per_function: usize,
+    pub max_regs_per_function: u32,
+}
+
+impl DecodeLimits {
+    /// Finite starting point for small uploaded modules. Pair with
+    /// [`crate::verifier::VerifyConfig::bounded`] and tune for the workload.
+    /// Counts logical sizes, without guaranteeing a resident memory limit.
+    #[must_use]
+    pub const fn bounded() -> Self {
+        Self {
+            max_bytes: 16 * 1024 * 1024,
+            max_entries: 1_000_000,
+            max_functions: 16_384,
+            max_constants: 65_536,
+            max_regs_per_function: 4096,
+        }
+    }
+
+    /// Sets the limit on serialized input bytes.
+    #[must_use]
+    pub const fn with_max_bytes(mut self, limit: usize) -> Self {
+        self.max_bytes = limit;
+        self
+    }
+
+    /// Sets the limit on combined table entries, including nested declarations.
+    #[must_use]
+    pub const fn with_max_entries(mut self, limit: usize) -> Self {
+        self.max_entries = limit;
+        self
+    }
+
+    /// Sets the limit on functions in each function table.
+    #[must_use]
+    pub const fn with_max_functions(mut self, limit: usize) -> Self {
+        self.max_functions = limit;
+        self
+    }
+
+    /// Sets the limit on constant literals.
+    #[must_use]
+    pub const fn with_max_constants(mut self, limit: usize) -> Self {
+        self.max_constants = limit;
+        self
+    }
+
+    /// Sets the limit on declared registers per function.
+    #[must_use]
+    pub const fn with_max_regs_per_function(mut self, limit: u32) -> Self {
+        self.max_regs_per_function = limit;
+        self
+    }
 }
 
 impl Default for DecodeLimits {
@@ -3632,7 +3700,7 @@ impl Default for DecodeLimits {
             max_entries: usize::MAX,
             max_functions: usize::MAX,
             max_constants: usize::MAX,
-            max_regs_per_function: usize::MAX,
+            max_regs_per_function: u32::MAX,
         }
     }
 }
@@ -3836,6 +3904,25 @@ mod tests {
 
     fn sid(v: u64) -> SpanId {
         SpanId::new(v)
+    }
+
+    #[test]
+    fn optional_parameter_names_consume_entry_budget() {
+        // One signature, one argument and result, both with name slots.
+        let payload = [1, 1, 0, 1, 0, 1, 0, 1, 0];
+        let mut budget = DecodeBudget::default();
+        budget.limits.max_entries = 5;
+        decode_function_sigs(&payload, &mut budget).unwrap();
+        assert_eq!(budget.entries, 5);
+        budget.entries = 0;
+        budget.limits.max_entries = 4;
+        assert!(matches!(
+            decode_function_sigs(&payload, &mut budget),
+            Err(DecodeError::Limit {
+                resource: Resource::Entries,
+                limit: 4
+            })
+        ));
     }
 
     #[test]

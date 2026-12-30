@@ -13,7 +13,8 @@ names are independent. Data names refer to immutable constants. A loader can bor
 the payload directly and decide how to initialize its own guest memory.
 
 Decode with `Module::decode_with_limits` and verify with `verify_module_owned`.
-Set both budgets explicitly for external input. The limits count bytes, declarations,
+Start with `DecodeLimits::bounded()` and `VerifyConfig::bounded()` for external input,
+then tune both budgets for the workload. The limits count bytes, declarations,
 instructions and expanded input. They provide no wall-clock or heap-size guarantee.
 Inspect `VerifiedModule::interface()` before installation. A declared import remains a
 requirement even when no instruction uses it. Host resolution reports reachable call
