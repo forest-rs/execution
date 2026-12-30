@@ -7,12 +7,13 @@
 use execution_tape::{
     asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
+    host_binding::{BoundHost, HostFunctions, HostImport},
     module::{HostSigId, Module, SpanId, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent},
     value::{FuncId, FuncRef, Value},
     verifier::VerifiedModule,
-    vm::{Limits, RunStatus, Trap, Turn, TurnOptions, TurnOutcome, Vm},
+    vm::{DebugStop, Limits, RunStatus, StepMode, Trap, Turn, TurnOptions, TurnOutcome, Vm},
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -703,10 +704,8 @@ fn a_bound_host_answers_the_imports_its_registry_marks_inline() {
     assert_eq!(*vm.host().state(), 2);
 }
 
-#[test]
-fn successful_host_yields_once_after_committing_its_results() {
-    use execution_tape::host_binding::{HostFunctions, HostImport};
-    let (module, entry) = program(&[CONVERT, ASK]);
+fn frame_vm(calls: &[&str]) -> (Vm<BoundHost<()>>, FuncRef) {
+    let (module, entry) = program(calls);
     let mut functions = HostFunctions::new();
     let convert = HostImport::new(CONVERT, &[ValueType::I64], &[ValueType::I64]);
     functions
@@ -718,7 +717,7 @@ fn successful_host_yields_once_after_committing_its_results() {
             Ok(0)
         })
         .unwrap();
-    assert!(functions.mark_synchronous(convert));
+    assert!(functions.mark_synchronous(convert), "convert is registered");
     functions
         .implement(
             HostImport::new(ASK, &[ValueType::I64], &[ValueType::I64]),
@@ -738,6 +737,12 @@ fn successful_host_yields_once_after_committing_its_results() {
         Limits::default(),
     );
     let entry = FuncRef::new(vm.install(module).unwrap(), entry);
+    (vm, entry)
+}
+
+#[test]
+fn successful_host_yields_once_after_committing_its_results() {
+    let (mut vm, entry) = frame_vm(&[CONVERT, ASK]);
     for pending in [false, true] {
         let mut options = TurnOptions::default();
         if pending {
@@ -759,4 +764,101 @@ fn successful_host_yields_once_after_committing_its_results() {
             .unwrap(),
         [Value::I64(42)]
     );
+}
+
+fn dispatched_frame(vm: &mut Vm<BoundHost<()>>, entry: FuncRef) -> Turn<'_, BoundHost<()>> {
+    let mut turn = vm
+        .start(
+            entry,
+            &[Value::I64(20)],
+            TurnOptions::default().yield_host_calls(),
+        )
+        .unwrap();
+    assert_eq!(
+        turn.drive(10).unwrap(),
+        RunStatus::AwaitingHost,
+        "ASK awaits dispatch"
+    );
+    turn.pending_host_call().unwrap().dispatch().unwrap();
+    turn
+}
+
+fn step_past_frame(turn: &mut Turn<'_, BoundHost<()>>, mode: StepMode) {
+    let frame = turn.inspect().frames().next().unwrap();
+    let before = turn.work().instructions;
+    let stop = turn.drive_until(10, &mode, |_| false).unwrap();
+    assert_eq!(turn.work().instructions - before, 1, "{stop:?}");
+    assert!(
+        matches!(stop, DebugStop::Step(loc) if loc != frame.location),
+        "expected a step beyond {:?}, got {stop:?}",
+        frame.location
+    );
+}
+
+#[test]
+fn step_into_after_an_inline_yield_executes_the_next_instruction() {
+    let (mut vm, entry) = frame_vm(&[ASK, CONVERT]);
+    let mut turn = vm
+        .start(entry, &[Value::I64(20)], TurnOptions::default())
+        .unwrap();
+    assert_eq!(
+        turn.drive_until(10, &StepMode::Continue, |_| false)
+            .unwrap(),
+        DebugStop::Status(RunStatus::Yielded)
+    );
+    step_past_frame(&mut turn, StepMode::Into);
+}
+
+#[test]
+fn step_over_after_a_dispatched_yield_executes_the_next_instruction() {
+    let (mut vm, entry) = frame_vm(&[ASK, CONVERT]);
+    let mut turn = dispatched_frame(&mut vm, entry);
+    assert_eq!(turn.drive(10).unwrap(), RunStatus::Yielded);
+    let frame = turn.inspect().frames().next().unwrap();
+    step_past_frame(&mut turn, StepMode::Over(frame.activation));
+}
+
+#[test]
+fn saving_after_dispatch_satisfies_the_host_yield() {
+    let (mut vm, entry) = frame_vm(&[ASK, CONVERT]);
+    let turn = dispatched_frame(&mut vm, entry);
+    let Ok(TurnOutcome::Saved(id)) = turn.finish() else {
+        panic!("expected saved turn")
+    };
+    let mut resumed = vm.resume(id, TurnOptions::default()).unwrap();
+    step_past_frame(&mut resumed, StepMode::Into);
+    assert_eq!(resumed.drive(10).unwrap(), RunStatus::Complete);
+    assert_eq!(returned(resumed), [Value::I64(41)]);
+}
+
+#[test]
+fn a_refused_save_preserves_the_pending_yield() {
+    let (mut vm, entry) = frame_vm(&[ASK, CONVERT]);
+    vm.set_limits(Limits {
+        max_saved_computations: 0,
+        ..Limits::default()
+    });
+    let turn = dispatched_frame(&mut vm, entry);
+    let Err(mut turn) = turn.finish() else {
+        panic!("expected save refusal")
+    };
+    assert_eq!(turn.drive(10).unwrap(), RunStatus::Yielded);
+    step_past_frame(&mut turn, StepMode::Into);
+}
+
+#[test]
+fn breakpoint_after_yield_precedes_the_first_step() {
+    let (mut vm, entry) = frame_vm(&[ASK, CONVERT]);
+    let mut turn = vm
+        .start(entry, &[Value::I64(20)], TurnOptions::default())
+        .unwrap();
+    assert_eq!(turn.drive(10).unwrap(), RunStatus::Yielded);
+    let next = turn.inspect().frames().next().unwrap().location;
+    assert_eq!(
+        turn.drive_until(10, &StepMode::Into, |loc| loc == next)
+            .unwrap(),
+        DebugStop::Breakpoint(next)
+    );
+    assert_eq!(turn.work().instructions, 1);
+    step_past_frame(&mut turn, StepMode::Into);
 }

@@ -429,22 +429,28 @@ impl<H: Host> Turn<'_, H> {
             }
             return Ok(RunStatus::AwaitingHandler);
         }
-        if quantum != 0 && core::mem::take(&mut self.continuation.stack.control.yield_requested) {
+        if quantum != 0 && self.continuation.stack.control.take_yield() {
             return Ok(RunStatus::Yielded);
+        }
+        if quantum != 0 {
+            self.continuation.stack.control.boundary = stepping::Boundary::Advanced;
         }
         let result = self
             .continuation
             .advance(self.vm, &mut self.budget, quantum)
             .and_then(|progress| match progress {
                 Progress::Suspended
-                    if quantum != 0
-                        && core::mem::take(
-                            &mut self.continuation.stack.control.yield_requested,
-                        ) =>
+                    if quantum != 0 && self.continuation.stack.control.take_yield() =>
                 {
                     Ok(RunStatus::Yielded)
                 }
-                Progress::Suspended => Ok(RunStatus::Suspended),
+                Progress::Suspended => {
+                    if quantum != 0 {
+                        // A later debug motion starts here, after this ordinary slice.
+                        self.continuation.stack.control.boundary = stepping::Boundary::Entry;
+                    }
+                    Ok(RunStatus::Suspended)
+                }
                 Progress::AwaitingHandler => Ok(RunStatus::AwaitingHandler),
                 Progress::AwaitingHost => Ok(RunStatus::waiting(
                     self.continuation
@@ -995,7 +1001,7 @@ impl<'a, H: Host> Turn<'a, H> {
             });
         self.continuation.trace.release(program.module());
         let mut stack = self.continuation.stack.take();
-        stack.control.yield_requested = false;
+        stack.control.take_yield();
         // Host results not in staging carry only this turn's work usage; the resuming
         // turn starts its own.
         stack.host_results = None;

@@ -404,6 +404,91 @@ fn debugger_motion_tracks_identity_and_breakpoints_across_slices() {
 }
 
 #[test]
+fn a_pending_throw_finishes_the_selected_step_at_the_callers_handler() {
+    use execution_tape::vm::{DebugStop, StepMode};
+    let mut b = ModuleBuilder::new();
+    let failed = b.declare_tag("failed", &[]).unwrap();
+    let host = b.host_sig_for(
+        "wait",
+        HostSig {
+            args: vec![],
+            rets: vec![],
+        },
+    );
+    let child = b.declare_function(sig(&[], &[])).unwrap();
+    let mut body = b.function_asm(child).unwrap();
+    body.host_call_sig_id(Reg::EFFECT, host, Reg::EFFECT, &[], &[])
+        .ret(Reg::EFFECT, &[]);
+    b.define_function(child, body).unwrap();
+    let caller = b.declare_function(sig(&[], &[])).unwrap();
+    let mut body = b.function_asm(caller).unwrap();
+    let start = body.label();
+    body.jmp(start);
+    let caught = body.block(&[]);
+    body.place(caught).unwrap();
+    body.nop().ret(Reg::EFFECT, &[]);
+    body.place(start).unwrap();
+    body.begin_region(&[Catch::Tag(failed, caught)]);
+    body.call(Reg::EFFECT, child, Reg::EFFECT, &[], &[]);
+    body.end_region();
+    body.ret(Reg::EFFECT, &[]);
+    b.define_function(caller, body).unwrap();
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let unit = vm.install(b.build_verified().unwrap()).unwrap();
+    let mut previous = None;
+    for hit in [true, false] {
+        let mut turn = vm
+            .start(
+                FuncRef::new(unit, caller),
+                &[],
+                TurnOptions::default().yield_host_calls(),
+            )
+            .unwrap();
+        assert_eq!(turn.drive(2).unwrap(), RunStatus::Suspended);
+        let id = turn.inspect().frames().next().unwrap().activation;
+        let mode = if hit {
+            StepMode::Over(id)
+        } else {
+            StepMode::Out(id)
+        };
+        assert_eq!(
+            turn.drive_until(10, &mode, |_| false).unwrap(),
+            DebugStop::Status(RunStatus::AwaitingHost)
+        );
+        let mut request = turn.pending_host_call().unwrap();
+        let tag = request.context().tag(failed).unwrap();
+        request.throw(tag, vec![]).unwrap();
+        let handler = turn.inspect().frames().next().unwrap().location;
+        assert_eq!(handler.func, caller);
+        let before = turn.work();
+        // The same ordinal from a different computation must still be rejected.
+        if let Some(stale) = previous {
+            assert_eq!(
+                turn.drive_until(10, &stale, |_| panic!()).unwrap(),
+                DebugStop::InactiveActivation
+            );
+        }
+        let stop = turn
+            .drive_until(10, &mode, |loc| hit && loc == handler)
+            .unwrap();
+        assert_eq!(
+            stop,
+            if hit {
+                DebugStop::Breakpoint(handler)
+            } else {
+                DebugStop::Step(handler)
+            }
+        );
+        assert_eq!(turn.work(), before);
+        assert_eq!(
+            turn.drive_until(10, &mode, |_| panic!()).unwrap(),
+            DebugStop::InactiveActivation
+        );
+        previous = Some(mode);
+    }
+}
+
+#[test]
 fn debugger_waits_for_the_host_and_reports_traps_without_reexecuting() {
     use execution_tape::vm::{DebugStop, StepMode};
     let mut b = ModuleBuilder::new();
@@ -428,6 +513,10 @@ fn debugger_waits_for_the_host_and_reports_traps_without_reexecuting() {
             TurnOptions::default().yield_host_calls(),
         )
         .unwrap();
+    assert!(
+        matches!(t.drive_until(10, &StepMode::Continue, |_| true), Ok(DebugStop::Breakpoint(loc)) if loc.pc.0 == 0)
+    );
+    assert_eq!(t.work().instructions, 0);
     for _ in 0..2 {
         assert_eq!(
             t.drive_until(10, &StepMode::Continue, |_| panic!())
@@ -440,6 +529,13 @@ fn debugger_waits_for_the_host_and_reports_traps_without_reexecuting() {
         .unwrap()
         .complete(&mut [], Ok(0))
         .unwrap();
+    let next = t.inspect().frames().next().unwrap().location;
+    assert_eq!(
+        t.drive_until(10, &StepMode::Continue, |loc| loc == next)
+            .unwrap(),
+        DebugStop::Breakpoint(next)
+    );
+    assert_eq!(t.work().instructions, 1);
     assert!(matches!(
         t.drive_until(10, &StepMode::Continue, |_| panic!())
             .unwrap_err()
@@ -447,4 +543,54 @@ fn debugger_waits_for_the_host_and_reports_traps_without_reexecuting() {
         Trap::TrapCode(9)
     ));
     assert_eq!(t.work().instructions, 2);
+    drop(t);
+    let mut t = vm
+        .start(
+            FuncRef::new(unit, f),
+            &[],
+            TurnOptions::default().yield_host_calls(),
+        )
+        .unwrap();
+    assert_eq!(
+        t.drive_until(10, &StepMode::Into, |_| false).unwrap(),
+        DebugStop::Status(RunStatus::AwaitingHost)
+    );
+    t.pending_host_call()
+        .unwrap()
+        .complete(&mut [], Ok(0))
+        .unwrap();
+    assert_eq!(
+        t.drive_until(10, &StepMode::Into, |_| false).unwrap(),
+        DebugStop::Step(next)
+    );
+    assert_eq!(t.work().instructions, 1);
+}
+
+#[test]
+fn source_steps_filter_locations_independently_of_breakpoints() {
+    use execution_tape::vm::{DebugStop, StepMode};
+    let mut b = ModuleBuilder::new();
+    let entry = b.declare_function(sig(&[], &[])).unwrap();
+    let mut body = b.function_asm(entry).unwrap();
+    body.nop().nop().nop().nop().ret(Reg::EFFECT, &[]);
+    b.define_function(entry, body).unwrap();
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let unit = vm.install(b.build_verified().unwrap()).unwrap();
+    let mut t = vm
+        .start(FuncRef::new(unit, entry), &[], TurnOptions::default())
+        .unwrap();
+    let mode = StepMode::Over(t.inspect().frames().next().unwrap().activation);
+    let stop = t
+        .drive_until_matching(5, &mode, |loc| loc.pc.0 == 1, |loc| loc.pc.0 >= 3)
+        .unwrap();
+    assert!(matches!(stop,DebugStop::Breakpoint(loc) if loc.pc.0==1));
+    let stop = t
+        .drive_until_matching(1, &mode, |_| false, |loc| loc.pc.0 >= 3)
+        .unwrap();
+    assert_eq!(stop, DebugStop::Status(RunStatus::Suspended));
+    let stop = t
+        .drive_until_matching(2, &mode, |_| false, |loc| loc.pc.0 >= 3)
+        .unwrap();
+    assert!(matches!(stop,DebugStop::Step(loc) if loc.pc.0==3));
+    assert_eq!(t.work().instructions, 3);
 }
