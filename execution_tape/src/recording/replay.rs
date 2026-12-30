@@ -2018,7 +2018,7 @@ impl Recording {
                     break None;
                 }
                 match status {
-                    crate::vm::RunStatus::Suspended => {}
+                    crate::vm::RunStatus::Suspended | crate::vm::RunStatus::Yielded => {}
                     crate::vm::RunStatus::AwaitingHandler => {
                         let mut pending = turn
                             .pending_suspension()

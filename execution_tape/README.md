@@ -400,7 +400,7 @@ use execution_tape::{host::Host, value::{FuncRef, Value},
 fn scheduled<H: Host>(vm: &mut Vm<H>, entry: FuncRef, args: &[Value])
     -> Result<Vec<Value>, TrapInfo> {
     let mut turn = vm.start(entry, args, TurnOptions::default())?;
-    while turn.drive(1024)? == RunStatus::Suspended {
+    while matches!(turn.drive(1024)?, RunStatus::Suspended | RunStatus::Yielded) {
         // Return control to the application's scheduler between quanta.
     }
     match turn.finish() {
@@ -449,7 +449,9 @@ impl<H: Host> Task<H> {
             .vm
             .resume(self.computation, options)
             .expect("each poll resumes what the last one saved");
-        turn.drive(1024)?;
+        if turn.drive(1024)? == RunStatus::AwaitingHost {
+            turn.pending_host_call().expect("admitted host call").dispatch()?;
+        }
         match turn.finish() {
             Ok(TurnOutcome::Returned(values)) => Ok(Some(values)),
             Ok(TurnOutcome::Trapped(trap)) => Err(trap),
@@ -511,8 +513,11 @@ return arrays and reusable buffers work with the same ABI as `Host::call`.
 
 A host can keep imports it would only ever dispatch out of that round trip:
 `Host::is_synchronous(import)` marks them, and the turn calls them inline through
-`Host::call` without stopping. They spend and record exactly what a dispatched call does, and
-cannot suspend or call back into the guest.
+`Host::call`. To return control once per frame, call [`host::HostContext::request_yield`]
+from the frame operation. A successful return stops the turn at [`vm::RunStatus::Yielded`].
+Drive again to continue without redispatching the call. Saving the turn after dispatch
+also satisfies the yield. For registered imports, [`host_binding::HostFunctions::mark_synchronous`]
+and [`host_binding::HostFunctions::mark_synchronous_by_signature`] select inline overloads.
 
 For asynchronous producers, `complete_with` keeps borrowed inputs alive across `await` and
 tracks cancellation. This example delegates a one-string request to an embedding service:
@@ -660,7 +665,7 @@ fn make_callback<H: Host>(vm: &mut Vm<H>, program: Arc<VerifiedModule>, factory:
     let unit = vm.install(Arc::clone(&program))?;
     let factory = Callable::function(program, factory)?;
     let mut turn = vm.start(factory.at(unit), args, TurnOptions::default())?;
-    while turn.drive(1024)? == RunStatus::Suspended {}
+    while matches!(turn.drive(1024)?, RunStatus::Suspended | RunStatus::Yielded) {}
     let Ok(TurnOutcome::Returned(values)) = turn.finish() else {
         return Err("the factory did not return".into());
     };

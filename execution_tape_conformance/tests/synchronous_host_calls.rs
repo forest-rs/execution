@@ -702,3 +702,61 @@ fn a_bound_host_answers_the_imports_its_registry_marks_inline() {
     assert_eq!(returned(turn), [Value::I64(21)]);
     assert_eq!(*vm.host().state(), 2);
 }
+
+#[test]
+fn successful_host_yields_once_after_committing_its_results() {
+    use execution_tape::host_binding::{HostFunctions, HostImport};
+    let (module, entry) = program(&[CONVERT, ASK]);
+    let mut functions = HostFunctions::new();
+    let convert = HostImport::new(CONVERT, &[ValueType::I64], &[ValueType::I64]);
+    functions
+        .implement(convert, |_, args, out, _| {
+            let [ValueRef::I64(n)] = args else {
+                unreachable!()
+            };
+            out[0] = Value::I64(n + 1);
+            Ok(0)
+        })
+        .unwrap();
+    assert!(functions.mark_synchronous(convert));
+    functions
+        .implement(
+            HostImport::new(ASK, &[ValueType::I64], &[ValueType::I64]),
+            |_, args, out, mut ctx| {
+                let [ValueRef::I64(n)] = args else {
+                    unreachable!()
+                };
+                out[0] = Value::I64(n * 2);
+                ctx.request_yield();
+                ctx.request_yield();
+                Ok(0)
+            },
+        )
+        .unwrap();
+    let mut vm = Vm::new(
+        functions.bind(&module).unwrap().with_state(()),
+        Limits::default(),
+    );
+    let entry = FuncRef::new(vm.install(module).unwrap(), entry);
+    for pending in [false, true] {
+        let mut options = TurnOptions::default();
+        if pending {
+            options = options.yield_host_calls();
+        }
+        let mut turn = vm.start(entry, &[Value::I64(20)], options).unwrap();
+        if pending {
+            assert_eq!(turn.drive(10).unwrap(), RunStatus::AwaitingHost);
+            turn.pending_host_call().unwrap().dispatch().unwrap();
+            assert_eq!(turn.drive(0).unwrap(), RunStatus::Suspended);
+        }
+        assert_eq!(turn.drive(10).unwrap(), RunStatus::Yielded);
+        assert_eq!(turn.work().instructions, 2);
+        assert_eq!(turn.drive(10).unwrap(), RunStatus::Complete);
+        assert_eq!(returned(turn), [Value::I64(42)]);
+    }
+    assert_eq!(
+        vm.run(entry, &[Value::I64(20)], TraceMask::NONE, None)
+            .unwrap(),
+        [Value::I64(42)]
+    );
+}

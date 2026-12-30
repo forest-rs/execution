@@ -16,6 +16,9 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Return control after a successful host operation with `HostContext::request_yield`.
+  Resume a turn that reports `RunStatus::Yielded` with the next drive. Saving
+  after dispatch also satisfies the request.
 - Declare typed guest imports with `ModuleBuilder::import_function` and supply
   their targets to `Vm::install_with_imports`. `LinkEntry::target` is now optional.
 - Configure external signatures with `HostFunctions::set_fallback` and
