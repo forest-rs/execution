@@ -561,7 +561,7 @@ mod tests {
                 .iter()
                 .map(|entry| entry.span_id)
                 .collect::<Vec<_>>(),
-            [span]
+            [Some(span)]
         );
     }
 }

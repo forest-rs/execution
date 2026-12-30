@@ -84,3 +84,64 @@ fn traps_report_the_span_of_the_trapping_instruction() {
         assert_eq!((trap.func, trap.span_id), (func, span), "{args:?}: {trap}");
     }
 }
+
+#[test]
+fn generated_code_loses_its_previous_span_after_round_trip() {
+    use execution_tape::module::{Module, Pc};
+    use execution_tape::trace::{TraceLocation, TraceSink};
+    use execution_tape::verifier::verify_module_owned;
+    #[derive(Default)]
+    struct Spans(Vec<Option<SpanId>>);
+    impl TraceSink for Spans {
+        fn instr(&mut self, _: &Module, _: TraceLocation, _: Pc, span: Option<SpanId>, _: u16) {
+            self.0.push(span);
+        }
+    }
+    let mut b = ModuleBuilder::new();
+    let f = b
+        .declare_function(FunctionSig {
+            arg_types: vec![U32],
+            ret_types: vec![U32],
+        })
+        .unwrap();
+    let mut a = b.function_asm(f).unwrap();
+    let one = a.alloc_register(U32);
+    let result = a.alloc_register(U32);
+    let mark = SpanId::new(u64::MAX);
+    a.span(mark)
+        .const_u32(one, 1)
+        .span(FIRST)
+        .clear_span()
+        .u32_div(result, one, Reg(1))
+        .span(mark)
+        .ret(Reg::EFFECT, &[result]);
+    b.define_function(f, a).unwrap();
+    let m = verify_module_owned(
+        Module::decode(&b.build().encode()).unwrap(),
+        &execution_tape::verifier::VerifyConfig::default(),
+    )
+    .unwrap();
+    let expected = [Some(mark), None, Some(mark)];
+    let info = m.function(f).unwrap();
+    assert_eq!(
+        info.instructions().map(|i| i.span).collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        info.instructions()
+            .map(|i| i.starts_span)
+            .collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let entry = FuncRef::new(vm.install(m).unwrap(), f);
+    let mut trace = Spans::default();
+    vm.run(entry, &[Value::U32(1)], TraceMask::INSTR, Some(&mut trace))
+        .unwrap();
+    assert_eq!(trace.0, expected);
+    let error = vm
+        .run(entry, &[Value::U32(0)], TraceMask::NONE, None)
+        .unwrap_err();
+    assert!(matches!(error.trap, Trap::DivByZero));
+    assert_eq!(error.span_id, None);
+}
