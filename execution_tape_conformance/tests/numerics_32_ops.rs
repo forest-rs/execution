@@ -742,7 +742,7 @@ fn program(case: &Case) -> Module {
             spans: vec![],
         }],
     );
-    Module::decode(&program.encode()).unwrap()
+    Module::decode(&program.encode().unwrap()).unwrap()
 }
 
 fn inputs(types: &[ValueType]) -> Vec<Vec<Value>> {
@@ -838,7 +838,7 @@ fn constants_round_trip_with_exact_bits() {
             },
         )
         .unwrap();
-    let program = Module::decode(&builder.build().encode()).unwrap();
+    let program = Module::decode(&builder.build().encode().unwrap()).unwrap();
     let disassembly = execution_tape::disasm::disassemble_function(&program, FuncId(0)).unwrap();
     let text: Vec<String> = disassembly.instrs().map(|i| i.to_string()).collect();
     assert!(

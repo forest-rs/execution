@@ -22,8 +22,6 @@ This release has an [MSRV][] of 1.88.
   exact external signatures with `bind_with_fallback`. Native names take precedence.
 - Start with `DecodeLimits::bounded()` and `VerifyConfig::bounded()` for external
   modules. Tune budgets with `const` methods such as `with_max_work` or set fields directly.
-- Use `Module::try_encode` when working with editable raw modules. Invalid
-  arena ranges now fail encoding instead of silently dropping payloads.
 - Inspect exports, typed requirements and data with `VerifiedModule::interface`
   and count declarations and prepared instructions with `summary`.
 - Publish immutable bytes with `ModuleBuilder::define_data` and borrow them
@@ -55,6 +53,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- Use `module.encode()?` on raw modules to handle `format::EncodeError`.
+  `VerifiedModule::encode()` returns bytes directly.
 - Configure verification by updating fields on `VerifyConfig::default()` or
   `VerifyConfig::bounded()`. Both loader configurations are non-exhaustive.
 - End attribution for generated code with `Asm::clear_span()`.

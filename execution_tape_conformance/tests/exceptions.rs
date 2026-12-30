@@ -449,7 +449,10 @@ fn payload_contracts_are_checked_statically_and_where_the_exception_is_raised() 
 fn tags_round_trip_and_disassemble_with_their_names() {
     let f = fixture();
     let program = f.program.module();
-    assert_eq!(&Module::decode(&program.encode()).unwrap(), program);
+    assert_eq!(
+        &Module::decode(&program.encode().unwrap()).unwrap(),
+        program
+    );
     assert_eq!(program.tag_name(f.failed), Some("failed"));
     let text = disassemble(program).to_string();
     assert!(

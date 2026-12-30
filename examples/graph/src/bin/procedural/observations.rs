@@ -454,10 +454,7 @@ impl Capture {
             &joined.into_snapshot(),
             directory.join("timeline.pftrace"),
         )?;
-        fs::write(
-            directory.join("program.extape"),
-            compiled.program.module().encode(),
-        )?;
+        fs::write(directory.join("program.extape"), compiled.program.encode())?;
         fs::write(directory.join("parameters.expr"), SOURCE)?;
         let mut mappings = String::new();
         for (index, (pc, range)) in compiled.ranges.iter().enumerate() {

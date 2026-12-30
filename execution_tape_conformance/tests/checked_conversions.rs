@@ -55,7 +55,7 @@ fn program(input: ValueType, conversions: &[(Emit, ValueType)]) -> VerifiedModul
         body.ret(Reg::EFFECT, &[value, flag]);
         builder.define_function(id, body).unwrap();
     }
-    let bytes = builder.build().encode();
+    let bytes = builder.build().encode().unwrap();
     verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 

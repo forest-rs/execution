@@ -58,7 +58,7 @@ fn headless_source_lookup_borrows_exact_text_and_byte_coordinates() {
     let encoded = map.encode();
     let decoded = SourceMap::decode(&encoded, SourceLimits::default()).unwrap();
     assert_eq!(decoded.encode(), encoded);
-    let same_program = Module::decode(&program.module().encode()).unwrap();
+    let same_program = Module::decode(&program.encode()).unwrap();
     let bound = decoded.bind(&same_program).unwrap();
     let source = bound.lookup(mapped).unwrap();
     assert_eq!(source.text(), "界");

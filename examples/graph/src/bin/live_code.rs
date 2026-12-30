@@ -455,8 +455,8 @@ fn run(view: View, old: &Revision, new: &Revision) -> Result<Story> {
 fn capture(directory: &Path, story: &Story, old: &Revision, new: &Revision) -> Result<()> {
     std::fs::create_dir(directory)?; // A new directory only; never overwrite evidence.
     for (name, data) in [
-        ("old.tape", old.factory.module().module().encode()),
-        ("new.tape", new.factory.module().module().encode()),
+        ("old.tape", old.factory.module().encode()),
+        ("new.tape", new.factory.module().encode()),
         ("old.sources", old.sources.encode()),
         ("new.sources", new.sources.encode()),
         ("story.json", story.json().into_bytes()),

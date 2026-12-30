@@ -83,7 +83,7 @@ fn program() -> Arc<VerifiedModule> {
     }
     body.ret(Reg::EFFECT, &moved);
     builder.define_function(id, body).unwrap();
-    let bytes = builder.build().encode();
+    let bytes = builder.build().encode().unwrap();
     let program = Module::decode(&bytes).unwrap();
     Arc::new(verify_module_owned(program, &VerifyConfig::default()).unwrap())
 }

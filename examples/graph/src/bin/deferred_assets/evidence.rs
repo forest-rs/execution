@@ -424,10 +424,7 @@ impl Evidence {
     ) -> Result<(), Box<dyn Error>> {
         std::fs::create_dir(directory)?;
         let mut files = vec![
-            (
-                "asset.tape".into(),
-                compiled.target.module().module().encode(),
-            ),
+            ("asset.tape".into(), compiled.target.module().encode()),
             ("asset.sources".into(), compiled.sources.encode()),
             (
                 "points.scene".into(),

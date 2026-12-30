@@ -230,7 +230,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         Action::WriteDemo(path) => {
             let record = demo_recording()?;
-            let bytes = record.module().module().encode();
+            let bytes = record.module().encode();
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

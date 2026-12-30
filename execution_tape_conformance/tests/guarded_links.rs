@@ -544,7 +544,7 @@ fn the_verifier_checks_guards_and_their_fallbacks() {
 #[test]
 fn guards_survive_encoding_and_disassemble_with_their_keys() {
     let program = program();
-    let bytes = program.module().encode();
+    let bytes = program.encode();
     let decoded = Module::decode(&bytes).unwrap();
     assert_eq!(decoded.links, program.module().links);
     assert_eq!(
@@ -744,7 +744,7 @@ fn linked_tail_calls_replace_the_root_on_hits_and_misses() {
     a.tail_call_link_guard(guarded, Reg::EFFECT, &[Reg(1), Reg(2)], &[Reg(2), Reg(1)]);
     b.define_function(dispatch, a).unwrap();
 
-    let program = Module::decode(&b.build().encode()).unwrap();
+    let program = Module::decode(&b.build().encode().unwrap()).unwrap();
     let disasm = execution_tape::disasm::disassemble_function(&program, dispatch).unwrap();
     let instr = disasm.instrs().next().unwrap().to_string();
     assert!(
@@ -887,7 +887,7 @@ fn section(bytes: &[u8], tag: u8) -> Option<core::ops::Range<usize>> {
 
 #[test]
 fn malformed_guard_sections_are_rejected() {
-    let bytes = program().module().encode();
+    let bytes = program().encode();
     let payload = section(&bytes, 18).expect("a link guard section");
     // One guard: link 0, one key, fallback MISS.
     assert_eq!(&bytes[payload.clone()], [1, 0, 1, 3]);

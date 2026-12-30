@@ -339,7 +339,7 @@ fn indexed_fields_use_the_original_register_value_and_replay_the_resolved_slot()
         .obj_field_at(Reg(2), Reg(1), Reg(2))
         .ret(Reg::EFFECT, &[Reg(2)]);
     b.define_function(entry, body).unwrap();
-    let decoded = Module::decode(&b.build().encode()).unwrap();
+    let decoded = Module::decode(&b.build().encode().unwrap()).unwrap();
     let program = Arc::new(
         execution_tape::verifier::verify_module_owned(decoded, &VerifyConfig::default()).unwrap(),
     );

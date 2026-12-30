@@ -453,7 +453,7 @@ fn tag_imports_round_trip_through_the_wire_format() {
         text.starts_with("tag#0 import \"boom\" ; payload=[I64]\n"),
         "{text}"
     );
-    let decoded = Module::decode(&program.encode()).unwrap();
+    let decoded = Module::decode(&program.encode().unwrap()).unwrap();
     assert_eq!(decoded.tag_imports, [m.boom]);
     verify_module(&decoded, &VerifyConfig::default()).unwrap();
     let mut forged = decoded.clone();
@@ -472,7 +472,7 @@ fn tag_results_round_trip_and_must_match_on_import() {
         .unwrap();
     let plain = b.declare_tag("plain", &[]).unwrap();
     let program = b.build_verified().unwrap();
-    let decoded = Module::decode(&program.module().encode()).unwrap();
+    let decoded = Module::decode(&program.encode()).unwrap();
     assert_eq!(&decoded, program.module());
     let kinds = |tag: TagId| {
         let entry = decoded.tag(tag).unwrap();

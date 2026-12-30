@@ -34,6 +34,39 @@ pub enum Resource {
     VerificationWork,
 }
 
+/// Failure writing a raw module. Verification also checks instruction semantics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EncodeError {
+    /// An arena, type or constant referenced by the writer is invalid.
+    InvalidMetadata(DecodeError),
+    /// The enclosing region cannot be represented as a one-based index.
+    RegionParent,
+}
+
+impl From<DecodeError> for EncodeError {
+    fn from(error: DecodeError) -> Self {
+        Self::InvalidMetadata(error)
+    }
+}
+
+impl fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidMetadata(error) => write!(f, "invalid module metadata: {error}"),
+            Self::RegionParent => f.write_str("region parent exceeds the wire index range"),
+        }
+    }
+}
+impl core::error::Error for EncodeError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::InvalidMetadata(error) => Some(error),
+            Self::RegionParent => None,
+        }
+    }
+}
+
 /// A decode error for `execution_tape` binary artifacts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

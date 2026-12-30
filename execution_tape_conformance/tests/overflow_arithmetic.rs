@@ -60,7 +60,7 @@ fn program(kind: ValueType) -> VerifiedModule {
     }
     body.ret(Reg::EFFECT, &regs);
     builder.define_function(id, body).unwrap();
-    let bytes = builder.build().encode();
+    let bytes = builder.build().encode().unwrap();
     verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 

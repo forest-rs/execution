@@ -135,7 +135,7 @@ fn entry_arity_errors_allow_context_reuse() {
 fn decoder_rejects_impossible_section_counts() {
     use execution_tape::format::{DecodeError, Writer};
 
-    let encoded = ModuleBuilder::new().build().encode();
+    let encoded = ModuleBuilder::new().build().encode().unwrap();
     for tag in (1..=12).filter(|&tag| tag != 11) {
         let mut payload = Writer::new();
         if tag == 9 {
@@ -158,7 +158,7 @@ fn decoder_rejects_impossible_section_counts() {
 fn decoder_rejects_impossible_nested_counts() {
     use execution_tape::format::{DecodeError, Writer};
 
-    let encoded = ModuleBuilder::new().build().encode();
+    let encoded = ModuleBuilder::new().build().encode().unwrap();
     // Valid prefixes followed by an impossible field, argument, label, span, or tuple count.
     for (tag, prefix) in [
         (3, &[0, 1][..]),
@@ -579,7 +579,7 @@ fn golden_module_bytes_v0_7() {
         0x01,
         0x02,
     ];
-    let bytes = p.encode();
+    let bytes = p.encode().unwrap();
     assert_eq!(bytes, expected);
 
     let back = Module::decode(&bytes).unwrap();
@@ -611,7 +611,7 @@ fn roundtrip_verify_run_pure_ops() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -661,7 +661,7 @@ fn roundtrip_verify_run_cmp_cast_select() {
     .unwrap();
     let p = pb.build_verified().unwrap();
 
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -702,7 +702,7 @@ fn roundtrip_verify_run_u64_ops() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -796,7 +796,7 @@ fn roundtrip_verify_run_f64_ext_ops() {
     .unwrap();
     let p = pb.build_verified().unwrap();
 
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -849,7 +849,7 @@ fn f64_rounding_and_sqrt_program() -> execution_tape::verifier::VerifiedModule {
     .unwrap();
     let p = pb.build_verified().unwrap();
 
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     verify_owned(Module::decode(&bytes).unwrap())
 }
 
@@ -1078,7 +1078,7 @@ fn f64_wasm_parity_program() -> execution_tape::verifier::VerifiedModule {
     .unwrap();
     let p = pb.build_verified().unwrap();
 
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     verify_owned(Module::decode(&bytes).unwrap())
 }
 
@@ -1272,7 +1272,7 @@ fn roundtrip_verify_run_u64_ops_wrap() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1325,7 +1325,7 @@ fn roundtrip_verify_run_u64_bitwise_and_shifts() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1366,7 +1366,7 @@ fn roundtrip_verify_run_u64_ordering() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1409,7 +1409,7 @@ fn roundtrip_verify_run_bool_bitwise() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1466,7 +1466,7 @@ fn roundtrip_verify_run_i64_bitwise_and_shifts() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1507,7 +1507,7 @@ fn roundtrip_verify_run_i64_ordering() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1555,7 +1555,7 @@ fn roundtrip_verify_run_decimal_ops() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1667,7 +1667,7 @@ fn roundtrip_verify_run_f64_ops() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1731,7 +1731,7 @@ fn roundtrip_verify_run_host_call() {
     .unwrap();
 
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1776,7 +1776,7 @@ fn roundtrip_verify_run_host_call_with_aggregate_arg() {
     .unwrap();
 
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -1836,7 +1836,7 @@ fn roundtrip_verify_run_call_indirect_via_func_value() {
     pb.define_function(caller, caller_asm).unwrap();
 
     let p = pb.build_verified().unwrap();
-    let bytes = p.module().encode();
+    let bytes = p.encode();
     let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
@@ -2057,7 +2057,7 @@ fn roundtrip_decode_preserves_symbols_and_consts_shape() {
         vec![],
     );
 
-    let bytes = p.encode();
+    let bytes = p.encode().unwrap();
     let back = Module::decode(&bytes).unwrap();
     assert_eq!(back, p);
 }

@@ -40,7 +40,7 @@ fn program(asm: Asm, args: &[ValueType], returns: &[ValueType]) -> Module {
         )
         .unwrap();
     let p = builder.build();
-    Module::decode(&p.encode()).unwrap()
+    Module::decode(&p.encode().unwrap()).unwrap()
 }
 
 fn verify(asm: Asm, args: &[ValueType], returns: &[ValueType]) -> VerifiedModule {

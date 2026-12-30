@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     builder.define_function(entry, consumer)?;
     builder.set_function_name(entry, "main")?;
     let source = builder.build_checked()?;
-    let bytes = source.encode();
+    let bytes = source.encode()?;
     let program = verify_module_owned(Module::decode(&bytes)?, &VerifyConfig::default())?;
     let values = {
         let mut vm = Vm::new(NoHost, Limits::default());

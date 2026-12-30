@@ -104,7 +104,7 @@ fn rich_indirect_results_roundtrip_and_feed_projection_and_inspection() {
         )
         .unwrap();
     let p = b.build_checked().unwrap();
-    let p = Module::decode(&p.encode()).unwrap();
+    let p = Module::decode(&p.encode().unwrap()).unwrap();
     let verified =
         execution_tape::verifier::verify_module_owned(p, &VerifyConfig::default()).unwrap();
     let mut facts = ModuleAnalysis::from(&verified).function(entry).unwrap();
@@ -264,7 +264,7 @@ fn rich_closure_boundaries_check_hidden_environments_and_do_not_reuse_another_ta
         )
         .unwrap();
     let source = b.build_checked().unwrap();
-    let decoded = Module::decode(&source.encode()).unwrap();
+    let decoded = Module::decode(&source.encode().unwrap()).unwrap();
     assert_eq!(source, decoded);
     let p =
         execution_tape::verifier::verify_module_owned(decoded, &VerifyConfig::default()).unwrap();

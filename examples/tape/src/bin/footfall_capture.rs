@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let events = snapshot.events().len();
     let missed = snapshot.window().missed();
     fs::create_dir_all(&directory)?;
-    fs::write(directory.join("program.extape"), program.module().encode())?;
+    fs::write(directory.join("program.extape"), program.encode())?;
     // Resolve compact capture locations offline against this exact source/program pair.
     fs::write(
         directory.join("program.sources"),

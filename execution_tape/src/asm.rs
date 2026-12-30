@@ -5045,7 +5045,7 @@ mod tests {
         assert!(!program.call_sigs.is_empty());
         assert!(!program.functions.is_empty());
 
-        let bytes = program.encode();
+        let bytes = program.encode().unwrap();
         let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, program);
     }

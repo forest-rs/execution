@@ -325,7 +325,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(prefix) = write {
         let tape = prefix.with_extension("tape");
         let sidecar = prefix.with_extension("sources");
-        write_new(&tape, &prepared.module().encode())?;
+        write_new(&tape, &prepared.encode())?;
         write_new(&sidecar, &sources.encode())?;
         println!("Wrote {tape:?} and {sidecar:?}; source snapshots are included explicitly.");
         if !record {

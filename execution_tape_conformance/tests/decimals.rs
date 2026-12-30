@@ -33,7 +33,7 @@ impl Host for NoHost {
 }
 
 fn verified(builder: ModuleBuilder) -> VerifiedModule {
-    let bytes = builder.build().encode();
+    let bytes = builder.build().encode().unwrap();
     verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 
@@ -248,7 +248,7 @@ fn decimal_ops_program(rounding: DecimalRounding) -> VerifiedModule {
         },
     );
     // Roundtrip through the wire format.
-    let bytes = program.module().encode();
+    let bytes = program.encode();
     verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 
@@ -687,7 +687,7 @@ fn malformed_unused_decimal_ranges_are_rejected_before_preparation() {
 
 #[test]
 fn previous_wire_version_is_rejected_explicitly() {
-    let mut bytes = ModuleBuilder::new().build().encode();
+    let mut bytes = ModuleBuilder::new().build().encode().unwrap();
     for minor in [4_u16, 5, 6] {
         bytes[10..12].copy_from_slice(&minor.to_le_bytes());
         assert!(

@@ -166,9 +166,7 @@ pub struct SourceMap {
     line_starts: Vec<Vec<usize>>,
 }
 fn identity(program: &Module) -> Result<Vec<u8>, SourceError> {
-    program
-        .try_encode()
-        .map_err(|_| SourceError::InvalidProgram)
+    program.encode().map_err(|_| SourceError::InvalidProgram)
 }
 impl SourceMap {
     /// Copies one full canonical program identity and validates all supplied locations and ranges.
@@ -727,7 +725,7 @@ mod tests {
             map.bind(&changed_pool),
             Err(SourceError::ProgramMismatch)
         ));
-        let clone = Module::decode(&program.encode()).unwrap();
+        let clone = Module::decode(&program.encode().unwrap()).unwrap();
         assert!(map.bind(&clone).is_ok());
     }
     #[test]

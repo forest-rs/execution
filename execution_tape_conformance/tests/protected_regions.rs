@@ -732,7 +732,10 @@ fn trace_and_recording_explain_and_replay_a_caught_exception() {
 fn regions_round_trip_and_disassemble_with_their_clauses() {
     let (program, _) = recursion();
     let program = program.module();
-    assert_eq!(&Module::decode(&program.encode()).unwrap(), program);
+    assert_eq!(
+        &Module::decode(&program.encode().unwrap()).unwrap(),
+        program
+    );
     let text = disassemble(program).to_string();
     assert!(
         text.contains("region#0 covers [") && text.contains(": catch tag#0(\"failed\") -> @L"),

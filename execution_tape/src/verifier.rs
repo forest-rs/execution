@@ -147,6 +147,12 @@ fn global_count(functions: &[ExecFunc]) -> u32 {
 }
 
 impl VerifiedModule {
+    /// Encodes the verified module, including optional debug information.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        self.module().encode().expect("verified module metadata")
+    }
+
     /// Borrows named application data. The frontend specifies its contents and version.
     #[must_use]
     pub fn data(&self, name: &str) -> Option<&[u8]> {
