@@ -180,7 +180,7 @@ impl<'a> FunctionAnalysis<'a> {
     fn new(program: &'a Module, function: FuncId) -> Self {
         let definition = &program.functions[function.0 as usize];
         let bytes = definition.bytecode(program).expect("verified bytecode");
-        let decoded = decode_instructions(bytes).expect("verified instructions");
+        let decoded = crate::bytecode::decode_instructions(bytes).expect("verified instructions");
         let blocks = cfg::build_basic_blocks(
             u32::try_from(bytes.len()).expect("verified code size"),
             &decoded,

@@ -35,6 +35,7 @@ impl VerifyError {
             | Self::FunctionOutputNameDuplicate { func, .. }
             | Self::FunctionOutputNameDuplicateRetIndex { func, .. }
             | Self::BadSpanDeltas { func, .. }
+            | Self::Limit { func, .. }
             | Self::RegCountTooLarge { func, .. }
             | Self::ArgCountExceedsRegs { func, .. }
             | Self::InvalidJumpTarget { func, .. }
@@ -182,6 +183,7 @@ impl VerifyError {
             | Self::FunctionOutputNameDuplicate { .. }
             | Self::FunctionOutputNameDuplicateRetIndex { .. }
             | Self::BadSpanDeltas { .. }
+            | Self::Limit { .. }
             | Self::RegCountTooLarge { .. }
             | Self::ArgCountExceedsRegs { .. }
             | Self::HostSigMalformed { .. }

@@ -409,6 +409,17 @@ The serialized program is:
 The header must match version 0.7 exactly. Within that version, unknown section tags are skipped;
 this does not imply compatibility with future wire versions. Known sections are rejected if duplicated.
 
+## Loading budgets
+
+`Module::decode_with_limits` bounds input bytes, nested table counts, constants,
+functions and register declarations before reserving their storage. Counts include
+each length-prefixed table entry and each declared register. `VerifyConfig`
+separately limits total instructions and expanded verification input. Each
+function contributes 1 + span entries + bytecode bytes × register count,
+even when functions reference the same blob. These logical limits are inclusive.
+They do not measure allocator overhead or elapsed time. Set finite budgets for
+external inputs. Ordinary decoding retains the unconstrained defaults.
+
 ## Tracing (hooks)
 
 The VM can optionally emit tracing events to a sink.

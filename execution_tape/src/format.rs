@@ -14,10 +14,37 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::num::{NonZeroU32, NonZeroU64};
 
+/// Logical input limits checked before allocation or instruction preparation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Resource {
+    /// Bytes of the complete serialized input.
+    EncodedBytes,
+    /// Total counted table entries and register declarations.
+    Entries,
+    /// Functions in the function and signature tables.
+    Functions,
+    /// Constant literals.
+    Constants,
+    /// Registers in a single function.
+    Registers,
+    /// Instructions across all functions.
+    Instructions,
+    /// Expanded verification input, including register width.
+    VerificationWork,
+}
+
 /// A decode error for `execution_tape` binary artifacts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DecodeError {
+    /// Decoding would exceed an explicit resource budget.
+    Limit {
+        /// Counted resource.
+        resource: Resource,
+        /// Maximum accepted quantity.
+        limit: usize,
+    },
     /// Input ended unexpectedly.
     UnexpectedEof,
     /// An integer encoding was invalid or overflowed.
@@ -54,6 +81,9 @@ pub enum DecodeError {
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Limit { resource, limit } => {
+                write!(f, "module exceeds {resource:?} limit {limit}")
+            }
             Self::UnexpectedEof => write!(f, "unexpected end of input"),
             Self::InvalidVarint => write!(f, "invalid varint encoding"),
             Self::OutOfBounds => write!(f, "out of bounds"),

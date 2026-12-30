@@ -158,6 +158,106 @@ mod tests {
     use crate::verifier::{verify_module, verify_module_owned};
 
     #[test]
+    fn load_limits_are_inclusive_and_cumulative() {
+        use crate::format::{DecodeError, Resource};
+        use crate::module::DecodeLimits;
+        use crate::verifier::{VerifyConfig, VerifyError};
+        let mut b = ModuleBuilder::new();
+        b.define_data("payload", b"test").unwrap();
+        for _ in 0..2 {
+            let f = b
+                .declare_function(FunctionSig {
+                    arg_types: alloc::vec![],
+                    ret_types: alloc::vec![],
+                })
+                .unwrap();
+            let mut a = b.function_asm(f).unwrap();
+            a.ret(Reg::EFFECT, &[]);
+            b.define_function(f, a).unwrap();
+        }
+        let raw = b.build();
+        let encoded = raw.try_encode().unwrap();
+        let limits = DecodeLimits {
+            max_bytes: encoded.len(),
+            max_constants: 1,
+            max_functions: 2,
+            max_regs_per_function: 1,
+            ..Default::default()
+        };
+        Module::decode_with_limits(&encoded, limits).unwrap();
+        for (bad, want) in [
+            (
+                DecodeLimits {
+                    max_bytes: encoded.len() - 1,
+                    ..limits
+                },
+                Resource::EncodedBytes,
+            ),
+            (
+                DecodeLimits {
+                    max_constants: 0,
+                    ..limits
+                },
+                Resource::Constants,
+            ),
+            (
+                DecodeLimits {
+                    max_entries: 1,
+                    ..limits
+                },
+                Resource::Entries,
+            ),
+            (
+                DecodeLimits {
+                    max_functions: 1,
+                    ..limits
+                },
+                Resource::Functions,
+            ),
+            (
+                DecodeLimits {
+                    max_regs_per_function: 0,
+                    ..limits
+                },
+                Resource::Registers,
+            ),
+        ] {
+            assert!(
+                matches!(Module::decode_with_limits(&encoded,bad),Err(DecodeError::Limit{resource,..}) if resource==want)
+            );
+        }
+        let cfg = VerifyConfig {
+            max_work: raw.bytecode_data.len() + 2,
+            max_instructions: 2,
+            ..Default::default()
+        };
+        verify_module(&raw, &cfg).unwrap();
+        for (bad, want) in [
+            (
+                VerifyConfig {
+                    max_work: cfg.max_work - 1,
+                    ..cfg.clone()
+                },
+                Resource::VerificationWork,
+            ),
+            (
+                VerifyConfig {
+                    max_instructions: 1,
+                    ..cfg
+                },
+                Resource::Instructions,
+            ),
+        ] {
+            let err = verify_module(&raw, &bad).unwrap_err();
+            assert!(matches!(err,VerifyError::Limit{func:FuncId(1),resource,..} if resource==want));
+            assert_eq!(
+                verify_module_owned(raw.clone(), &bad).unwrap_err().error,
+                err
+            );
+        }
+    }
+
+    #[test]
     fn malformed_raw_ranges_are_encoding_errors() {
         let mut b = ModuleBuilder::new();
         b.define_data("image", b"contents").unwrap();

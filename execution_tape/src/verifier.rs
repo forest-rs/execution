@@ -42,9 +42,9 @@ use crate::analysis::dataflow;
 use crate::analysis::init_table::{self, InitTable, InitTableBuilder};
 use crate::analysis::liveness;
 use crate::analysis::protection::Protection;
-use crate::bytecode::{BytecodeError, DecodedInstr, Instr, decode_instructions};
+use crate::bytecode::{BytecodeError, DecodedInstr, Instr, decode_limited};
 use crate::contract::{Contract, ContractKinds, ContractPosition, ContractViolation};
-use crate::format::DecodeError;
+use crate::format::{DecodeError, Resource};
 use crate::host::sig_hash_slices;
 use crate::instr_operands;
 use crate::module::{
@@ -410,6 +410,15 @@ pub enum VerifyError {
     BadSpanDeltas {
         /// Function index within the program.
         func: FuncId,
+    },
+    /// Module verification exceeded a configured input budget.
+    Limit {
+        /// First function that would exceed the budget.
+        func: FuncId,
+        /// Logical unit being counted.
+        resource: Resource,
+        /// Maximum admitted across all functions.
+        limit: usize,
     },
     /// A function declares an absurd register count (implementation-defined upper bound).
     RegCountTooLarge {
@@ -1018,6 +1027,9 @@ impl VerifyError {
                 write!(f, "output name ret index is duplicated: {ret}")
             }
             Self::BadSpanDeltas { .. } => f.write_str("span table has bad pc_deltas"),
+            Self::Limit {
+                resource, limit, ..
+            } => write!(f, "module exceeds {resource:?} limit {limit}"),
             Self::RegCountTooLarge { reg_count, .. } => {
                 write!(f, "reg_count {reg_count} is too large")
             }
@@ -1394,12 +1406,21 @@ fn verify_guest_only_places(
 pub struct VerifyConfig {
     /// Maximum allowed registers per function.
     pub max_regs_per_function: u32,
+    /// Maximum instructions decoded across functions, including unreachable code.
+    pub max_instructions: usize,
+    /// Limit on expanded verification input. Each function costs one unit
+    /// plus span records plus bytecode bytes times declared registers.
+    /// Shared bytecode counts separately per function. This bounds input
+    /// dimensions, not elapsed time or allocator overhead.
+    pub max_work: usize,
 }
 
 impl Default for VerifyConfig {
     fn default() -> Self {
         Self {
             max_regs_per_function: 65_536,
+            max_instructions: usize::MAX,
+            max_work: usize::MAX,
         }
     }
 }
@@ -1408,6 +1429,10 @@ impl Default for VerifyConfig {
 ///
 /// Use [`verify_module_with_lints`] to additionally compute non-fatal diagnostics.
 pub fn verify_module(program: &Module, cfg: &VerifyConfig) -> Result<(), VerifyError> {
+    let mut budget = VerifyBudget {
+        instructions: cfg.max_instructions,
+        work: cfg.max_work,
+    };
     metadata::verify(program)?;
     verify_host_sigs(program)?;
     verify_call_sigs(program)?;
@@ -1418,7 +1443,7 @@ pub fn verify_module(program: &Module, cfg: &VerifyConfig) -> Result<(), VerifyE
 
     for (i, func) in program.functions.iter().enumerate() {
         let func_id = FuncId(u32::try_from(i).unwrap_or(u32::MAX));
-        let _ = verify_function_container(program, func_id, func, cfg, false)?.exec;
+        let _ = verify_function_container(program, func_id, func, cfg, &mut budget, false)?.exec;
     }
     Ok(())
 }
@@ -1428,6 +1453,10 @@ pub fn verify_module_with_lints(
     program: &Module,
     cfg: &VerifyConfig,
 ) -> Result<Vec<VerifyLint>, VerifyError> {
+    let mut budget = VerifyBudget {
+        instructions: cfg.max_instructions,
+        work: cfg.max_work,
+    };
     metadata::verify(program)?;
     verify_host_sigs(program)?;
     verify_call_sigs(program)?;
@@ -1439,7 +1468,7 @@ pub fn verify_module_with_lints(
     let mut lints: Vec<VerifyLint> = Vec::new();
     for (i, func) in program.functions.iter().enumerate() {
         let func_id = FuncId(u32::try_from(i).unwrap_or(u32::MAX));
-        let out = verify_function_container(program, func_id, func, cfg, true)?;
+        let out = verify_function_container(program, func_id, func, cfg, &mut budget, true)?;
         lints.extend(out.lints);
     }
     Ok(lints)
@@ -1505,6 +1534,10 @@ fn verify_functions(
     cfg: &VerifyConfig,
     collect_lints: bool,
 ) -> Result<VerifiedFunctions, VerifyError> {
+    let mut budget = VerifyBudget {
+        instructions: cfg.max_instructions,
+        work: cfg.max_work,
+    };
     metadata::verify(program)?;
     verify_host_sigs(program)?;
     verify_call_sigs(program)?;
@@ -1519,7 +1552,8 @@ fn verify_functions(
     let mut lints: Vec<VerifyLint> = Vec::new();
     for (i, func) in program.functions.iter().enumerate() {
         let func_id = FuncId(u32::try_from(i).unwrap_or(u32::MAX));
-        let out = verify_function_container(program, func_id, func, cfg, collect_lints)?;
+        let out =
+            verify_function_container(program, func_id, func, cfg, &mut budget, collect_lints)?;
         verified_functions.push(out.exec);
         init_tables.push(out.init);
         lints.extend(out.lints);
@@ -1704,13 +1738,31 @@ fn verify_call_sigs(program: &Module) -> Result<(), VerifyError> {
     Ok(())
 }
 
+struct VerifyBudget {
+    instructions: usize,
+    work: usize,
+}
+
 fn verify_function_container(
     program: &Module,
     func_id: FuncId,
     func: &Function,
     cfg: &VerifyConfig,
+    budget: &mut VerifyBudget,
     collect_lints: bool,
 ) -> Result<ExecFuncContainer, VerifyError> {
+    if cfg.max_work != usize::MAX {
+        budget.work = (func.bytecode.len as usize)
+            .checked_mul(func.reg_count as usize)
+            .and_then(|cost| cost.checked_add(func.spans.len as usize))
+            .and_then(|cost| cost.checked_add(1))
+            .and_then(|cost| budget.work.checked_sub(cost))
+            .ok_or(VerifyError::Limit {
+                func: func_id,
+                resource: Resource::VerificationWork,
+                limit: cfg.max_work,
+            })?;
+    }
     if func.reg_count > cfg.max_regs_per_function {
         return Err(VerifyError::RegCountTooLarge {
             func: func_id,
@@ -1766,7 +1818,12 @@ fn verify_function_container(
     verify_span_table(bytecode.len() as u64, spans)
         .map_err(|_| VerifyError::BadSpanDeltas { func: func_id })?;
 
-    let decoded = decode_instructions(bytecode).map_err(|e| match e {
+    let decoded = decode_limited(bytecode, budget.instructions).map_err(|e| match e {
+        BytecodeError::Decode(DecodeError::Limit { resource, .. }) => VerifyError::Limit {
+            func: func_id,
+            resource,
+            limit: cfg.max_instructions,
+        },
         BytecodeError::UnknownOpcode { offset, opcode } => VerifyError::UnknownOpcode {
             func: func_id,
             pc: Pc(offset),
@@ -1774,6 +1831,7 @@ fn verify_function_container(
         },
         BytecodeError::Decode(_) => VerifyError::BytecodeDecode { func: func_id },
     })?;
+    budget.instructions -= decoded.len();
     for di in &decoded {
         let op = di.opcode;
         let schema = di.instr.operand_schema();
@@ -6792,6 +6850,7 @@ mod tests {
     fn verifier_rejects_huge_reg_count() {
         let cfg = VerifyConfig {
             max_regs_per_function: 8,
+            ..Default::default()
         };
         let p = Module::new(
             vec![],
