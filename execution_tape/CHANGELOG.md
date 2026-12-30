@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Name global slots with `ModuleBuilder::set_global_name` and display them in
+  disassembly. `Module::strip_debug_names` keeps exports and source spans.
 - Return control after a successful host operation with `HostContext::request_yield`.
   Resume a turn that reports `RunStatus::Yielded` with the next drive. Saving
   after dispatch also satisfies the request.
@@ -59,6 +61,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- Construct raw modules with `ModuleBuilder` or `Module::new` instead of a
+  struct literal. The editable module is now non-exhaustive.
 - `Host::is_synchronous` takes `HostCallInfo` so dispatch can distinguish an
   import from the same operation bound in another module.
 - Use `module.encode()?` on raw modules to handle `format::EncodeError`.

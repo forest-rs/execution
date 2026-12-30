@@ -12,6 +12,11 @@ workspace root. Binary names and arguments are unchanged by the move into this d
 Tape examples previously run with `-p execution_tape_wind_tunnel` now use
 `-p execution_tape_examples`. The wind tunnels retain benchmarks and standalone performance probes.
 
+## Independently compiled modules
+
+Run `cargo run -p execution_tape_examples --bin modules` to load a stripped caller,
+bind a provider and replace it between two calls in a saved computation.
+
 ## Three places to start
 
 ```sh
