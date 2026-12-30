@@ -31,9 +31,9 @@ impl LabelResolver for DefaultLabelResolver {}
 /// Names are resolved from the supplied program on every call. Function and host-import IDs
 /// are local to a program, so a resolver can be reused across programs without stale labels.
 #[derive(Default, Debug)]
-pub struct ProgramSymbolResolver {}
+pub struct ModuleSymbolResolver {}
 
-impl LabelResolver for ProgramSymbolResolver {
+impl LabelResolver for ModuleSymbolResolver {
     fn call_frame_label(&mut self, func: FuncId, program: &Module) -> Option<String> {
         let name = program.function_name(func)?;
         Some(format!("func:{name}"))
@@ -98,7 +98,7 @@ mod tests {
     fn overlapping_local_ids_resolve_against_each_program() {
         let first = named_program(Some("first"), "host_first", ValueType::I64);
         let second = named_program(Some("second"), "host_second", ValueType::Bool);
-        let mut resolver = ProgramSymbolResolver::default();
+        let mut resolver = ModuleSymbolResolver::default();
         for program in [&first, &second, &first] {
             assert_eq!(
                 resolver.call_frame_label(FuncId(0), program),
@@ -124,7 +124,7 @@ mod tests {
         let named = named_program(Some("named"), "host", ValueType::I64);
         let unnamed = named_program(None, "host", ValueType::I64);
         let empty = ModuleBuilder::new().build();
-        let mut resolver = ProgramSymbolResolver::default();
+        let mut resolver = ModuleSymbolResolver::default();
         assert!(resolver.call_frame_label(FuncId(0), &named).is_some());
         assert_eq!(resolver.call_frame_label(FuncId(0), &unnamed), None);
         assert!(resolver.host_call_label(HostSigId(0), &named).is_some());

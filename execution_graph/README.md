@@ -299,7 +299,7 @@ Tape edges carry `TapeValue`, which owns its immutable result storage. Clone a c
 output to retain it across edits or removal; it remains readable after the executor drops.
 Use `TapeValue::value` and `TapeValue::aggregates` for borrowed inspection. Native nodes
 can adopt portable tuple snapshots through `TapeValue::from_snapshot` without a program.
-Function, closure and nominal aggregate IDs require their exact original prepared program,
+Function, closure and nominal aggregate IDs require their exact original prepared module,
 including IDs nested inside tuples. Foreign and unowned IDs fail before VM or host execution.
 Use `TapeValue::retain_callable` to keep a published function/closure independently executable
 after its graph and executor disappear. It retains the exact code and copies reachable

@@ -395,7 +395,7 @@ changing registrations does not alter existing bindings.
 Bindings belong to the original verified program allocations. `HostBindings::bind` adds another
 program's table, so one host instance serves every unit installed from a bound program, as calls
 across units require. Calls from a program that was never bound, including an equal clone, fail
-with `HostError::ProgramMismatch` before a callback runs. Callbacks still use
+with `HostError::ModuleMismatch` before a callback runs. Callbacks still use
 the ordinary borrowed argument ABI, access recording, runtime return checks, and fuel charging.
 
 Host callbacks can return `HostError::custom(error)` for detailed operation failures. The payload

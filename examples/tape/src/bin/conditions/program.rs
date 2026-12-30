@@ -873,7 +873,7 @@ mod tests {
         let current = compile(expression, 41).unwrap();
         assert!(matches!(
             old.sources.bind(current.program.module()),
-            Err(SourceError::ProgramMismatch)
+            Err(SourceError::ModuleMismatch)
         ));
     }
 

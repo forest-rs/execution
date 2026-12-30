@@ -370,7 +370,7 @@ fn run(view: View, old: &Revision, new: &Revision) -> Result<Story> {
     assert!(
         matches!(
             new.sources.bind(paused.module().module()),
-            Err(SourceError::ProgramMismatch)
+            Err(SourceError::ModuleMismatch)
         ),
         "new source must not bind to paused old code"
     );

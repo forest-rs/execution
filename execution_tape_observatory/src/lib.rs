@@ -8,8 +8,8 @@
 //! breakpoints and cooperative continuation. Host calls perform real effects when executed.
 //!
 //! [`browse`] opens functions, instructions, imports, constants and aggregate types without a VM
-//! or host. Verification runs once on opening; rejected programs remain navigable. [`render_program`]
-//! provides the same initial view without terminal modes. [`ProgramBrowser`] attaches optional
+//! or host. Verification runs once on opening; rejected programs remain navigable. [`render_module`]
+//! provides the same initial view without terminal modes. [`ModuleBrowser`] attaches optional
 //! frontend source snapshots through [`execution_tape::source::SourceMap`]. Span IDs remain opaque; static
 //! register declarations are not runtime values.
 //!
@@ -67,29 +67,29 @@ pub fn explore(record: &Recording) -> io::Result<()> {
 ///
 /// Verifies once on opening; rejected programs remain inspectable with the first diagnostic.
 /// Function names, types, instructions and span identifiers come from the program. This convenience
-/// opens without source snapshots; use [`ProgramBrowser::sources`] to attach explicit frontend
+/// opens without source snapshots; use [`ModuleBrowser::sources`] to attach explicit frontend
 /// mappings. Runtime register values are not reconstructed. Uses [`explore`] terminal lifecycle.
 pub fn browse(program: &Module) -> io::Result<()> {
-    ProgramBrowser::new(program).run()
+    ModuleBrowser::new(program).run()
 }
 
 /// Configured compiled-program browser. Source snapshots are optional, frontend-owned sidecars.
 ///
-/// Existing [`browse`] and [`render_program`] are conveniences for a browser without sources.
+/// Existing [`browse`] and [`render_module`] are conveniences for a browser without sources.
 /// Use this builder to attach sources once, then choose interactive or headless presentation.
-pub struct ProgramBrowser<'a> {
+pub struct ModuleBrowser<'a> {
     program: &'a Module,
     sources: Option<source::BoundSources<'a>>,
 }
-impl std::fmt::Debug for ProgramBrowser<'_> {
+impl std::fmt::Debug for ModuleBrowser<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProgramBrowser")
+        f.debug_struct("ModuleBrowser")
             .field("functions", &self.program.functions.len())
             .field("sources_attached", &self.sources.is_some())
             .finish_non_exhaustive()
     }
 }
-impl<'a> ProgramBrowser<'a> {
+impl<'a> ModuleBrowser<'a> {
     /// Selects a compiled program. It is verified when the view is opened or rendered.
     #[must_use]
     pub fn new(program: &'a Module) -> Self {
@@ -111,7 +111,7 @@ impl<'a> ProgramBrowser<'a> {
         interact(browser::Browser::with_sources(self.program, self.sources))
     }
 
-    /// Renders this browser without terminal modes. Dimensions follow [`render_program`].
+    /// Renders this browser without terminal modes. Dimensions follow [`render_module`].
     pub fn render_text(self, width: u16, height: u16) -> io::Result<String> {
         render_screen(
             || browser::Browser::with_sources(self.program, self.sources),
@@ -200,8 +200,8 @@ pub fn render_text(record: &Recording, width: u16, height: u16) -> io::Result<St
 ///
 /// Performs the same verification as [`browse`], including navigation to a located diagnostic.
 /// Dimensions have the same bounds as [`render_text`]. Does not execute guest code.
-pub fn render_program(program: &Module, width: u16, height: u16) -> io::Result<String> {
-    ProgramBrowser::new(program).render_text(width, height)
+pub fn render_module(program: &Module, width: u16, height: u16) -> io::Result<String> {
+    ModuleBrowser::new(program).render_text(width, height)
 }
 
 fn render_screen<S: Screen>(

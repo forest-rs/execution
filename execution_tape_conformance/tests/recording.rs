@@ -790,7 +790,7 @@ fn missing_masks_program_mismatch_reuse_and_invalid_graphs_never_claim_completen
     .unwrap();
     assert_eq!(
         recorder.finish().status(),
-        Err(&CaptureFault::ProgramMismatch)
+        Err(&CaptureFault::ModuleMismatch)
     );
     let mut recorder = Recorder::new(Arc::clone(&p), RecordLimits::default());
     for _ in 0..2 {

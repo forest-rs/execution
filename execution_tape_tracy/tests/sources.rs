@@ -84,6 +84,6 @@ fn source_binding_is_exact_and_queryable_without_a_tracy_client() {
     stale.const_pool.push(ConstEntry::I64(99));
     assert!(matches!(
         ProfilingTraceSink::new().sources(&stale, &map),
-        Err(SourceError::ProgramMismatch)
+        Err(SourceError::ModuleMismatch)
     ));
 }

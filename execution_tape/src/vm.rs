@@ -21,11 +21,11 @@ use crate::decimal::{self, DecimalError};
 use crate::float;
 use crate::host::{AccessSink, Host, HostContext, HostError, ValueRef};
 use crate::math;
+use crate::memory::{Checkpoint, VmMemory};
 use crate::module::ValueType;
 use crate::module::{ConstEntry, Function, Module};
 use crate::module::{Pc, SpanId};
 use crate::num32;
-use crate::program_memory::{Checkpoint, ProgramMemory};
 use crate::trace::{
     HostCallOutcome, ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent,
 };
@@ -327,7 +327,7 @@ pub enum Trap {
         unit: UnitId,
     },
     /// A retained callable was started in a unit installed from a different program.
-    UnitProgramMismatch {
+    UnitModuleMismatch {
         /// The selected unit.
         unit: UnitId,
     },
@@ -542,8 +542,8 @@ impl fmt::Display for Trap {
             Self::PayloadSizeOverflow => write!(f, "payload size or work calculation overflowed"),
             Self::InvalidPc => write!(f, "invalid pc"),
             Self::UnknownUnit { unit } => write!(f, "unit #{} is not installed in this VM", unit.0),
-            Self::UnitProgramMismatch { unit } => {
-                write!(f, "unit #{} does not run this callable's program", unit.0)
+            Self::UnitModuleMismatch { unit } => {
+                write!(f, "unit #{} does not run this callable's module", unit.0)
             }
             Self::RegOutOfBounds => write!(f, "register out of bounds"),
             Self::ConstOutOfBounds => write!(f, "constant out of bounds"),
@@ -978,7 +978,7 @@ pub struct Vm<H: Host> {
     units: UnitTable,
 
     /// Retained aggregates and temporary allocations from the active run.
-    memory: ProgramMemory,
+    memory: VmMemory,
 
     /// Value groups the embedding registered as collection roots.
     roots: roots::RootTable,
@@ -1337,7 +1337,7 @@ impl<'a> TraceCtx<'a> {
                     .verified(frame.func)
                     .expect("active verified function");
                 open.push(crate::trace::OpenScope {
-                    program: units.unit(frame.unit).program.module(),
+                    module: units.unit(frame.unit).program.module(),
                     kind: ScopeKind::CallFrame {
                         func: FuncRef::new(frame.unit, frame.func),
                         caller: control.caller(index),
@@ -1357,7 +1357,7 @@ impl<'a> TraceCtx<'a> {
             && self.enabled(TraceMask::HOST)
         {
             open.push(crate::trace::OpenScope {
-                program: units.unit(pending.location.unit).program.module(),
+                module: units.unit(pending.location.unit).program.module(),
                 kind: ScopeKind::HostCall {
                     host_sig: pending.import,
                     symbol: pending.symbol,
@@ -1701,7 +1701,7 @@ impl<H: Host> Vm<H> {
             host,
             limits,
             units: UnitTable::default(),
-            memory: ProgramMemory::new(),
+            memory: VmMemory::new(),
             roots: roots::RootTable::default(),
             saved: saved::Store::new(number),
             exec: None,

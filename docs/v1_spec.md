@@ -317,7 +317,7 @@ outcome rather than a VM failure: it carries the tag, its name, and an owned `Va
 the payload taken before rollback. See [Exceptions](#exceptions).
 
 Malformed containers and invalid bytecode fail decoding or verification before execution; they
-are not runtime `InvalidProgram` traps. A failed invocation discards newly allocated aggregates
+are not runtime `InvalidModule` traps. A failed invocation discards newly allocated aggregates
 and preserves the caller's previous output buffer. It cannot undo host effects.
 
 ## Bytecode encoding

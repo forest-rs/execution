@@ -201,7 +201,7 @@ pub(super) fn host(program: &Module, id: HostSigId) -> String {
 pub(super) fn code(record: &Recording, unit: UnitId) -> &Module {
     record
         .unit(unit)
-        .map_or_else(|| record.module().module(), |unit| unit.program.module())
+        .map_or_else(|| record.module().module(), |unit| unit.module.module())
 }
 
 /// A function of any recorded unit, prefixed by its unit when that is not the entry unit.
@@ -379,7 +379,7 @@ pub(super) fn host_error(error: &HostError) -> Cow<'static, str> {
     match error {
         HostError::UnknownSymbol => "unknown symbol".into(),
         HostError::SignatureMismatch => "signature mismatch".into(),
-        HostError::ProgramMismatch => "program mismatch".into(),
+        HostError::ModuleMismatch => "program mismatch".into(),
         HostError::Failed => "host failed".into(),
         HostError::Custom(_) => "typed host failure (payload retained)".into(),
         HostError::Throw(_) => "raised a guest exception".into(),

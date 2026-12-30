@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::*;
-use crate::{render_program, render_screen};
+use crate::{render_module, render_screen};
 use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::module::{Pc, SpanId, ValueType};
 use execution_tape::trace::CodeLocation;
@@ -55,7 +55,7 @@ fn press(view: &mut Browser<'_>, key: KeyCode) {
 #[test]
 fn encoded_program_can_be_browsed_without_a_recording_or_host() {
     let program = Module::decode(&fixture().encode().unwrap()).unwrap();
-    let screen = render_program(&program, 120, 36).unwrap();
+    let screen = render_module(&program, 120, 36).unwrap();
     assert!(screen.contains("PROGRAM · VERIFIED"));
     assert!(screen.contains("DETAILS · VERIFIED"));
     assert!(screen.contains("branch and call"));
@@ -64,7 +64,7 @@ fn encoded_program_can_be_browsed_without_a_recording_or_host() {
     assert!(screen.contains("return"));
     assert!(screen.contains("no execution"));
     assert!(!screen.contains("CAPTURE COMPLETE"));
-    let small = render_program(&program, 79, 24).unwrap();
+    let small = render_module(&program, 79, 24).unwrap();
     assert!(small.contains("current size: 79 × 24"));
 }
 
@@ -168,12 +168,12 @@ fn verifier_failure_opens_exact_instruction_and_remains_navigable() {
 fn malformed_bytecode_and_metadata_remain_inspectable() {
     let mut program = fixture();
     program.bytecode_data[0] = 255;
-    let screen = render_program(&program, 120, 36).unwrap();
+    let screen = render_module(&program, 120, 36).unwrap();
     assert!(screen.contains("REJECTED"));
     assert!(screen.contains("Cannot decode function"));
     program.symbols.clear();
     program.functions[0].register_types.len = u32::MAX;
-    let screen = render_program(&program, 120, 36).unwrap();
+    let screen = render_module(&program, 120, 36).unwrap();
     assert!(screen.contains("REJECTED"));
     assert!(screen.contains("function #0"));
 }
@@ -502,7 +502,7 @@ fn rejection_names_the_function_and_explains_the_nested_member() {
         "{text}"
     );
     assert!(text.contains("Required returned values:\n  r4: tuple(tuple(bool), bool)"));
-    let screen = render_program(&program, 120, 36).unwrap();
+    let screen = render_module(&program, 120, 36).unwrap();
     assert!(screen.contains("make_nested: expected bool, found i64"));
     assert!(!screen.contains("Kind {"));
     assert!(!screen.contains("Result {"));
@@ -817,7 +817,7 @@ fn entry_loops_disclose_invocation_seeds_separately_from_cfg_arms() {
 
 #[test]
 fn frontend_snapshot_is_visible_on_compact_screens_and_follows_diagnostics() {
-    use crate::ProgramBrowser;
+    use crate::ModuleBrowser;
     use execution_tape::source::{
         SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping,
     };
@@ -848,7 +848,7 @@ fn frontend_snapshot_is_visible_on_compact_screens_and_follows_diagnostics() {
         SourceLimits::default(),
     )
     .unwrap();
-    let text = ProgramBrowser::new(&program)
+    let text = ModuleBrowser::new(&program)
         .sources(&sources)
         .unwrap()
         .render_text(80, 24)

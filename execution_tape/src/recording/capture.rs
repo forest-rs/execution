@@ -222,7 +222,7 @@ impl Recorder {
     /// Checks that `program` is the entry program, before the unit table is known.
     fn check(&mut self, program: &Module) -> bool {
         if !core::ptr::eq(program, self.program.module()) {
-            self.fail(CaptureFault::ProgramMismatch);
+            self.fail(CaptureFault::ModuleMismatch);
         }
         self.fault.is_none()
     }
@@ -231,7 +231,7 @@ impl Recorder {
     fn check_at(&mut self, program: &Module, unit: UnitId) -> bool {
         match self.units.get(unit.0 as usize) {
             Some(record) if core::ptr::eq(program, record.program.module()) => {}
-            Some(_) => self.fail(CaptureFault::ProgramMismatch),
+            Some(_) => self.fail(CaptureFault::ModuleMismatch),
             None => self.fail(CaptureFault::ForeignUnit),
         }
         self.fault.is_none()
@@ -1274,7 +1274,7 @@ impl TraceSink for Recorder {
             }
         }
         if !core::ptr::eq(program, self.program.module()) {
-            self.fail(CaptureFault::ProgramMismatch);
+            self.fail(CaptureFault::ModuleMismatch);
             return;
         }
         if self.end.is_some() {

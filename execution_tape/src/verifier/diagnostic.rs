@@ -254,7 +254,7 @@ impl VerifyError {
     /// [`Self::function`] and [`Self::pc`] through a [`crate::source::SourceMap`] for it.
     #[must_use]
     pub fn display_in<'a>(&'a self, program: &'a Module) -> impl fmt::Display + 'a {
-        InProgram {
+        InModule {
             error: self,
             program,
         }
@@ -262,12 +262,12 @@ impl VerifyError {
 }
 
 /// A [`VerifyError`] rendered with names from the rejected program.
-struct InProgram<'a> {
+struct InModule<'a> {
     error: &'a VerifyError,
     program: &'a Module,
 }
 
-impl fmt::Display for InProgram<'_> {
+impl fmt::Display for InModule<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { error, program } = *self;
         let Some(func) = error.function() else {

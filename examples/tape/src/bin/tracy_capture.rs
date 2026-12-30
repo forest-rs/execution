@@ -16,7 +16,7 @@ use execution_tape::value::{FuncId, Value};
 use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 
-use execution_tape_tracy::{ProfilingTraceSink, ProgramSymbolResolver};
+use execution_tape_tracy::{ModuleSymbolResolver, ProfilingTraceSink};
 
 struct EchoHost {
     expected_sig: SigHash,
@@ -154,7 +154,7 @@ fn main() {
     let host = EchoHost { expected_sig };
     let mut vm = Vm::new(host, Limits::default());
 
-    let mut sink = ProfilingTraceSink::with_resolver(ProgramSymbolResolver::default())
+    let mut sink = ProfilingTraceSink::with_resolver(ModuleSymbolResolver::default())
         .sources(program.module(), &sources)
         .expect("matching source map");
     let mask = sink.mask();

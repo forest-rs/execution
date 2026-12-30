@@ -88,8 +88,8 @@ pub struct SourceMapping {
 /// Limits on used input bytes/items; decoded program storage and allocator overhead are additional.
 #[derive(Clone, Copy, Debug)]
 pub struct SourceLimits {
-    /// Maximum canonical encoded program identity bytes.
-    pub program_bytes: usize,
+    /// Maximum canonical encoded module identity bytes.
+    pub module_bytes: usize,
     /// Maximum total UTF-8 snapshot and label bytes.
     pub source_bytes: usize,
     /// Maximum document snapshots.
@@ -102,7 +102,7 @@ pub struct SourceLimits {
 impl Default for SourceLimits {
     fn default() -> Self {
         Self {
-            program_bytes: 64 * 1024 * 1024,
+            module_bytes: 64 * 1024 * 1024,
             source_bytes: 16 * 1024 * 1024,
             documents: 1024,
             lines: 1_000_000,
@@ -120,9 +120,9 @@ pub enum SourceError {
     /// The standalone source sidecar is malformed or unsupported.
     InvalidEncoding,
     /// Required raw program ranges are malformed, or embedded program bytes cannot be decoded.
-    InvalidProgram,
+    InvalidModule,
     /// A map belongs to a different canonical encoded program.
-    ProgramMismatch,
+    ModuleMismatch,
     /// No instruction/declaration exists at this function/PC.
     InvalidLocation(CodeLocation),
     /// Two mappings were supplied for the same instruction.
@@ -146,8 +146,8 @@ impl fmt::Display for SourceError {
         match self {
             Self::Limit(resource) => write!(f, "source map exceeds {resource} limit"),
             Self::InvalidEncoding => f.write_str("invalid or unsupported source sidecar"),
-            Self::InvalidProgram => f.write_str("source map program identity cannot be encoded or decoded"),
-            Self::ProgramMismatch => f.write_str("source map belongs to a different program; regenerate it from this exact compilation"),
+            Self::InvalidModule => f.write_str("source map module identity cannot be encoded or decoded"),
+            Self::ModuleMismatch => f.write_str("source map belongs to a different module; regenerate it from this exact compilation"),
             Self::InvalidLocation(loc) => write!(f, "source mapping has no instruction at f{}:{:04x}", loc.func.0, loc.pc),
             Self::DuplicateLocation(loc) => write!(f, "duplicate source mapping at f{}:{:04x}", loc.func.0, loc.pc),
             Self::InvalidDocument(id) => write!(f, "source mapping references absent document {}", id.0),
@@ -166,7 +166,7 @@ pub struct SourceMap {
     line_starts: Vec<Vec<usize>>,
 }
 fn identity(program: &Module) -> Result<Vec<u8>, SourceError> {
-    program.encode().map_err(|_| SourceError::InvalidProgram)
+    program.encode().map_err(|_| SourceError::InvalidModule)
 }
 impl SourceMap {
     /// Copies one full canonical program identity and validates all supplied locations and ranges.
@@ -195,8 +195,8 @@ impl SourceMap {
             return Err(SourceError::Limit("source bytes"));
         }
         let encoded = identity(program)?;
-        if encoded.len() > limits.program_bytes {
-            return Err(SourceError::Limit("program identity bytes"));
+        if encoded.len() > limits.module_bytes {
+            return Err(SourceError::Limit("module identity bytes"));
         }
         mappings.sort_unstable_by_key(|m| (m.location.func.0, m.location.pc));
         // Sorted mappings let us release each decoded function before decoding the next.
@@ -256,7 +256,7 @@ impl SourceMap {
     /// Validates the full canonical program identity once; lookup thereafter does not encode again.
     pub fn bind<'a>(&'a self, program: &Module) -> Result<BoundSources<'a>, SourceError> {
         if identity(program)? != self.program {
-            return Err(SourceError::ProgramMismatch);
+            return Err(SourceError::ModuleMismatch);
         }
         Ok(BoundSources { map: self })
     }
@@ -321,8 +321,8 @@ impl SourceMap {
         if r.take(5)? != b"ETSM\x01" {
             return Err(SourceError::InvalidEncoding);
         }
-        let program = Module::decode(r.bytes(limits.program_bytes)?)
-            .map_err(|_| SourceError::InvalidProgram)?;
+        let program = Module::decode(r.bytes(limits.module_bytes)?)
+            .map_err(|_| SourceError::InvalidModule)?;
         let count = r.number()?;
         if count > limits.documents {
             return Err(SourceError::Limit("document count"));
@@ -490,7 +490,7 @@ fn safe_label(label: &str) -> String {
 impl fmt::Debug for SourceMap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SourceMap")
-            .field("program_bytes", &self.program.len())
+            .field("module_bytes", &self.program.len())
             .field("documents", &self.documents.len())
             .field("mappings", &self.mappings.len())
             .finish_non_exhaustive()
@@ -713,17 +713,14 @@ mod tests {
             9..11
         );
         let (stale, _) = fixture(43);
-        assert!(matches!(
-            map.bind(&stale),
-            Err(SourceError::ProgramMismatch)
-        ));
+        assert!(matches!(map.bind(&stale), Err(SourceError::ModuleMismatch)));
         let mut changed_pool = program.clone();
         changed_pool
             .const_pool
             .push(crate::module::ConstEntry::I64(9));
         assert!(matches!(
             map.bind(&changed_pool),
-            Err(SourceError::ProgramMismatch)
+            Err(SourceError::ModuleMismatch)
         ));
         let clone = Module::decode(&program.encode().unwrap()).unwrap();
         assert!(map.bind(&clone).is_ok());
@@ -935,7 +932,7 @@ mod tests {
             SourceMap::decode(
                 &bytes,
                 SourceLimits {
-                    program_bytes: 1,
+                    module_bytes: 1,
                     ..SourceLimits::default()
                 }
             ),
@@ -973,7 +970,7 @@ mod tests {
         malformed.functions[0].register_types.len = u32::MAX;
         assert!(matches!(
             map.bind(&malformed),
-            Err(SourceError::InvalidProgram)
+            Err(SourceError::InvalidModule)
         ));
         let mut malformed = p;
         malformed.call_sigs.push(crate::module::CallSigEntry {
@@ -985,7 +982,7 @@ mod tests {
         });
         assert!(matches!(
             map.bind(&malformed),
-            Err(SourceError::InvalidProgram)
+            Err(SourceError::InvalidModule)
         ));
     }
 
@@ -1013,11 +1010,11 @@ mod tests {
             *last = ConstEntry::Decimal(range);
             assert!(matches!(
                 SourceMap::new(&malformed, vec![], vec![], SourceLimits::default()),
-                Err(SourceError::InvalidProgram)
+                Err(SourceError::InvalidModule)
             ));
             assert!(matches!(
                 map.bind(&malformed),
-                Err(SourceError::InvalidProgram)
+                Err(SourceError::InvalidModule)
             ));
         }
     }

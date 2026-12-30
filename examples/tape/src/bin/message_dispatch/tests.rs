@@ -36,7 +36,7 @@ fn guest_sends_select_old_then_new_method_and_charge_callback_work() {
     assert_ne!(report.links[0].location, report.links[1].location);
     assert!(matches!(
         report.old.sources.bind(report.new.program.module()),
-        Err(SourceError::ProgramMismatch)
+        Err(SourceError::ModuleMismatch)
     ));
 }
 

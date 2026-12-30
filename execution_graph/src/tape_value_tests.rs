@@ -346,7 +346,7 @@ fn callable_program_domain_is_enforced_before_execution() {
     assert!(matches!(
         graph.run_node(foreign),
         Err(crate::GraphError::Node {
-            source: TapeError::ProgramMismatch { input: 0 },
+            source: TapeError::ModuleMismatch { input: 0 },
             ..
         })
     ));
@@ -401,13 +401,13 @@ fn nested_scoped_ids_require_program_and_reject_foreign_owners() {
         let (snapshot, _) = heap.into_snapshot(vec![Value::Agg(root)]).unwrap();
         assert!(matches!(
             TapeValue::from_snapshot(snapshot.clone(), None),
-            Err(TapeError::MissingProgram { root: 0 })
+            Err(TapeError::MissingModule { root: 0 })
         ));
         let values = TapeValue::from_snapshot(snapshot, Some(Arc::clone(&a))).unwrap();
         assert!(values[0].validate_input(3, &a).is_ok());
         assert!(matches!(
             values[0].validate_input(3, &b),
-            Err(TapeError::ProgramMismatch { input: 3 })
+            Err(TapeError::ModuleMismatch { input: 3 })
         ));
         let mut portable = AggHeap::new();
         let child = portable.tuple_new(vec![Value::I64(42)]).unwrap();
@@ -439,7 +439,7 @@ fn nested_scoped_ids_require_program_and_reject_foreign_owners() {
         assert!(matches!(
             graph.run_node(node),
             Err(crate::GraphError::Node {
-                source: TapeError::ProgramMismatch { input: 0 },
+                source: TapeError::ModuleMismatch { input: 0 },
                 ..
             })
         ));

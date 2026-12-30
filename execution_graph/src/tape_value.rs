@@ -28,7 +28,7 @@ mod tests;
 /// aggregate outputs from one invocation form a bundle: retaining one keeps that bundle alive.
 /// Dropping its last owner releases it without an executor callback or collection pass.
 ///
-/// Module-local function and nominal type IDs retain their exact prepared program. Portable
+/// Module-local function and nominal type IDs retain their exact prepared module. Portable
 /// scalar and tuple-only values can cross programs; scoped IDs cannot be reinterpreted by a
 /// different program. Host object tokens remain host-owned and do not retain external objects.
 ///
@@ -45,7 +45,7 @@ pub struct TapeValue {
 pub enum TapeValueDomain<'a> {
     /// No program-local IDs occur in this value or its reachable aggregate graph.
     Portable,
-    /// Scoped IDs belong to this exact prepared program. Equivalent names, signatures and
+    /// Scoped IDs belong to this exact prepared module. Equivalent names, signatures and
     /// numeric IDs in another preparation do not establish identity.
     Module(&'a Arc<VerifiedModule>),
     /// A raw aggregate or callable was converted without an owner; execution rejects it.
@@ -158,7 +158,7 @@ impl Origins {
 impl TapeValue {
     /// Adopts a retained snapshot and returns one owned value per root.
     ///
-    /// Supply the exact original prepared program for values containing function, closure,
+    /// Supply the exact original prepared module for values containing function, closure,
     /// struct or array IDs, including IDs nested inside tuples. `None` admits portable roots
     /// only. Supplying a program declares how the snapshot's scoped IDs are interpreted; it
     /// does not translate IDs from another program. Sharing within the snapshot is preserved.
@@ -191,13 +191,13 @@ impl TapeValue {
             }
             let owner = match scope {
                 Scope::Portable => None,
-                Scope::Shaped => Some(program.ok_or(TapeError::MissingProgram { root })?),
+                Scope::Shaped => Some(program.ok_or(TapeError::MissingModule { root })?),
                 Scope::Code(unit) => Some(
                     match units {
                         Some(units) => units.module(unit),
                         None => program,
                     }
-                    .ok_or(TapeError::MissingProgram { root })?,
+                    .ok_or(TapeError::MissingModule { root })?,
                 ),
             };
             programs.push(owner.cloned());
@@ -314,7 +314,7 @@ impl TapeValue {
             .module()
             .is_some_and(|owner| !Arc::ptr_eq(owner, program))
         {
-            return Err(TapeError::ProgramMismatch { input: index });
+            return Err(TapeError::ModuleMismatch { input: index });
         }
         Ok(())
     }
@@ -339,7 +339,7 @@ impl TapeValue {
                     let owner = vm
                         .units()
                         .module(function.unit)
-                        .ok_or(TapeError::MissingProgram { root })?;
+                        .ok_or(TapeError::MissingModule { root })?;
                     outputs.push(Self {
                         repr: Repr::Module {
                             value,

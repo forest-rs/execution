@@ -45,8 +45,8 @@ pub enum TapeError {
     MissingEntry,
     /// This executor already assigned the module a unit and binding set.
     AlreadyInstalled(UnitId),
-    /// A retained root contains program-local IDs without their owning program.
-    MissingProgram {
+    /// A retained root contains module-local IDs without their owning program.
+    MissingModule {
         /// Root index in the retained snapshot.
         root: usize,
     },
@@ -62,8 +62,8 @@ pub enum TapeError {
         /// Positional node input.
         input: usize,
     },
-    /// An input's scoped IDs belong to a different prepared program.
-    ProgramMismatch {
+    /// An input's scoped IDs belong to a different prepared module.
+    ModuleMismatch {
         /// Positional node input, including scoped IDs nested inside aggregates.
         input: usize,
     },
@@ -101,9 +101,9 @@ impl fmt::Display for TapeError {
         match self {
             Self::MissingEntry => f.write_str("module has no default entry"),
             Self::AlreadyInstalled(unit) => write!(f, "module already installed as {unit}"),
-            Self::MissingProgram { root } => write!(
+            Self::MissingModule { root } => write!(
                 f,
-                "snapshot root {root} contains program-local IDs; supply its original prepared program"
+                "snapshot root {root} contains module-local IDs; supply its original prepared module"
             ),
             Self::MixedUnits { first, other } => write!(
                 f,
@@ -113,16 +113,16 @@ impl fmt::Display for TapeError {
                 f,
                 "input {input} contains an unowned aggregate or callable; adopt a retained snapshot with TapeValue::from_snapshot"
             ),
-            Self::ProgramMismatch { input } => write!(
+            Self::ModuleMismatch { input } => write!(
                 f,
-                "input {input} contains IDs belonging to a different prepared program; use its original program or explicitly translate the value"
+                "input {input} contains IDs belonging to a different prepared module; use its original module or explicitly translate the value"
             ),
             Self::Aggregate(error) => write!(f, "aggregate transfer failed: {error}"),
-            Self::Install(error) => write!(f, "installing the node program failed: {error}"),
+            Self::Install(error) => write!(f, "installing the node module failed: {error}"),
             Self::BadEntryFunc { func } => {
                 write!(
                     f,
-                    "bad entry function: f{} is not in the node program",
+                    "bad entry function: f{} is not in the node module",
                     func.0
                 )
             }
@@ -241,7 +241,7 @@ fn plain_values_equal(previous: &Value, next: &Value) -> bool {
 /// attempt. Cached and externally cloned results keep only their immutable publication storage.
 pub struct TapeExecutor<H: Host, O: TapeObserver = NoTapeObserver> {
     vm: Vm<H>,
-    /// Units installed for node programs, keyed by the retained program's address.
+    /// Units installed for node modules, keyed by the retained program's address.
     units: BTreeMap<usize, (Arc<VerifiedModule>, UnitId)>,
     strict_deps: bool,
     early_cutoff: bool,
@@ -470,7 +470,7 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
         let invocation = TapeInvocation {
             node: access.node(),
             attempt: access.attempt(),
-            program: &node.program,
+            module: &node.program,
             entry: node.entry,
         };
         let mut capture = self.observer.begin(invocation);

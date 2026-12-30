@@ -15,11 +15,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     let path = args
         .next()
-        .ok_or("usage: inspect_prepared program.et [function-id [pc]]")?;
+        .ok_or("usage: inspect_prepared module.et [function-id [pc]]")?;
     let selected: Option<u32> = args.next().map(|id| id.parse()).transpose()?;
     let pc: Option<u32> = args.next().map(|pc| pc.parse()).transpose()?;
     if args.next().is_some() {
-        return Err("usage: inspect_prepared program.et [function-id [pc]]".into());
+        return Err("usage: inspect_prepared module.et [function-id [pc]]".into());
     }
     let bytes = std::fs::read(path)?;
     let program = verify_module_owned(Module::decode(&bytes)?, &VerifyConfig::default())?;

@@ -1566,7 +1566,10 @@ fn verify_owned(
             },
             lints,
         )),
-        Err(error) => Err(RejectedModule { error, program }),
+        Err(error) => Err(RejectedModule {
+            error,
+            module: program,
+        }),
     }
 }
 
@@ -1617,7 +1620,7 @@ pub struct RejectedModule {
     /// Why the program was rejected.
     pub error: VerifyError,
     /// The rejected program, unchanged.
-    pub program: Module,
+    pub module: Module,
 }
 
 impl fmt::Debug for RejectedModule {
@@ -1630,7 +1633,7 @@ impl fmt::Debug for RejectedModule {
 
 impl fmt::Display for RejectedModule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.error.display_in(&self.program).fmt(f)
+        self.error.display_in(&self.module).fmt(f)
     }
 }
 
@@ -6033,7 +6036,7 @@ mod tests {
         let rendered = "function #0 \"mistyped\", pc 0 (f32.add r2, [r1, r1]): \
                         r1 declared U32, required F32 (r1 is input \"finish\")";
         let rejected = verify_module_owned(program.clone(), &VerifyConfig::default()).unwrap_err();
-        assert_eq!(rejected.program, program);
+        assert_eq!(rejected.module, program);
         assert!(matches!(
             rejected.error,
             VerifyError::RegisterTypeMismatch { reg: Reg(1), .. }

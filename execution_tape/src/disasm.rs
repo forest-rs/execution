@@ -42,7 +42,10 @@ pub fn disassemble(program: &Module) -> Disassembly<'_> {
                 .unwrap_or_else(|e| FunctionDisassembly::from_error(program, func_id, e)),
         );
     }
-    Disassembly { program, functions }
+    Disassembly {
+        module: program,
+        functions,
+    }
 }
 
 /// Disassembles a [`VerifiedModule`].
@@ -198,7 +201,7 @@ impl Labels {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Disassembly<'a> {
     /// The program that was disassembled.
-    pub program: &'a Module,
+    pub module: &'a Module,
     /// Per-function disassemblies in `FuncId` order.
     pub functions: Vec<FunctionDisassembly<'a>>,
 }
@@ -1731,31 +1734,31 @@ fn fmt_call_sig_annotation(
 
 impl fmt::Display for Disassembly<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(name) = self.program.name() {
-            writeln!(f, "; program=\"{name}\"")?;
+        if let Some(name) = self.module.name() {
+            writeln!(f, "; module=\"{name}\"")?;
             writeln!(f)?;
         }
-        if !self.program.tags.is_empty() {
-            for index in 0..self.program.tags.len() {
+        if !self.module.tags.is_empty() {
+            for index in 0..self.module.tags.len() {
                 let tag = TagId(u32::try_from(index).unwrap_or(u32::MAX));
                 write!(f, "tag#{}", tag.0)?;
-                if self.program.tag_imports.contains(&tag) {
+                if self.module.tag_imports.contains(&tag) {
                     write!(f, " import")?;
                 }
-                match self.program.tag_name(tag) {
+                match self.module.tag_name(tag) {
                     Some(name) => write!(f, " \"{name}\"")?,
                     None => write!(f, " <invalid name>")?,
                 }
-                fmt_tag_payload_annotation(f, self.program, tag)?;
+                fmt_tag_payload_annotation(f, self.module, tag)?;
                 writeln!(f)?;
             }
             writeln!(f)?;
         }
-        if !self.program.links.is_empty() {
-            for (index, entry) in self.program.links.iter().enumerate() {
+        if !self.module.links.is_empty() {
+            for (index, entry) in self.module.links.iter().enumerate() {
                 let link = LinkId(u32::try_from(index).unwrap_or(u32::MAX));
                 write!(f, "link#{}", link.0)?;
-                match self.program.link_name(link) {
+                match self.module.link_name(link) {
                     Some(name) => write!(f, " \"{name}\"")?,
                     None => write!(f, " <invalid name>")?,
                 }
@@ -1763,7 +1766,7 @@ impl fmt::Display for Disassembly<'_> {
                     Some(func) => write!(f, " -> f{}", func.0)?,
                     None => f.write_str(" -> import")?,
                 }
-                fmt_call_sig_annotation(f, self.program, entry.call_sig)?;
+                fmt_call_sig_annotation(f, self.module, entry.call_sig)?;
                 writeln!(f)?;
             }
             writeln!(f)?;
@@ -1773,24 +1776,24 @@ impl fmt::Display for Disassembly<'_> {
                 writeln!(f)?;
             }
             write!(f, "func f{}:", fd.func().0)?;
-            if let Some(name) = self.program.function_name(fd.func()) {
+            if let Some(name) = self.module.function_name(fd.func()) {
                 write!(f, " ; name=\"{name}\"")?;
             }
             writeln!(f)?;
-            fmt_named_func_arg_bindings(f, self.program, fd.func())?;
+            fmt_named_func_arg_bindings(f, self.module, fd.func())?;
             if let Some(e) = fd.error() {
                 writeln!(f, "  <decode error: {e:?}>")?;
                 continue;
             }
 
             let labels = fd.labels();
-            fmt_regions(f, self.program, fd.func(), labels.pcs())?;
+            fmt_regions(f, self.module, fd.func(), labels.pcs())?;
 
             for iv in fd.instrs() {
                 let pc = iv.pc();
                 if let Some(label_ix) = labels.label_index(pc) {
                     write!(f, "  @L{label_ix}:")?;
-                    if let Some(name) = self.program.label_name(fd.func(), pc) {
+                    if let Some(name) = self.module.label_name(fd.func(), pc) {
                         write!(f, " ; name=\"{name}\"")?;
                     }
                     writeln!(f)?;
@@ -2334,7 +2337,7 @@ mod tests {
         let vp = pb.build_verified().unwrap();
 
         let text = disassemble(vp.module()).to_string();
-        assert!(text.contains("; program=\"my_program\""));
+        assert!(text.contains("; module=\"my_program\""));
         assert!(text.contains("func f0: ; name=\"main\""));
         assert!(text.contains("; name=\"then\""));
         assert!(text.contains("; name=\"else\""));

@@ -800,7 +800,7 @@ fn recorded_instructions_follow_exact_source_snapshots_and_reject_stale_bundles(
     let stale = SourceMap::new(&other, vec![], vec![], SourceLimits::default()).unwrap();
     assert!(matches!(
         RecordingExplorer::new(&record).sources(&stale),
-        Err(SourceError::ProgramMismatch)
+        Err(SourceError::ModuleMismatch)
     ));
 }
 

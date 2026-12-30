@@ -2179,7 +2179,7 @@ mod tape_tests {
         let bad_entry =
             GraphError::InvalidNode(TapeError::BadEntryFunc { func: FuncId(99) }).to_string();
         assert!(bad_entry.contains("f99"));
-        assert!(bad_entry.contains("not in the node program"));
+        assert!(bad_entry.contains("not in the node module"));
 
         let bad_arity = GraphError::InvalidNode(TapeError::BadInputArity {
             func: FuncId(1),

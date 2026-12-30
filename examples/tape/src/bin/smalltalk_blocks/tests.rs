@@ -282,7 +282,7 @@ fn changing_block_return_semantics_invalidates_the_old_source_sidecar() {
     let normal = program::compile(false).unwrap();
     assert!(matches!(
         lexical.sources.bind(normal.program.module()),
-        Err(SourceError::ProgramMismatch)
+        Err(SourceError::ModuleMismatch)
     ));
 }
 

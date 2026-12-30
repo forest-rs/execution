@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if static_view {
-        let viewer = execution_tape_observatory::ProgramBrowser::new(fixture.program.module())
+        let viewer = execution_tape_observatory::ModuleBrowser::new(fixture.program.module())
             .sources(&fixture.sources)?;
         if explore {
             viewer.run()?;

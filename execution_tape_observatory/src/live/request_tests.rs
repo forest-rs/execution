@@ -302,7 +302,7 @@ fn stale_parent_sources_are_rejected_independently_of_the_child_source_map() {
         .unwrap();
     assert!(matches!(
         LiveExplorer::new(call).requested_by(&request, Some(&wrong_sources)),
-        Err(SourceError::ProgramMismatch)
+        Err(SourceError::ModuleMismatch)
     ));
 }
 
