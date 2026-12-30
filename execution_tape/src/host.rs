@@ -809,6 +809,20 @@ impl<'a> ValueRef<'a> {
     }
 }
 
+/// The exact import a yielding turn is about to call.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct HostCallInfo<'a> {
+    /// Module declaring this operation.
+    pub module: &'a Module,
+    /// Import index within that module.
+    pub id: HostSigId,
+    /// Resolved operation name.
+    pub symbol: &'a str,
+    /// Declared signature hash.
+    pub sig_hash: SigHash,
+}
+
 /// Host call interface.
 ///
 /// The interpreter provides:
@@ -843,7 +857,7 @@ pub trait Host {
         ctx: HostContext<'_, '_>,
     ) -> Result<u64, HostError>;
 
-    /// Whether calls to the import `symbol` with `sig_hash` are synchronous: answered by
+    /// Whether calls to this module and import are synchronous, answered by
     /// [`Self::call`] where they execute, even in a turn that yields host calls.
     ///
     /// A turn started with [`TurnOptions::yield_host_calls`] stops at every other host call and
@@ -870,8 +884,7 @@ pub trait Host {
     /// [`TurnOptions::yield_host_calls`]: crate::vm::TurnOptions::yield_host_calls
     /// [`PendingHostCall`]: crate::vm::PendingHostCall
     /// [`PendingHostCall::dispatch`]: crate::vm::PendingHostCall::dispatch
-    fn is_synchronous(&self, symbol: &str, sig_hash: SigHash) -> bool {
-        let _ = (symbol, sig_hash);
+    fn is_synchronous(&self, _import: HostCallInfo<'_>) -> bool {
         false
     }
 

@@ -123,11 +123,12 @@
 //! Run `cargo run -p execution_tape_examples --bin bound_host` to see two VMs reuse the
 //! same code and callbacks with independent counters.
 //!
-//! For a host that loads operation descriptions at runtime, start with
-//! [`HostFunctions::catalog`](host_binding::HostFunctions::catalog) or an empty
-//! [`HostCatalog`](host_catalog::HostCatalog). Add each advertised overload as a
-//! [`HostSpec`](host_catalog::HostSpec) and call
-//! [`VerifiedModule::check_host_catalog`](verifier::VerifiedModule::check_host_catalog)
+//! For runtime declarations, build a [`host_catalog::HostCatalog`] from the advertised
+//! [`host_catalog::HostSpec`] overloads. For mixed dispatch, configure the external
+//! catalog and callback with [`host_binding::HostFunctions::set_fallback`] before
+//! calling `resolve` or `bind`. Native operations own all overloads of their names.
+//! To validate separately, pass the resulting [`host_binding::HostFunctions::catalog`]
+//! to [`verifier::VerifiedModule::check_host_catalog`]
 //! before starting the guest. On failure, inspect `imports` for missing symbols,
 //! expected and available signatures and reachable call sites. An unused declaration
 //! can still fail validation. The separate `calls` list reports policy rejections
@@ -523,7 +524,7 @@
 //! return arrays and reusable buffers work with the same ABI as `Host::call`.
 //!
 //! A host can keep imports it would only ever dispatch out of that round trip:
-//! `Host::is_synchronous(symbol, sig_hash)` marks them, and the turn calls them inline through
+//! `Host::is_synchronous(import)` marks them, and the turn calls them inline through
 //! `Host::call` without stopping. They spend and record exactly what a dispatched call does, and
 //! cannot suspend or call back into the guest.
 //!

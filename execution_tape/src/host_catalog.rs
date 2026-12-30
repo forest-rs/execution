@@ -79,7 +79,7 @@ impl From<crate::host_binding::HostImport> for HostSpec {
 ///     )
 ///     .is_some());
 /// ```
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostCatalog {
     specs: Vec<HostSpec>,
 }
@@ -88,6 +88,18 @@ impl HostCatalog {
     /// Create an empty catalog.
     pub fn new() -> Self {
         Self { specs: Vec::new() }
+    }
+
+    /// Number of declarations including duplicates.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.specs.len()
+    }
+
+    /// Whether the catalog contains no declarations.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.specs.is_empty()
     }
 
     /// Add a host spec.

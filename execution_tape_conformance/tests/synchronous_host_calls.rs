@@ -51,8 +51,8 @@ impl<const SYNC: bool> Host for Answers<SYNC> {
         }
     }
 
-    fn is_synchronous(&self, symbol: &str, _: SigHash) -> bool {
-        SYNC && symbol == CONVERT
+    fn is_synchronous(&self, import: execution_tape::host::HostCallInfo<'_>) -> bool {
+        SYNC && import.symbol == CONVERT
     }
 }
 
@@ -290,7 +290,7 @@ fn a_failing_synchronous_call_traps_where_it_runs() {
         ) -> Result<u64, HostError> {
             Err(HostError::Failed)
         }
-        fn is_synchronous(&self, _: &str, _: SigHash) -> bool {
+        fn is_synchronous(&self, _: execution_tape::host::HostCallInfo<'_>) -> bool {
             true
         }
     }
@@ -476,7 +476,7 @@ impl<const SYNC: bool> Host for Builder<SYNC> {
         }
     }
 
-    fn is_synchronous(&self, _: &str, _: SigHash) -> bool {
+    fn is_synchronous(&self, _: execution_tape::host::HostCallInfo<'_>) -> bool {
         SYNC
     }
 }

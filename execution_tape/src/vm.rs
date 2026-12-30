@@ -4474,7 +4474,12 @@ impl<H: Host> Vm<H> {
                     // A synchronous import is answered here even when the turn yields host calls.
                     if YIELD
                         && control.yield_host_calls
-                        && !self.host.is_synchronous(sym, hs.sig_hash)
+                        && !self.host.is_synchronous(crate::host::HostCallInfo {
+                            module: program_ref,
+                            id: *host_sig,
+                            symbol: sym,
+                            sig_hash: hs.sig_hash,
+                        })
                     {
                         control.pending_host = Some(host_call::PendingHost {
                             location: TraceLocation {

@@ -26,7 +26,9 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef, sig_hash};
+use crate::host::{
+    Host, HostContext, HostError, HostSig, SigHash, ValueRef, sig_hash, sig_hash_slices,
+};
 use crate::host_catalog::HostCatalog;
 use crate::module::{HostSigId, HostTypeId, Module, Pc, SpanId, ValueType};
 use crate::trace::CodeLocation;
@@ -255,6 +257,7 @@ type Overloads<S> = BTreeMap<SigHash, Operation<S>>;
 /// implementations. No host state or program reference is retained by this registry.
 pub struct HostFunctions<S> {
     operations: BTreeMap<Box<str>, Overloads<S>>,
+    fallback: Option<(HostCatalog, HostCallback<S>)>,
 }
 
 impl<S> Default for HostFunctions<S> {
@@ -277,6 +280,7 @@ impl<S> HostFunctions<S> {
     pub fn new() -> Self {
         Self {
             operations: BTreeMap::new(),
+            fallback: None,
         }
     }
 
@@ -306,19 +310,34 @@ impl<S> HostFunctions<S> {
     ///
     /// Returns whether `import` is registered. Bindings made earlier keep their marks.
     pub fn mark_synchronous(&mut self, import: HostImport) -> bool {
-        let signature = import.signature();
-        let operation = self
+        self.mark_synchronous_parts(import.symbol, import.args, import.rets)
+    }
+
+    /// Marks one exact overload registered with [`Self::register`] for inline dispatch,
+    /// as [`Self::mark_synchronous`] does for a static import.
+    ///
+    /// Returns false for missing or delegated signatures. Existing bindings keep
+    /// their original dispatch policy.
+    pub fn mark_synchronous_by_signature(&mut self, symbol: &str, signature: &HostSig) -> bool {
+        self.mark_synchronous_parts(symbol, &signature.args, &signature.rets)
+    }
+
+    fn mark_synchronous_parts(
+        &mut self,
+        symbol: &str,
+        args: &[ValueType],
+        rets: &[ValueType],
+    ) -> bool {
+        let Some(operation) = self
             .operations
-            .get_mut(import.symbol)
-            .and_then(|overloads| overloads.get_mut(&sig_hash(&signature)))
-            .filter(|operation| operation.signature == signature);
-        match operation {
-            Some(operation) => {
-                operation.synchronous = true;
-                true
-            }
-            None => false,
-        }
+            .get_mut(symbol)
+            .and_then(|overloads| overloads.get_mut(&sig_hash_slices(args, rets)))
+            .filter(|op| op.signature.args == args && op.signature.rets == rets)
+        else {
+            return false;
+        };
+        operation.synchronous = true;
+        true
     }
 
     fn insert(
@@ -356,11 +375,9 @@ impl<S> HostFunctions<S> {
         Ok(())
     }
 
-    /// Copies the registered symbols and signatures into a callback-free catalog.
-    ///
-    /// Extend the result with runtime declarations before calling
-    /// [`VerifiedModule::check_host_catalog`] to check a mixed native and external host.
-    /// Later registrations do not affect this snapshot.
+    /// Snapshots the signatures that can bind, including delegated operations
+    /// whose names have no native owner. Use [`Self::resolve`] for per-import routes.
+    /// Adding declarations to this standalone catalog does not register callbacks.
     #[must_use]
     pub fn catalog(&self) -> HostCatalog {
         let mut catalog = HostCatalog::new();
@@ -372,6 +389,14 @@ impl<S> HostFunctions<S> {
                     &op.signature.rets,
                 ));
             }
+        }
+        if let Some((external, _)) = &self.fallback {
+            catalog.extend(
+                external
+                    .iter()
+                    .filter(|spec| !self.operations.contains_key(&spec.symbol))
+                    .cloned(),
+            );
         }
         catalog
     }
@@ -446,48 +471,49 @@ impl<S> HostFunctions<S> {
         program: &Arc<VerifiedModule>,
         check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
     ) -> Result<HostBindings<S>, BindingError> {
-        let (table, mut error) = match self.table(program) {
+        Ok(HostBindings {
+            tables: Arc::from([self.checked_table(program, check)?]),
+        })
+    }
+
+    fn checked_table<E: fmt::Display>(
+        &self,
+        module: &Arc<VerifiedModule>,
+        check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
+    ) -> Result<Table<S>, BindingError> {
+        let table = self.raw_table(module);
+        let (table, mut error) = match table {
             Ok(table) => (Some(table), BindingError::default()),
             Err(error) => (None, error),
         };
-        error.calls = check_calls(program, &mut error.imports, check);
+        error.calls = check_calls(module, &mut error.imports, check);
         match table {
-            Some(table) if error.calls.is_empty() => Ok(HostBindings {
-                tables: Arc::from([table]),
-            }),
+            Some(table) if error.calls.is_empty() => Ok(table),
             _ => Err(error),
         }
     }
 
-    fn table(&self, program: &Arc<VerifiedModule>) -> Result<Table<S>, BindingError> {
-        let callbacks = resolve_imports(program.module(), |symbol, hash, args, rets| {
-            self.select(symbol, hash, args, rets, None)
-                .map(|op| op.expect("delegation disabled").callback)
-        })?;
-        Ok(self.make_table(program, callbacks))
+    fn table(&self, module: &Arc<VerifiedModule>) -> Result<Table<S>, BindingError> {
+        self.raw_table(module).map_err(|mut error| {
+            check_calls(module, &mut error.imports, |_| Ok::<(), &str>(()));
+            error
+        })
     }
 
-    fn make_table(
-        &self,
-        program: &Arc<VerifiedModule>,
-        callbacks: Vec<HostCallback<S>>,
-    ) -> Table<S> {
-        // Already ordered by symbol and signature hash, as the registry is.
-        let synchronous = self
-            .operations
-            .iter()
-            .flat_map(|(symbol, overloads)| {
-                overloads
-                    .iter()
-                    .filter(|(_, operation)| operation.synchronous)
-                    .map(|(&hash, _)| (symbol.clone(), hash))
-            })
-            .collect();
-        Table {
-            program: Arc::clone(program),
+    fn raw_table(&self, module: &Arc<VerifiedModule>) -> Result<Table<S>, BindingError> {
+        let callbacks = resolve_imports(module.module(), |symbol, hash, args, rets| {
+            self.select(symbol, hash, args, rets)
+                .map(|(callback, route)| {
+                    (
+                        callback,
+                        matches!(route, HostRoute::Native { synchronous: true }),
+                    )
+                })
+        })?;
+        Ok(Table {
+            program: module.clone(),
             callbacks: callbacks.into_boxed_slice(),
-            synchronous,
-        }
+        })
     }
 }
 
@@ -538,6 +564,9 @@ impl VerifiedModule {
     }
 
     /// Validates imports against signatures supplied at runtime, without registering callbacks.
+    /// A flat catalog has no native ownership policy. For a mixed registry, configure
+    /// [`HostFunctions::set_fallback`] first, then inspect [`HostFunctions::catalog`]
+    /// or [`HostFunctions::resolve`].
     ///
     /// This is the owned-declaration counterpart of [`Self::check_host_calls`]. Each
     /// import must match a symbol, argument types and result types exactly. Overloads
@@ -683,9 +712,7 @@ fn check_calls<E: fmt::Display>(
 /// The validated callbacks of one program, indexed by its import IDs.
 struct Table<S> {
     program: Arc<VerifiedModule>,
-    callbacks: Box<[HostCallback<S>]>,
-    /// Operations marked synchronous when this table was bound, ordered.
-    synchronous: Box<[(Box<str>, SigHash)]>,
+    callbacks: Box<[(HostCallback<S>, bool)]>,
 }
 
 impl<S> Clone for Table<S> {
@@ -693,7 +720,6 @@ impl<S> Clone for Table<S> {
         Self {
             program: Arc::clone(&self.program),
             callbacks: self.callbacks.clone(),
-            synchronous: self.synchronous.clone(),
         }
     }
 }
@@ -739,6 +765,18 @@ impl<S> HostBindings<S> {
         program: &Arc<VerifiedModule>,
     ) -> Result<(), BindingError> {
         self.replace_table(functions.table(program)?);
+        Ok(())
+    }
+
+    /// Like [`Self::bind`], also validate statically reachable calls before
+    /// replacing any existing table. Applies to native and delegated imports.
+    pub fn bind_checked<E: fmt::Display>(
+        &mut self,
+        functions: &HostFunctions<S>,
+        module: &Arc<VerifiedModule>,
+        check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
+    ) -> Result<(), BindingError> {
+        self.replace_table(functions.checked_table(module, check)?);
         Ok(())
     }
 
@@ -871,22 +909,19 @@ impl<S> Host for BoundHost<S> {
             .iter()
             .find(|table| core::ptr::eq(table.program.module(), program))
             .ok_or(HostError::ProgramMismatch)?;
-        let callback = table
+        let (callback, _) = table
             .callbacks
             .get(ctx.host_sig_id().0 as usize)
             .ok_or(HostError::UnknownSymbol)?;
         callback(&mut self.state, args, rets, ctx)
     }
 
-    /// Whether the registry this host's bindings came from marked the operation synchronous
-    /// ([`HostFunctions::mark_synchronous`]) when any of its programs was bound.
-    fn is_synchronous(&self, symbol: &str, sig_hash: SigHash) -> bool {
-        self.tables.iter().any(|table| {
-            table
-                .synchronous
-                .binary_search_by(|(marked, hash)| (&**marked, *hash).cmp(&(symbol, sig_hash)))
-                .is_ok()
-        })
+    fn is_synchronous(&self, import: crate::host::HostCallInfo<'_>) -> bool {
+        self.tables
+            .iter()
+            .find(|table| core::ptr::eq(table.program.module(), import.module))
+            .and_then(|table| table.callbacks.get(import.id.0 as usize))
+            .is_some_and(|&(_, synchronous)| synchronous)
     }
 
     /// The answer of the callback given to [`Self::with_object_key`], or `None` without one.
@@ -980,8 +1015,7 @@ pub struct ImportError {
     pub expected: HostSig,
     /// Signatures available for the symbol; empty when the symbol is unknown.
     pub available: Vec<HostSig>,
-    /// Reachable uses in function and bytecode order for checked binding and validation.
-    /// [`HostFunctions::bind`] only checks declarations and leaves this empty.
+    /// Reachable uses in function and bytecode order. Empty for unused imports.
     pub sites: Vec<CodeLocation>,
 }
 
@@ -1147,6 +1181,94 @@ mod tests {
     }
 
     #[test]
+    fn clearing_the_fallback_preserves_existing_bindings() {
+        let module = program("op");
+        let mut functions = HostFunctions::new();
+        let mut catalog = HostCatalog::new();
+        catalog.push(HostImport::new("op", &[ValueType::I64], &[ValueType::I64]).into());
+        functions.set_fallback(catalog, increment);
+        assert!(!functions.mark_synchronous_by_signature("op", &signature()));
+        let delegated = functions.bind(&module).unwrap();
+        functions.clear_fallback();
+        assert!(functions.catalog().is_empty());
+        assert!(!functions.resolve(&module).can_bind());
+        assert!(functions.bind(&module).is_err());
+
+        let mut vm = Vm::new(delegated.with_state(0), Limits::default());
+        let unit = vm.install(module).unwrap();
+        assert_eq!(
+            vm.run(
+                FuncRef::new(unit, FuncId(0)),
+                &[Value::I64(41)],
+                TraceMask::NONE,
+                None
+            )
+            .unwrap(),
+            [Value::I64(42)]
+        );
+    }
+
+    #[test]
+    fn runtime_marks_select_only_the_exact_registered_signature() {
+        let module = program("op");
+        let mut functions = HostFunctions::new();
+        let name = alloc::string::String::from("op");
+        functions
+            .register(name.as_str(), signature(), increment)
+            .unwrap();
+        let other = HostSig {
+            args: vec![],
+            rets: vec![],
+        };
+        assert!(!functions.mark_synchronous_by_signature(&name, &other));
+        functions
+            .register(name.as_str(), other.clone(), increment)
+            .unwrap();
+        assert!(functions.mark_synchronous_by_signature(&name, &other));
+        assert_eq!(
+            functions.resolve(&module).imports[0].route,
+            HostRoute::Native { synchronous: false }
+        );
+        assert!(functions.mark_synchronous_by_signature(&name, &signature()));
+        assert_eq!(
+            functions.resolve(&module).imports[0].route,
+            HostRoute::Native { synchronous: true }
+        );
+    }
+
+    #[test]
+    fn a_native_binding_cannot_force_another_modules_fallback_inline() {
+        use crate::vm::{RunStatus, TurnOptions};
+        let op = HostImport::new("op", &[ValueType::I64], &[ValueType::I64]);
+        let delegated = program("op");
+        let mut external = HostCatalog::new();
+        external.push(op.into());
+        let mut js = HostFunctions::new();
+        js.set_fallback(external, increment);
+        let mut bindings = js.bind(&delegated).unwrap();
+        let mut native = HostFunctions::new();
+        native.implement(op, increment).unwrap();
+        assert!(native.mark_synchronous(op));
+        let other = program("op");
+        bindings.bind(&native, &other).unwrap();
+        let mut vm = Vm::new(bindings.with_state(0), Limits::default());
+        for (module, status) in [
+            (delegated, RunStatus::AwaitingHost),
+            (other, RunStatus::Complete),
+        ] {
+            let unit = vm.install(module).unwrap();
+            let mut turn = vm
+                .start(
+                    FuncRef::new(unit, FuncId(0)),
+                    &[Value::I64(0)],
+                    TurnOptions::default().yield_host_calls(),
+                )
+                .unwrap();
+            assert_eq!(turn.drive(10).unwrap(), status);
+        }
+    }
+
+    #[test]
     fn mixed_dispatch_and_resolution_agree_without_masking_native_errors() {
         use crate::host_catalog::HostSpec;
         use ValueType::I64;
@@ -1170,7 +1292,7 @@ mod tests {
         functions.implement(local, increment).unwrap();
         assert!(functions.mark_synchronous(local));
         let mut js = HostCatalog::new();
-        let report = functions.resolve(&m, &js);
+        let report = functions.resolve(&m);
         assert!(!report.can_bind());
         assert_eq!(
             report.imports[0].route,
@@ -1179,20 +1301,19 @@ mod tests {
         assert_eq!(report.imports[1].route, HostRoute::Missing);
         assert_eq!(report.imports[1].sites.len(), 1);
         js.push(HostSpec::new("bundle", &[I64], &[I64]));
-        let report = functions.resolve(&m, &js);
+        functions.set_fallback(js, |state, args, out, ctx| {
+            assert_eq!(ctx.host_sig_id(), HostSigId(1));
+            *state += 10;
+            let [ValueRef::I64(x)] = args else {
+                return Err(HostError::Failed);
+            };
+            out[0] = Value::I64(*x * 2);
+            Ok(0)
+        });
+        let report = functions.resolve(&m);
         assert!(report.can_bind());
         assert_eq!(report.imports[1].route, HostRoute::Deferred);
-        let mut bindings = functions
-            .bind_with_fallback(&m, &js, |state, args, out, ctx| {
-                assert_eq!(ctx.host_sig_id(), HostSigId(1));
-                *state += 10;
-                let [ValueRef::I64(x)] = args else {
-                    return Err(HostError::Failed);
-                };
-                out[0] = Value::I64(*x * 2);
-                Ok(0)
-            })
-            .unwrap();
+        let mut bindings = functions.bind(&m).unwrap();
         functions
             .register(
                 "bundle",
@@ -1204,12 +1325,18 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(
-            functions.resolve(&m, &js).imports[1].route,
+            functions.resolve(&m).imports[1].route,
             HostRoute::Incompatible(_)
         ));
-        let error = bindings
-            .bind_with_fallback(&functions, &m, &js, increment)
-            .unwrap_err();
+        assert!(
+            m.check_host_catalog(&functions.catalog(), |_| Ok::<(), &str>(()))
+                .is_err()
+        );
+        assert_eq!(
+            functions.bind(&m).unwrap_err().imports[0].sites,
+            report.imports[1].sites
+        );
+        let error = bindings.bind(&functions, &m).unwrap_err();
         assert_eq!(error.imports[0].sites, report.imports[1].sites);
         let mut vm = Vm::new(bindings.with_state(0), Limits::default());
         let unit = vm.install(m).unwrap();

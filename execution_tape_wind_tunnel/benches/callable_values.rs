@@ -60,7 +60,7 @@ impl<const SYNC: bool> Host for Boxes<SYNC> {
         };
         Ok(0)
     }
-    fn is_synchronous(&self, _: &str, _: SigHash) -> bool {
+    fn is_synchronous(&self, _: execution_tape::host::HostCallInfo<'_>) -> bool {
         SYNC
     }
 }
