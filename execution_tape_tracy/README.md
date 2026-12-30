@@ -2,7 +2,7 @@
 
 `execution_tape_tracy` translates VM call/host scopes into Tracy spans, keeping the core
 crate free of profiling dependencies. It requires `std` and Rust 1.88.
-Version 0.2.0 uses `execution_tape` 0.2.0 and
+Version 0.3.0 uses `execution_tape` 0.3.0 and
 [`tracy-client`](https://docs.rs/tracy-client) 0.19.0. Applications start the Tracy client.
 
 ## Usage
