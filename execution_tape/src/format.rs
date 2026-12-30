@@ -40,6 +40,8 @@ pub enum DecodeError {
         /// The raw section tag byte.
         tag: u8,
     },
+    /// A name was empty, duplicated or out of order in a sorted index.
+    InvalidNameOrder,
     /// A section was repeated when only one instance is allowed.
     DuplicateSection,
     /// A required section was missing.
@@ -61,6 +63,9 @@ impl fmt::Display for DecodeError {
             }
             Self::BadMagic => write!(f, "bad magic header"),
             Self::UnknownSectionTag { tag } => write!(f, "unknown section tag {tag}"),
+            Self::InvalidNameOrder => {
+                f.write_str("expected nonempty, strictly increasing interface names")
+            }
             Self::DuplicateSection => write!(f, "duplicate section"),
             Self::MissingSection { tag } => write!(f, "missing required section {tag}"),
         }

@@ -29,6 +29,10 @@ pub enum MetadataTable {
     ValueNames,
     /// Optional program name (entry zero).
     ModuleName,
+    /// Default entry function.
+    Entry,
+    /// Exported functions in name order.
+    Exports,
     /// Function name entries.
     FunctionNames,
     /// Label name entries.
@@ -57,6 +61,20 @@ fn invalid(table: MetadataTable, entry: usize, error: DecodeError) -> VerifyErro
 
 pub(super) fn verify(program: &Module) -> Result<(), VerifyError> {
     use MetadataTable as T;
+    if program
+        .entry
+        .is_some_and(|id| program.function(id).is_none())
+    {
+        return Err(invalid(T::Entry, 0, DecodeError::OutOfBounds));
+    }
+    for (i, (name, func)) in program.exports.iter().enumerate() {
+        if name.is_empty() {
+            return Err(invalid(T::Exports, i, DecodeError::InvalidNameOrder));
+        }
+        if program.function(*func).is_none() {
+            return Err(invalid(T::Exports, i, DecodeError::OutOfBounds));
+        }
+    }
     for (index, constant) in program.const_pool.iter().enumerate() {
         let id = ConstId(
             u32::try_from(index)

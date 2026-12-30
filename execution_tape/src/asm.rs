@@ -23,6 +23,7 @@ mod tags;
 pub use tags::TagBuildError;
 
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -187,6 +188,8 @@ pub enum BuildError {
     Tag(TagBuildError),
     /// Link declaration was denied before mutation.
     Link(LinkBuildError),
+    /// A public name was empty or already in use in this namespace.
+    InvalidName(String),
     /// A function id was out of range for the builder.
     BadFuncId {
         /// The invalid function id.
@@ -232,6 +235,7 @@ impl fmt::Display for BuildError {
             Self::Closure(error) => error.fmt(f),
             Self::Tag(error) => error.fmt(f),
             Self::Link(error) => error.fmt(f),
+            Self::InvalidName(name) => write!(f, "empty or duplicate interface name {name:?}"),
             Self::BadFuncId { func } => write!(f, "invalid function id {func}"),
             Self::BadArgIndex {
                 func,
@@ -499,6 +503,8 @@ pub struct ModuleBuilder {
     types: TypeTableDef,
     functions: Vec<GuestFunctionDef>,
     contracts: ContractTableBuilder,
+    entry: Option<FuncId>,
+    exports: BTreeMap<String, FuncId>,
     module_name: Option<SymbolId>,
     function_names: Vec<FunctionNameEntry>,
     labels: Vec<LabelNameEntry>,
@@ -565,6 +571,28 @@ impl ModuleBuilder {
         let sym = self.symbol(name);
         self.module_name = Some(sym);
         sym
+    }
+
+    /// Selects the default entry without exporting it or changing any debug name.
+    /// The embedding chooses the calling convention and when to run it.
+    pub fn set_entry(&mut self, func: FuncId) -> Result<(), BuildError> {
+        if self.functions.get(func.0 as usize).is_none() {
+            return Err(BuildError::BadFuncId { func });
+        }
+        self.entry = Some(func);
+        Ok(())
+    }
+
+    /// Exports a declared function under a unique nonempty name. Aliases are allowed.
+    pub fn export_function(&mut self, name: &str, func: FuncId) -> Result<(), BuildError> {
+        if self.functions.get(func.0 as usize).is_none() {
+            return Err(BuildError::BadFuncId { func });
+        }
+        if name.is_empty() || self.exports.contains_key(name) {
+            return Err(BuildError::InvalidName(name.into()));
+        }
+        self.exports.insert(name.into(), func);
+        Ok(())
     }
 
     /// Sets a human-readable function name (stored as a symbol id).
@@ -1000,6 +1028,8 @@ impl ModuleBuilder {
             });
         }
         p.links = self.links;
+        p.entry = self.entry;
+        p.exports = self.exports;
         p.module_name = self.module_name;
         p.function_names = self.function_names;
         p.labels = self.labels;

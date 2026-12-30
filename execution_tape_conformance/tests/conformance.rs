@@ -457,7 +457,7 @@ fn verifier_preserves_tuple_shape_through_a_loop_backedge() {
 }
 
 #[test]
-fn golden_program_bytes_v0_7() {
+fn golden_module_bytes_v0_7() {
     let mut p = Module::new(
         vec![],
         vec![],

@@ -751,6 +751,10 @@ pub struct Module {
     pub spans: Vec<SpanEntry>,
     /// Module functions.
     pub functions: Vec<Function>,
+    /// Explicit default function. Installation never invokes it.
+    pub entry: Option<FuncId>,
+    /// Public function names in deterministic UTF-8 order, independent of debug names.
+    pub exports: BTreeMap<String, FuncId>,
     /// Optional program name.
     pub module_name: Option<SymbolId>,
     /// Optional function-name entries.
@@ -1345,6 +1349,8 @@ impl Module {
             bytecode_data,
             spans,
             functions: packed_functions,
+            entry: None,
+            exports: BTreeMap::new(),
             module_name: None,
             function_names: Vec::new(),
             labels: Vec::new(),
@@ -2020,6 +2026,16 @@ impl Module {
             write_section(&mut w, SectionTag::LinkGuards, payload.as_slice());
         }
 
+        if self.entry.is_some() || !self.exports.is_empty() {
+            let mut payload = Writer::new();
+            payload.write_u8(u8::from(self.entry.is_some()));
+            if let Some(entry) = self.entry {
+                payload.write_uleb128_u32(entry.0);
+            }
+            write_index(&mut payload, &self.exports, |id| id.0);
+            write_section(&mut w, SectionTag::Exports, payload.as_slice());
+        }
+
         if self.module_name.is_some() || !self.function_names.is_empty() || !self.labels.is_empty()
         {
             let mut payload = Writer::new();
@@ -2104,6 +2120,7 @@ enum SectionTag {
     TagResults = 16,
     Links = 17,
     LinkGuards = 18,
+    Exports = 19,
 }
 
 impl SectionTag {
@@ -2126,6 +2143,7 @@ impl SectionTag {
             16 => Some(Self::TagResults),
             17 => Some(Self::Links),
             18 => Some(Self::LinkGuards),
+            19 => Some(Self::Exports),
             _ => None,
         }
     }
@@ -2240,6 +2258,8 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
     let mut saw_regions = false;
     let mut tag_imports: Option<Vec<TagId>> = None;
     let mut tag_results: Option<Vec<DecodedTagResults>> = None;
+    let mut exports = None;
+    let mut entry = None;
     let mut links: Option<Vec<LinkEntry>> = None;
     let mut link_guards: Option<Vec<(usize, LinkGuardEntry)>> = None;
     let mut saw_host_sigs = false;
@@ -2337,6 +2357,18 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
                     return Err(DecodeError::DuplicateSection);
                 }
                 tag_results = Some(decode_tag_results(payload)?);
+            }
+            Some(SectionTag::Exports) => {
+                if exports.is_some() {
+                    return Err(DecodeError::DuplicateSection);
+                }
+                let mut reader = Reader::new(payload);
+                entry = match reader.read_u8()? {
+                    0 => None,
+                    1 => Some(FuncId(reader.read_uleb128_u32()?)),
+                    _ => return Err(DecodeError::OutOfBounds),
+                };
+                exports = Some(read_index(reader, FuncId)?);
             }
             Some(SectionTag::Links) => {
                 if links.is_some() {
@@ -2742,6 +2774,8 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
         bytecode_data,
         spans,
         functions,
+        entry,
+        exports: exports.unwrap_or_default(),
         module_name: names.module_name,
         function_names: names.function_names,
         labels: names.labels,
@@ -3227,6 +3261,38 @@ fn decode_tags(payload: &[u8]) -> Result<Vec<DecodedTag>, DecodeError> {
         return Err(DecodeError::OutOfBounds);
     }
     Ok(out)
+}
+
+fn write_index<T>(w: &mut Writer, index: &BTreeMap<String, T>, id: impl Fn(&T) -> u32) {
+    w.write_uleb128_u64(index.len() as u64);
+    for (name, value) in index {
+        w.write_uleb128_u64(name.len() as u64);
+        w.write_bytes(name.as_bytes());
+        w.write_uleb128_u32(id(value));
+    }
+}
+
+fn read_index<T>(
+    mut r: Reader<'_>,
+    id: impl Fn(u32) -> T,
+) -> Result<BTreeMap<String, T>, DecodeError> {
+    let mut index: BTreeMap<String, T> = BTreeMap::new();
+    for _ in 0..read_count(&mut r)? {
+        let len = read_usize(&mut r)?;
+        let name = r.read_str(len)?;
+        if name.is_empty()
+            || index
+                .last_key_value()
+                .is_some_and(|(last, _)| last.as_str() >= name)
+        {
+            return Err(DecodeError::InvalidNameOrder);
+        }
+        index.insert(name.into(), id(r.read_uleb128_u32()?));
+    }
+    if r.remaining() != 0 {
+        return Err(DecodeError::OutOfBounds);
+    }
+    Ok(index)
 }
 
 fn decode_links(payload: &[u8]) -> Result<Vec<LinkEntry>, DecodeError> {
