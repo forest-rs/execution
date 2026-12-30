@@ -755,6 +755,8 @@ pub struct Module {
     pub entry: Option<FuncId>,
     /// Public function names in deterministic UTF-8 order, independent of debug names.
     pub exports: BTreeMap<String, FuncId>,
+    /// Named immutable bytes. Each value indexes a byte constant in this module.
+    pub data: BTreeMap<String, ConstId>,
     /// Optional program name.
     pub module_name: Option<SymbolId>,
     /// Optional function-name entries.
@@ -1351,6 +1353,7 @@ impl Module {
             functions: packed_functions,
             entry: None,
             exports: BTreeMap::new(),
+            data: BTreeMap::new(),
             module_name: None,
             function_names: Vec::new(),
             labels: Vec::new(),
@@ -2036,6 +2039,12 @@ impl Module {
             write_section(&mut w, SectionTag::Exports, payload.as_slice());
         }
 
+        if !self.data.is_empty() {
+            let mut payload = Writer::new();
+            write_index(&mut payload, &self.data, |id| id.0);
+            write_section(&mut w, SectionTag::Data, payload.as_slice());
+        }
+
         if self.module_name.is_some() || !self.function_names.is_empty() || !self.labels.is_empty()
         {
             let mut payload = Writer::new();
@@ -2121,6 +2130,7 @@ enum SectionTag {
     Links = 17,
     LinkGuards = 18,
     Exports = 19,
+    Data = 20,
 }
 
 impl SectionTag {
@@ -2144,6 +2154,7 @@ impl SectionTag {
             17 => Some(Self::Links),
             18 => Some(Self::LinkGuards),
             19 => Some(Self::Exports),
+            20 => Some(Self::Data),
             _ => None,
         }
     }
@@ -2258,6 +2269,7 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
     let mut saw_regions = false;
     let mut tag_imports: Option<Vec<TagId>> = None;
     let mut tag_results: Option<Vec<DecodedTagResults>> = None;
+    let mut data = None;
     let mut exports = None;
     let mut entry = None;
     let mut links: Option<Vec<LinkEntry>> = None;
@@ -2357,6 +2369,12 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
                     return Err(DecodeError::DuplicateSection);
                 }
                 tag_results = Some(decode_tag_results(payload)?);
+            }
+            Some(SectionTag::Data) => {
+                if data.is_some() {
+                    return Err(DecodeError::DuplicateSection);
+                }
+                data = Some(read_index(Reader::new(payload), ConstId)?);
             }
             Some(SectionTag::Exports) => {
                 if exports.is_some() {
@@ -2776,6 +2794,7 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
         functions,
         entry,
         exports: exports.unwrap_or_default(),
+        data: data.unwrap_or_default(),
         module_name: names.module_name,
         function_names: names.function_names,
         labels: names.labels,
