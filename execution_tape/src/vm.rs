@@ -86,7 +86,7 @@ pub use work::ExecutionWork;
 mod payload_tests;
 
 /// Execution limits for a VM run.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Instruction budget. Each instruction costs 1 by default; host calls may charge extra.
     pub fuel: u64,

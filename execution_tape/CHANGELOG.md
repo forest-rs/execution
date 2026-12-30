@@ -47,7 +47,7 @@ This release has an [MSRV][] of 1.88.
   stepping with structured stop reasons.
 - Inspect live and saved globals with `ComputationInspection::global`.
   `ExecutionWork::instructions` counts guest instructions separately from fuel.
-  Include `instructions` in explicit work literals or use `..Default::default()`.
+  Build work snapshots by updating `ExecutionWork::default()`.
 - `tail_call_link` and `tail_call_link_guard` support constant-depth dispatch
   through relinkable functions, including guarded fallbacks.
 - `obj_field_at` and `obj_set_field_at` select a host object slot at runtime
@@ -69,8 +69,9 @@ This release has an [MSRV][] of 1.88.
   import from the same operation bound in another module.
 - Use `module.encode()?` on raw modules to handle `format::EncodeError`.
   `VerifiedModule::encode()` returns bytes directly.
-- Configure verification by updating fields on `VerifyConfig::default()` or
-  `VerifyConfig::bounded()`. Both loader configurations are non-exhaustive.
+- Both loader configurations and `ExecutionWork` are non-exhaustive. Start from
+  a preset or `default()`. Match `VerifyError::Limit` with `Resource::Registers`
+  for register limits.
 - End attribution for generated code with `Asm::clear_span()`.
   `SpanEntry::span_id` now holds `Option<SpanId>`.
 - Rename `program::Program`, `ProgramBuilder` and `VerifiedProgram` to
