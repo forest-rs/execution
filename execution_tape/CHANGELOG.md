@@ -8,82 +8,77 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 # Changelog
 
-Changes for Execution Tape [0.2.0](#020-2026-12-24), dated 2026-12-24, are documented below.
+Changes for Execution Tape [0.3.0](#030-2026-12-30), dated 2026-12-30, are documented below.
 
 ## [Unreleased][]
 
 This release has an [MSRV][] of 1.88.
 
+## [0.3.0][] (2026-12-30)
+
+This release has an [MSRV][] of 1.88.
+
 ### Added
 
-- Preview guest signatures with `Vm::check_guest_imports` without publishing a
-  unit or retaining interned types.
-- Name global slots with `ModuleBuilder::set_global_name` and display them in
-  disassembly. `Module::strip_debug_names` keeps exports and source spans.
-- Return control after a successful host operation with `HostContext::request_yield`.
-  Resume a turn that reports `RunStatus::Yielded` with the next drive. Saving
-  after dispatch also satisfies the request.
-- Declare typed guest imports with `ModuleBuilder::import_function` and supply
-  their targets to `Vm::install_with_imports`. `LinkEntry::target` is now optional.
-- Configure external signatures with `HostFunctions::set_fallback` and
-  `clear_fallback`. Mark runtime overloads with `mark_synchronous_by_signature`.
-  `resolve`, `catalog`, `bind` and `bind_checked` share native name precedence.
-- Start with `DecodeLimits::bounded()` and `VerifyConfig::bounded()` for external
-  modules. Tune budgets with `const` methods such as `with_max_work` or set fields directly.
-- Inspect exports, typed requirements and data with `VerifiedModule::interface`
-  and count declarations and prepared instructions with `summary`.
-- Publish immutable bytes with `ModuleBuilder::define_data` and borrow them
-  by name with `VerifiedModule::data`.
-- Declare a module entry and named function exports independently of debug names.
-  Resolve installed functions with `Units::entry` and `Units::export`.
-- Look up an instruction and its source span at an exact bytecode offset with
-  `VerifiedFunction::instruction_at`. Use `InstructionInfo::starts_span` for
-  source breakpoints, including self-loops.
-- Extend `HostFunctions::catalog()` with runtime host declarations and validate
-  them with `VerifiedModule::check_host_catalog`.
-  Both binding and validation report reachable uses of rejected imports in
-  `ImportError::sites`. Existing static declarations still work unchanged.
-- `Turn::drive_until` supports bounded breakpoint checks and activation-aware
-  stepping with structured stop reasons.
-- Inspect live and saved globals with `ComputationInspection::global`.
-  `ExecutionWork::instructions` counts guest instructions separately from fuel.
-  Build work snapshots by updating `ExecutionWork::default()`.
-- `tail_call_link` and `tail_call_link_guard` support constant-depth dispatch
-  through relinkable functions, including guarded fallbacks.
-- `obj_field_at` and `obj_set_field_at` select a host object slot at runtime
-  with a `U32` register. Exhaustive `Opcode` matches need the four new variants.
+#### Loading and linking modules
+
+- Compile modules independently. Publish a default entry, named function exports
+  and immutable data. Inspect them with `VerifiedModule::interface` and `summary`.
+  Export names survive `Module::strip_debug_names`.
+- Declare typed guest imports with `ModuleBuilder::import_function`. Select
+  installed providers with `Units::export`, preview signatures without changing
+  the VM with `Vm::check_guest_imports`, then use `Vm::install_with_imports`.
+- Set finite loading budgets with `DecodeLimits::bounded()` and
+  `VerifyConfig::bounded()`. Tune fields directly or use `const` methods
+  such as `with_max_bytes` and `with_max_work`.
+
+#### Host integration and language runtimes
+
+- Combine native and delegated operations with `HostFunctions::set_fallback`.
+  Preview routes with `resolve` and mark runtime overloads for inline dispatch
+  with `mark_synchronous_by_signature`. Binding and catalog validation report
+  reachable uses of rejected imports in `ImportError::sites`.
+- Request a scheduling pause from a successful host operation with
+  `HostContext::request_yield`. Resume after `RunStatus::Yielded` with the next
+  drive. Saving after dispatch also satisfies the request.
+- Use `tail_call_link` and `tail_call_link_guard` for constant-depth dispatch
+  through relinkable functions. Select host object fields at runtime with
+  `obj_field_at` and `obj_set_field_at`.
+
+#### Debugging and inspection
+
+- Set breakpoints and step by activation with `Turn::drive_until`. Filter
+  source steps independently with `drive_until_matching`. Check instruction
+  boundaries and source spans with `VerifiedFunction::instruction_at`.
+- Name global slots with `ModuleBuilder::set_global_name` and inspect them
+  in disassembly or on live and saved computations. `ExecutionWork::instructions`
+  counts admitted instructions independently of fuel.
 
 ### Fixed
 
-- `drive_until` checks entry and the first instruction after completing a request.
-  Filter source steps separately with `drive_until_matching`.
-- Reject truncated array operand lists before allocating their register storage.
-- Guarded calls with no keys now reject unguarded links before execution.
+- Reject truncated array operand lists before allocating register storage.
+- Reject guarded calls with no keys on unguarded links before execution.
 - Replay recognizes matching traps for missing object fields and refused stores.
 
 ### Changed
 
+- **Rebuild serialized tapes and their source maps together.** Wire format 0.7
+  replaces 0.6. Readers require an exact version match.
+- Rename `program::Program`, `ProgramBuilder` and `VerifiedProgram` to
+  `module::Module`, `ModuleBuilder` and `VerifiedModule`. Use `verify_module*`,
+  `set_module_name` and `module()`. Public fields, error variants and
+  `HostBindings::module_count` follow the same rename. VM memory is internal.
+- Use `module.encode()?` for editable modules. `VerifiedModule::encode()`
+  returns bytes directly. Use `ModuleBuilder` or `Module::new` to create modules.
 - Link declarations and imports return `BuildError` and share a namespace of
-  nonempty names. Match `BuildError::Link` for link-specific failures.
-- Construct raw modules with `ModuleBuilder` or `Module::new` instead of a
-  struct literal. The editable module is now non-exhaustive.
-- `Host::is_synchronous` takes `HostCallInfo` so dispatch can distinguish an
-  import from the same operation bound in another module.
-- Use `module.encode()?` on raw modules to handle `format::EncodeError`.
-  `VerifiedModule::encode()` returns bytes directly.
+  nonempty names. `LinkEntry::target` is optional for imports.
+- `Host::is_synchronous` takes `HostCallInfo` to identify the exact import.
+  Exhaustive `Opcode` matches need the four new variants.
 - Both loader configurations and `ExecutionWork` are non-exhaustive. Start from
   a preset or `default()`. Match `VerifyError::Limit` with `Resource::Registers`
   for register limits.
-- End attribution for generated code with `Asm::clear_span()`.
+- `Asm::clear_span()` ends source attribution for generated code.
   `SpanEntry::span_id` now holds `Option<SpanId>`.
-- Rename `program::Program`, `ProgramBuilder` and `VerifiedProgram` to
-  `module::Module`, `ModuleBuilder` and `VerifiedModule`. Use `verify_module*`,
-  `set_module_name` and `module()` in place of their program counterparts.
-  Public fields, error variants, `HostBindings::module_count` and Observatory's
-  `ModuleBrowser` follow the same rename. VM memory is internal.
-  Installation still returns a VM-local `UnitId`.
-- The tape wire format advances from 0.6 to 0.7. Rebuild serialized programs
-  and matching source maps together. Readers require an exact version match.
 
 ## [0.2.0][] (2026-12-24)
 
@@ -674,7 +669,8 @@ runtime, host-call ABI, tracing API, and disassembler.
 
 [#123]: https://github.com/forest-rs/execution/pull/123
 
-[Unreleased]: https://github.com/forest-rs/execution/compare/execution_tape-v0.2.0...HEAD
+[Unreleased]: https://github.com/forest-rs/execution/compare/execution_tape-v0.3.0...HEAD
+[0.3.0]: https://github.com/forest-rs/execution/compare/execution_tape-v0.2.0...execution_tape-v0.3.0
 [0.2.0]: https://github.com/forest-rs/execution/compare/execution_tape-v0.1.0...execution_tape-v0.2.0
 [0.1.0]: https://github.com/forest-rs/execution/compare/execution_tape-v0.0.1...execution_tape-v0.1.0
 [0.0.1]: https://github.com/forest-rs/execution/releases/tag/execution_tape-v0.0.1
