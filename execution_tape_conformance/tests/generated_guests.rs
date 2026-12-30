@@ -247,7 +247,8 @@ impl Host for NoHost {
 fn check(expr: &Expr, input: i64) -> Result<(), String> {
     let (program, _) = compile(expr);
     // Execute both the authored program and its actual wire roundtrip.
-    let decoded = Module::decode(&program.encode()).map_err(|e| format!("decode: {e:?}"))?;
+    let decoded =
+        Module::decode(&program.encode().unwrap()).map_err(|e| format!("decode: {e:?}"))?;
     for program in [program, decoded] {
         let verified = verify_module_owned(program, &VerifyConfig::default())
             .map_err(|e| format!("verify: {e:?}"))?;

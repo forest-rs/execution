@@ -199,7 +199,7 @@ fn bit_program() -> VerifiedModule {
         .u64_rotr(rets[4], Reg(1), Reg(2))
         .ret(Reg::EFFECT, &rets);
     builder.define_function(id, body).unwrap();
-    let bytes = builder.build().encode();
+    let bytes = builder.build().encode().unwrap();
     verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 

@@ -860,7 +860,7 @@ mod tests {
                 }
             }
             // The authored map also binds to an independently decoded copy of the exact tape.
-            let encoded = fixture.program.module().encode();
+            let encoded = fixture.program.encode();
             let decoded = Module::decode(&encoded).unwrap();
             fixture.sources.bind(&decoded).unwrap();
         }

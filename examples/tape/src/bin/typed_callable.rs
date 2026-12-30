@@ -79,7 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     builder.set_function_name(entry, "invoke_nested")?;
     let program = builder.build_verified()?;
     if let Some(path) = std::env::args_os().nth(1) {
-        std::fs::write(path, program.module().encode())?;
+        std::fs::write(path, program.encode())?;
     }
     let result = {
         let mut vm = Vm::new(NoHost, Limits::default());

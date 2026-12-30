@@ -117,7 +117,7 @@ fn generated_code_loses_its_previous_span_after_round_trip() {
         .ret(Reg::EFFECT, &[result]);
     b.define_function(f, a).unwrap();
     let m = verify_module_owned(
-        Module::decode(&b.build().encode()).unwrap(),
+        Module::decode(&b.build().encode().unwrap()).unwrap(),
         &execution_tape::verifier::VerifyConfig::default(),
     )
     .unwrap();

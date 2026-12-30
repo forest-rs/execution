@@ -31,7 +31,7 @@ impl Host for NoHost {
 fn streaming_registers_and_join_arguments_preserve_the_result() {
     for steps in [0, 32, 256, 1024] {
         let source = authoring::streaming(steps);
-        let source = execution_tape::module::Module::decode(&source.encode()).unwrap();
+        let source = execution_tape::module::Module::decode(&source.encode().unwrap()).unwrap();
         let program = verify_module_owned(source, &VerifyConfig::default()).unwrap();
         let mut vm = Vm::new(NoHost, Limits::default());
         for input in [-42, 0, 42] {
@@ -54,7 +54,7 @@ fn streaming_registers_and_join_arguments_preserve_the_result() {
 fn lowered_callers_preserve_closure_contracts_and_source_metadata() {
     for count in [4, 32, 128] {
         let source = authoring::lowered(count);
-        let source = execution_tape::module::Module::decode(&source.encode()).unwrap();
+        let source = execution_tape::module::Module::decode(&source.encode().unwrap()).unwrap();
         let program = verify_module_owned(source, &VerifyConfig::default()).unwrap();
         let mut vm = Vm::new(NoHost, Limits::default());
         for function in 1..=count {

@@ -36,7 +36,7 @@ fn encoded_program(functions: u32, additions: u32) -> Vec<u8> {
     }
     let verified = builder.build_verified().unwrap();
     let program = verified.module();
-    let encoded = program.encode();
+    let encoded = program.encode().unwrap();
     assert_eq!(Module::decode(&encoded).unwrap(), *program);
     encoded
 }

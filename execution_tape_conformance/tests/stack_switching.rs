@@ -1041,7 +1041,7 @@ fn programs_with_continuations_round_trip_through_the_wire_format() {
         exceptional().program,
     ] {
         let program = program.module();
-        let decoded = execution_tape::module::Module::decode(&program.encode()).unwrap();
+        let decoded = execution_tape::module::Module::decode(&program.encode().unwrap()).unwrap();
         assert_eq!(&decoded, program);
     }
 }
@@ -1816,7 +1816,7 @@ fn cont_drop_is_verified_disassembled_encoded_and_recorded() {
     let program = fixture.program.module();
     let text = execution_tape::disasm::disassemble(program).to_string();
     assert!(text.contains("cont.drop cont=r"), "{text}");
-    let decoded = execution_tape::module::Module::decode(&program.encode()).unwrap();
+    let decoded = execution_tape::module::Module::decode(&program.encode().unwrap()).unwrap();
     assert_eq!(&decoded, program);
 
     // Only an initialized `Cont` register can be dropped.

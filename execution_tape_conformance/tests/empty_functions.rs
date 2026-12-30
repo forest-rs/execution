@@ -40,6 +40,6 @@ fn empty_function_is_rejected_at_every_preparation_entrypoint() {
         matches!(verify_module_owned_with_lints(program.clone(), &config), Err(rejected) if rejected.error == expected)
     );
     assert!(matches!(ModuleAnalysis::new(&program, &config), Err(error) if error == expected));
-    let roundtrip = Module::decode(&program.encode()).unwrap();
+    let roundtrip = Module::decode(&program.encode().unwrap()).unwrap();
     assert_eq!(verify_module(&roundtrip, &config), Err(expected));
 }

@@ -694,7 +694,8 @@ pub struct HostSigDef {
     pub rets: Vec<ValueType>,
 }
 
-/// A decoded `execution_tape` program.
+/// An editable portable module. Use [`crate::asm::ModuleBuilder`] to construct one
+/// and [`crate::verifier::verify_module_owned`] before installing it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Module {
     /// Symbol table (host-call symbols and optional debug metadata names).
@@ -1692,18 +1693,9 @@ impl Module {
         self.spans.get(start..end).ok_or(DecodeError::OutOfBounds)
     }
 
-    /// Encodes a well-formed module. Use [`Self::try_encode`] for editable raw modules.
-    ///
-    /// # Panics
-    /// Panics if a referenced arena range or required declaration cannot be encoded.
-    #[must_use]
-    pub fn encode(&self) -> Vec<u8> {
-        self.try_encode().expect("cannot encode malformed module")
-    }
-
-    /// Writes the portable container, returning invalid packed ranges to the caller.
-    /// This checks the writer's inputs, leaving instruction semantics to verification.
-    pub fn try_encode(&self) -> Result<Vec<u8>, DecodeError> {
+    /// Writes the portable container. Invalid arena references and unrepresentable
+    /// fields return an error. Semantic checks belong to verification.
+    pub fn encode(&self) -> Result<Vec<u8>, crate::format::EncodeError> {
         // v1 draft container format:
         //
         // header:
@@ -1742,13 +1734,13 @@ impl Module {
         {
             let mut payload = Writer::new();
             payload.write_uleb128_u64(self.symbols.len() as u64);
-            let bytes = self.symbol_data.as_bytes();
+            let bytes = &self.symbol_data;
             for s in &self.symbols {
                 let start = s.bytes.offset as usize;
                 let end = s.bytes.end()? as usize;
                 let b = bytes.get(start..end).ok_or(DecodeError::OutOfBounds)?;
                 payload.write_uleb128_u64(b.len() as u64);
-                payload.write_bytes(b);
+                payload.write_bytes(b.as_bytes());
             }
             write_section(&mut w, SectionTag::Symbols, payload.as_slice());
         }
@@ -1757,9 +1749,13 @@ impl Module {
         {
             let mut payload = Writer::new();
             payload.write_uleb128_u64(self.const_pool.len() as u64);
-            let str_bytes = self.const_str_data.as_bytes();
             for c in &self.const_pool {
-                encode_const(&mut payload, c, &self.const_bytes_data, str_bytes)?;
+                encode_const(
+                    &mut payload,
+                    c,
+                    &self.const_bytes_data,
+                    &self.const_str_data,
+                )?;
             }
             write_section(&mut w, SectionTag::ConstPool, payload.as_slice());
         }
@@ -1954,7 +1950,14 @@ impl Module {
                 let regions = f.regions(self)?;
                 payload.write_uleb128_u64(regions.len() as u64);
                 for region in regions {
-                    payload.write_uleb128_u32(region.parent.map_or(0, |parent| parent.0 + 1));
+                    let parent = match region.parent {
+                        None => 0,
+                        Some(id) => {
+                            id.0.checked_add(1)
+                                .ok_or(crate::format::EncodeError::RegionParent)?
+                        }
+                    };
+                    payload.write_uleb128_u32(parent);
                     let clauses = self.region_clauses(region)?;
                     payload.write_uleb128_u64(clauses.len() as u64);
                     for clause in clauses {
@@ -2850,7 +2853,7 @@ fn encode_const(
     w: &mut Writer,
     c: &ConstEntry,
     const_bytes: &[u8],
-    const_str: &[u8],
+    const_str: &str,
 ) -> Result<(), DecodeError> {
     match c {
         ConstEntry::Unit => w.write_u8(ConstTag::Unit as u8),
@@ -2890,9 +2893,9 @@ fn encode_const(
             w.write_u8(ConstTag::Str as u8);
             let start = r.offset as usize;
             let end = r.end()? as usize;
-            let b = const_str.get(start..end).ok_or(DecodeError::OutOfBounds)?;
+            let b = const_str.get(start..end).ok_or(DecodeError::InvalidUtf8)?;
             w.write_uleb128_u64(b.len() as u64);
-            w.write_bytes(b);
+            w.write_bytes(b.as_bytes());
         }
     }
     Ok(())
@@ -4057,7 +4060,7 @@ mod tests {
                 })
                 .collect(),
         );
-        let encoded = original.encode();
+        let encoded = original.encode().unwrap();
         let mut reader = Reader::new(&encoded[12..]);
         let mut sections = Vec::new();
         while reader.remaining() != 0 {
@@ -4159,7 +4162,7 @@ mod tests {
             ],
         );
 
-        let bytes = p.encode();
+        let bytes = p.encode().unwrap();
         let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
     }
@@ -4185,7 +4188,7 @@ mod tests {
             )
             .unwrap();
         let p = builder.build_checked().unwrap();
-        let bytes = p.encode();
+        let bytes = p.encode().unwrap();
         let decoded = Module::decode(&bytes).unwrap();
         assert_eq!(p, decoded);
         assert_eq!(
@@ -4232,7 +4235,7 @@ mod tests {
         p.functions[0].arg_name_ids = ByteRange { offset: 0, len: 1 };
         p.functions[0].ret_name_ids = ByteRange { offset: 1, len: 1 };
 
-        let bytes = p.encode();
+        let bytes = p.encode().unwrap();
         let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
     }
@@ -4289,7 +4292,7 @@ mod tests {
             vec![],
         );
 
-        let bytes = p.encode();
+        let bytes = p.encode().unwrap();
         let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
     }
@@ -4303,7 +4306,7 @@ mod tests {
             TypeTableDef::default(),
             vec![],
         );
-        let tags = section_tags(&p.encode());
+        let tags = section_tags(&p.encode().unwrap());
         assert!(!tags.contains(&(SectionTag::CallSigs as u8)));
     }
 
@@ -4327,7 +4330,7 @@ mod tests {
             &[ValueType::Unit, ValueType::Obj(HostTypeId(7))],
         );
 
-        let bytes = p.encode();
+        let bytes = p.encode().unwrap();
         let tags = section_tags(&bytes);
         assert!(tags.contains(&(SectionTag::CallSigs as u8)));
 
@@ -4437,7 +4440,7 @@ mod tests {
             name: SymbolId(NonZeroU32::new(3).unwrap()),
         }];
 
-        let bytes = p.encode();
+        let bytes = p.encode().unwrap();
         let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
 
@@ -4455,7 +4458,7 @@ mod tests {
             TypeTableDef::default(),
             vec![],
         );
-        let mut bytes = p.encode();
+        let mut bytes = p.encode().unwrap();
 
         // Append an unknown section tag 0xFE with a 3-byte payload.
         bytes.push(0xFE);
@@ -4476,7 +4479,7 @@ mod tests {
             vec![],
         );
 
-        let mut bytes = p.encode();
+        let mut bytes = p.encode().unwrap();
         let dup = bytes[12..].to_vec(); // duplicate first section onwards
         bytes.extend_from_slice(&dup);
 
@@ -4493,7 +4496,7 @@ mod tests {
             vec![],
         );
 
-        let bytes = p.encode();
+        let bytes = p.encode().unwrap();
         let bytes = strip_section(&bytes, SectionTag::FunctionTable as u8);
         assert_eq!(
             Module::decode(&bytes),

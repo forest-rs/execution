@@ -33,7 +33,7 @@ fn provider(answer: i64) -> Result<Vec<u8>> {
     a.const_i64(result, answer).ret(Reg::EFFECT, &[result]);
     b.define_function(f, a)?;
     b.export_function("answer", f)?;
-    Ok(b.build().try_encode()?)
+    Ok(b.build().encode()?)
 }
 
 fn client() -> Result<Vec<u8>> {
@@ -63,7 +63,7 @@ fn client() -> Result<Vec<u8>> {
     b.set_entry(entry)?;
     let mut module = b.build();
     module.function_names.clear();
-    Ok(module.try_encode()?)
+    Ok(module.encode()?)
 }
 
 fn load(bytes: &[u8]) -> Result<Arc<VerifiedModule>> {

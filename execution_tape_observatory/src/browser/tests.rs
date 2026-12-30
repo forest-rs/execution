@@ -54,7 +54,7 @@ fn press(view: &mut Browser<'_>, key: KeyCode) {
 
 #[test]
 fn encoded_program_can_be_browsed_without_a_recording_or_host() {
-    let program = Module::decode(&fixture().encode()).unwrap();
+    let program = Module::decode(&fixture().encode().unwrap()).unwrap();
     let screen = render_program(&program, 120, 36).unwrap();
     assert!(screen.contains("PROGRAM · VERIFIED"));
     assert!(screen.contains("DETAILS · VERIFIED"));
@@ -210,7 +210,7 @@ fn imported_calls_constants_and_aggregate_types_are_inspectable_without_bindings
             },
         )
         .unwrap();
-    let program = Module::decode(&builder.build_checked().unwrap().encode()).unwrap();
+    let program = Module::decode(&builder.build_checked().unwrap().encode().unwrap()).unwrap();
     let mut view = Browser::new(&program);
     press(&mut view, KeyCode::Enter);
     press(&mut view, KeyCode::Down);

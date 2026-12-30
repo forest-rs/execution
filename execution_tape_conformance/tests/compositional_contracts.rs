@@ -80,7 +80,7 @@ fn nested_result_survives_codec_call_and_aliased_projections() {
         )
         .unwrap();
     let source = builder.build_checked().unwrap();
-    let encoded = source.encode();
+    let encoded = source.encode().unwrap();
     let decoded = Module::decode(&encoded).unwrap();
     assert_eq!(source, decoded);
     let prepared = verify_module_owned(decoded, &VerifyConfig::default()).unwrap();
@@ -871,13 +871,13 @@ fn wire_contracts_normalize_duplicates_and_reject_invalid_topology() {
         )
         .unwrap();
     let source = builder.build_checked().unwrap();
-    let bytes = source.encode();
+    let bytes = source.encode().unwrap();
     // Two equivalent I64 nodes followed by tuple[second I64]. Signature references raw node 2.
     let duplicate = replace_wire_section(&bytes, 12, &[3, 0, 2, 0, 2, 1, 1, 1, 1]);
     let duplicate = replace_wire_section(&duplicate, 7, &[1, 1, 2, 0, 0, 0]);
     let decoded = Module::decode(&duplicate).unwrap();
     assert_eq!(decoded, source);
-    assert_eq!(decoded.encode(), bytes);
+    assert_eq!(decoded.encode().unwrap(), bytes);
     for bad in [
         vec![1, 1, 1, 1, 0],
         vec![1, 1, 1, 1, 1],
@@ -953,7 +953,7 @@ fn nested_struct_and_array_results_propagate_without_retaining_temporaries() {
         .unwrap();
     let source = b.build_checked().unwrap();
     let program = verify_module_owned(
-        Module::decode(&source.encode()).unwrap(),
+        Module::decode(&source.encode().unwrap()).unwrap(),
         &VerifyConfig::default(),
     )
     .unwrap();

@@ -498,7 +498,7 @@ fn program(op: Opcode, ins: &[ValueType], out: ValueType) -> Arc<VerifiedModule>
             spans: vec![],
         }],
     );
-    let program = Module::decode(&program.encode()).unwrap();
+    let program = Module::decode(&program.encode().unwrap()).unwrap();
     Arc::new(verify_module_owned(program, &VerifyConfig::default()).unwrap())
 }
 
@@ -646,7 +646,7 @@ fn moves_constants_and_recordings_keep_float_bits() {
             },
         )
         .unwrap();
-    let program = Module::decode(&builder.build().encode()).unwrap();
+    let program = Module::decode(&builder.build().encode().unwrap()).unwrap();
     let program = Arc::new(verify_module_owned(program, &VerifyConfig::default()).unwrap());
     let mut vm = Vm::new(NoHost, Limits::default());
     let unit = vm.install(Arc::clone(&program)).unwrap();

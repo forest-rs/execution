@@ -211,7 +211,7 @@ mod tests {
             b.define_function(f, a).unwrap();
         }
         let raw = b.build();
-        let encoded = raw.try_encode().unwrap();
+        let encoded = raw.encode().unwrap();
         let limits = DecodeLimits::bounded()
             .with_max_bytes(encoded.len())
             .with_max_constants(1)
@@ -254,12 +254,34 @@ mod tests {
     }
 
     #[test]
+    fn encoding_never_erases_a_region_parent_on_overflow() {
+        use crate::module::{ByteRange, RegionEntry, RegionId};
+        let mut b = ModuleBuilder::new();
+        let f = b
+            .declare_function(FunctionSig {
+                arg_types: alloc::vec![],
+                ret_types: alloc::vec![],
+            })
+            .unwrap();
+        let mut a = b.function_asm(f).unwrap();
+        a.ret(Reg::EFFECT, &[]);
+        b.define_function(f, a).unwrap();
+        let mut raw = b.build();
+        raw.regions.push(RegionEntry {
+            parent: Some(RegionId(u32::MAX)),
+            clauses: ByteRange { offset: 0, len: 0 },
+        });
+        raw.functions[0].regions = ByteRange { offset: 0, len: 1 };
+        assert_eq!(raw.encode(), Err(crate::format::EncodeError::RegionParent));
+    }
+
+    #[test]
     fn malformed_raw_ranges_are_encoding_errors() {
         let mut b = ModuleBuilder::new();
         b.define_data("image", b"contents").unwrap();
         let mut module = b.build();
         module.const_bytes_data.clear();
-        assert!(module.try_encode().is_err());
+        assert!(module.encode().is_err());
     }
 
     #[test]
@@ -271,7 +293,7 @@ mod tests {
         b.define_data("empty", b"").unwrap();
         let wrong = b.constant(crate::module::Const::I64(42));
         let mut raw = b.build();
-        let encoded = raw.encode();
+        let encoded = raw.encode().unwrap();
         let v = verify_module_owned(
             Module::decode(&encoded).unwrap(),
             &crate::verifier::VerifyConfig::default(),
@@ -313,13 +335,13 @@ mod tests {
         assert!(b.export_function("", FuncId(0)).is_err());
         let mut raw = b.build();
         raw.function_names.clear();
-        let encoded = raw.encode();
+        let encoded = raw.encode().unwrap();
         let v = verify_module_owned(
             Module::decode(&encoded).unwrap(),
             &crate::verifier::VerifyConfig::default(),
         )
         .unwrap();
-        assert_eq!(v.module().encode(), encoded);
+        assert_eq!(v.encode(), encoded);
         assert_eq!(v.entry(), Some(FuncId(1)));
         let summary = v.summary();
         assert_eq!(

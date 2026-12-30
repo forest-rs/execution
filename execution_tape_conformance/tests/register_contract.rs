@@ -96,7 +96,7 @@ fn declared_kinds_roundtrip_share_storage_and_ignore_section_order() {
     );
     assert_eq!(function.register_type(&p, Reg(4)).unwrap(), kinds[4]);
     verify_module(&p, &VerifyConfig::default()).unwrap();
-    let encoded = p.encode();
+    let encoded = p.encode().unwrap();
     assert_eq!(Module::decode(&encoded).unwrap(), p);
     // Container header is magic[8], major[2], minor[2]. Reverse complete sections.
     let mut reader = Reader::new(&encoded[12..]);
@@ -246,7 +246,7 @@ fn block_parameter_kinds_come_from_the_function() {
         &[ValueType::I64],
     );
     let verified = verify_module_owned(
-        Module::decode(&p.encode()).unwrap(),
+        Module::decode(&p.encode().unwrap()).unwrap(),
         &VerifyConfig::default(),
     )
     .unwrap();
@@ -264,7 +264,7 @@ fn block_parameter_kinds_come_from_the_function() {
 fn prior_wire_version_is_rejected_explicitly() {
     let mut asm = Asm::new();
     asm.ret(Reg::EFFECT, &[]);
-    let mut bytes = program(asm, &[ValueType::Unit], &[], &[]).encode();
+    let mut bytes = program(asm, &[ValueType::Unit], &[], &[]).encode().unwrap();
     bytes[10..12].copy_from_slice(&1_u16.to_le_bytes());
     assert!(matches!(
         Module::decode(&bytes),
@@ -322,7 +322,7 @@ fn nested_projection_overwriting_its_source_keeps_the_inner_proof() {
         &[],
         &[ValueType::I64],
     );
-    let decoded = Module::decode(&p.encode()).unwrap();
+    let decoded = Module::decode(&p.encode().unwrap()).unwrap();
     let config = VerifyConfig::default();
     verify_module(&decoded, &config).unwrap();
     verify_module_with_lints(&decoded, &config).unwrap();
@@ -389,7 +389,7 @@ fn logical_register_views_ignore_backing_pool_ids_and_unrelated_entries() {
     left.hash(&mut left_hash);
     right.hash(&mut right_hash);
     assert_eq!(left_hash.finish(), right_hash.finish());
-    assert_eq!(Module::decode(&second.encode()).unwrap(), second);
+    assert_eq!(Module::decode(&second.encode().unwrap()).unwrap(), second);
     verify_module(&second, &VerifyConfig::default()).unwrap();
 }
 
@@ -448,7 +448,7 @@ fn malformed_encoded_ledgers_are_rejected_before_allocation_or_field_reinterpret
     use execution_tape::format::Writer;
     let mut asm = Asm::new();
     asm.ret(Reg::EFFECT, &[]);
-    let encoded = program(asm, &[ValueType::Unit], &[], &[]).encode();
+    let encoded = program(asm, &[ValueType::Unit], &[], &[]).encode().unwrap();
     for table in [
         // One function, no arguments/results, two kinds: Unit then truncated Obj(u64).
         vec![1, 0, 0, 2, 0, 8, 255, 255],
@@ -476,11 +476,13 @@ fn malformed_encoded_ledgers_are_rejected_before_allocation_or_field_reinterpret
 }
 
 #[test]
-#[should_panic(expected = "cannot encode malformed module")]
 fn encoder_never_silently_omits_required_declarations() {
     let mut asm = Asm::new();
     asm.ret(Reg::EFFECT, &[]);
     let mut p = program(asm, &[ValueType::Unit], &[], &[]);
     p.register_type_ids[0] = u32::MAX;
-    let _ = p.encode();
+    assert!(
+        p.encode().is_err(),
+        "invalid register type must fail encoding"
+    );
 }

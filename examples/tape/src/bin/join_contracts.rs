@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
     )?;
     builder.set_function_name(entry, "choose_tuple")?;
-    let bytes = builder.build_checked()?.encode();
+    let bytes = builder.build_checked()?.encode()?;
     let prepared = verify_module_owned(Module::decode(&bytes)?, &VerifyConfig::default())?;
     let mut vm = Vm::new(NoHost, Limits::default());
     for condition in [true, false] {

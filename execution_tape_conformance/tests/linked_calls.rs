@@ -366,7 +366,7 @@ fn verification_checks_linked_calls_against_the_link_signature() {
 fn links_survive_encoding_and_appear_in_disassembly() {
     let program = linked(2);
     let source = program.module();
-    let decoded = Module::decode(&source.encode()).unwrap();
+    let decoded = Module::decode(&source.encode().unwrap()).unwrap();
     assert_eq!(&decoded, source);
     assert_eq!(decoded.link_name(LINK), Some("scale"));
     assert_eq!(decoded.link(LINK).unwrap().target, Some(SCALE));
@@ -731,7 +731,7 @@ const LINKS: u8 = 17;
 
 #[test]
 fn the_link_section_decodes_strictly() {
-    let bytes = linked(2).module().encode();
+    let bytes = linked(2).encode();
     let original = sections(&bytes);
     let links = original
         .iter()
@@ -780,7 +780,7 @@ fn the_link_section_decodes_strictly() {
 fn decoded_links_must_name_existing_signatures_and_functions() {
     let source = linked(2).module().clone();
     let reject = |program: &Module| {
-        let decoded = Module::decode(&program.encode()).unwrap();
+        let decoded = Module::decode(&program.encode().unwrap()).unwrap();
         verify_module(&decoded, &VerifyConfig::default()).unwrap_err()
     };
     let bad_links = |error: &VerifyError| {
@@ -1081,7 +1081,7 @@ fn importing_caller() -> Arc<VerifiedModule> {
     b.define_function(caller, body).unwrap();
     b.set_entry(caller).unwrap();
     let raw = b.build();
-    let decoded = Module::decode(&raw.encode()).unwrap();
+    let decoded = Module::decode(&raw.encode().unwrap()).unwrap();
     assert_eq!(raw, decoded, "guest import round trip");
     assert!(
         disassemble(&decoded).to_string().contains("-> import"),

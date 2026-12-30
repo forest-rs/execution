@@ -375,7 +375,7 @@ fn misspelt() -> Result<VerifiedModule, Box<dyn Error>> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let functions = kernel()?;
-    let Loaded { program, bindings } = load(&functions, &program()?.encode())?;
+    let Loaded { program, bindings } = load(&functions, &program()?.encode()?)?;
     println!(
         "link check passed: {} host calls",
         program.host_call_sites().len()
@@ -414,7 +414,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert!(paint.contains(&("fade".into(), Value::F32(fd))));
     assert_eq!(kernel.output, Some(handle(2, MATERIAL)));
 
-    let error = load(&functions, &mistyped()?.encode()).unwrap_err();
+    let error = load(&functions, &mistyped()?.encode()?).unwrap_err();
     println!("rejected at load: {error}");
     assert!(error.to_string().contains("(r1 is input \"finish\")"));
 

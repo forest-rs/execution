@@ -447,7 +447,7 @@ impl Report {
             ("old", &self.old),
             ("new", &self.new),
         ] {
-            write(&format!("{name}.tape"), &compiled.program.module().encode())?;
+            write(&format!("{name}.tape"), &compiled.program.encode())?;
             write(&format!("{name}.sources"), &compiled.sources.encode())?;
         }
         write("story.json", self.json(replays).as_bytes())?;
