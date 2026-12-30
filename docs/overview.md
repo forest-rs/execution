@@ -5,6 +5,29 @@ This document describes the development API and wire format 0.7. See the
 Rust package versions and wire versions are independent. Decoding requires an exact wire-version
 match, so compiled programs must be regenerated when the wire format changes.
 
+## Loading and replacing code
+
+A compiler can ship a library with named function exports and no entry, or select a
+default entry with `ModuleBuilder::set_entry`. Export names, named byte data and debug
+names are independent. Data names refer to immutable constants. A loader can borrow
+the payload directly and decide how to initialize its own guest memory.
+
+Decode with `Module::decode_with_limits` and verify with `verify_module_owned`.
+Set both budgets explicitly for external input. The limits count bytes, declarations,
+instructions and expanded input. They provide no wall-clock or heap-size guarantee.
+Inspect `VerifiedModule::interface()` before installation. A declared import remains a
+requirement even when no instruction uses it. Host resolution reports reachable call
+sites within each function separately from whether a call ever executed.
+
+The embedding chooses a provider for each imported function. `Vm::install_with_imports`
+checks its canonical contracts and creates a unit without executing the entry.
+Install providers first. Linking by explicit function reference leaves naming, version
+selection and access policy to the embedding. A relink redirects future calls, including
+those from a resumed caller. Frames already in the old provider continue there.
+
+Run `cargo run -p execution_tape_examples --bin modules` to see a saved computation
+return 7 and 42 across replacement, followed by a fresh call returning 42 twice.
+
 ## Fence
 `execution_tape` owns how an already-lowered program runs: IR/bytecode shape, verification, execution (including limits), tracing hooks, and a narrow host-call ABI.
 
