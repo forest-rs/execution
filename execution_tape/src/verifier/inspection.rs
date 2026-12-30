@@ -78,6 +78,12 @@ pub struct InstructionInfo {
     pub opcode: Opcode,
     /// Resolved source span used by runtime tracing, if any.
     pub span: Option<SpanId>,
+    /// True at the first instruction of a contiguous run of the same source span.
+    ///
+    /// This compares lexical neighbors within the function. A loop back to the
+    /// same span's first instruction still hits a breakpoint there. Unmapped
+    /// instructions never start a span.
+    pub starts_span: bool,
     /// Whether this is a call or return whose contracts the verifier proved: every value it
     /// passes is known to satisfy its contract, so execution does not check them again. A
     /// closure call still checks the closure's environment. False for every other instruction.
@@ -178,6 +184,20 @@ impl<'a> VerifiedFunction<'a> {
         }
     }
 
+    /// Looks up an exact instruction boundary in logarithmic time.
+    ///
+    /// Returns `None` for operand bytes and offsets at or beyond the end of the
+    /// function. A valid instruction can have no source span.
+    #[must_use]
+    pub fn instruction_at(self, pc: Pc) -> Option<InstructionInfo> {
+        let index = self
+            .executable
+            .instrs
+            .binary_search_by_key(&pc.0, |instruction| instruction.offset)
+            .ok()?;
+        self.instructions().nth(index)
+    }
+
     /// Iterates prepared instruction locations without reparsing source bytecode.
     pub fn instructions(self) -> impl ExactSizeIterator<Item = InstructionInfo> + 'a {
         let source = self.bytecode();
@@ -185,14 +205,19 @@ impl<'a> VerifiedFunction<'a> {
             .instrs
             .iter()
             .enumerate()
-            .map(move |(index, instruction)| InstructionInfo {
-                pc: Pc(instruction.offset),
-                next_pc: Pc(instruction.end),
-                opcode: crate::opcode::code_at(&source[instruction.offset as usize..])
-                    .and_then(Opcode::from_code)
-                    .expect("verified opcode"),
-                span: self.executable.span_at_ix(index),
-                boundary_proved: instruction.instr.boundary_proved(),
+            .map(move |(index, instruction)| {
+                let span = self.executable.span_at_ix(index);
+                InstructionInfo {
+                    pc: Pc(instruction.offset),
+                    next_pc: Pc(instruction.end),
+                    opcode: crate::opcode::code_at(&source[instruction.offset as usize..])
+                        .and_then(Opcode::from_code)
+                        .expect("verified opcode"),
+                    span,
+                    starts_span: span.is_some()
+                        && (index == 0 || self.executable.span_at_ix(index - 1) != span),
+                    boundary_proved: instruction.instr.boundary_proved(),
+                }
             })
     }
 
@@ -481,6 +506,21 @@ mod tests {
             instructions.iter().map(|i| i.span).collect::<Vec<_>>(),
             [None, Some(first_span), Some(first_span), Some(last_span)]
         );
+        assert_eq!(
+            instructions
+                .iter()
+                .map(|i| i.starts_span)
+                .collect::<Vec<_>>(),
+            [false, true, false, true]
+        );
+        for offset in 0..=f.stats().bytecode_bytes {
+            let pc = Pc(offset);
+            assert_eq!(
+                f.instruction_at(pc),
+                instructions.iter().copied().find(|info| info.pc == pc)
+            );
+        }
+        assert_eq!(f.instruction_at(Pc(u32::MAX)), None);
         for pair in instructions.windows(2) {
             assert_eq!(pair[0].next_pc, pair[1].pc);
         }
@@ -513,6 +553,7 @@ mod tests {
         let f = p.function(id).unwrap();
         let definition = p.program().function(id).unwrap();
         assert_eq!(f.bytecode(), definition.bytecode(p.program()).unwrap());
+        assert!(f.instruction_at(Pc(0)).unwrap().starts_span);
         assert_eq!(f.spans(), definition.spans(p.program()).unwrap());
         assert_eq!(f.bytecode().len(), f.stats().bytecode_bytes as usize);
         assert_eq!(

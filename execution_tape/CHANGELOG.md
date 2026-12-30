@@ -16,6 +16,9 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Look up an instruction and its source span at an exact bytecode offset with
+  `VerifiedFunction::instruction_at`. Use `InstructionInfo::starts_span` for
+  source breakpoints, including self-loops.
 - Extend `HostFunctions::catalog()` with runtime host declarations and validate
   them with `VerifiedProgram::check_host_catalog`.
   Checked bindings and validation report reachable uses of rejected imports in
