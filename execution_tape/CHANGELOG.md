@@ -63,6 +63,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- Link declarations and imports return `BuildError` and share a namespace of
+  nonempty names. Match `BuildError::Link` for link-specific failures.
 - Construct raw modules with `ModuleBuilder` or `Module::new` instead of a
   struct literal. The editable module is now non-exhaustive.
 - `Host::is_synchronous` takes `HostCallInfo` so dispatch can distinguish an
