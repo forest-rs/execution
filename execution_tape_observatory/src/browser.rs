@@ -11,10 +11,10 @@ use super::{Screen, describe, flow::Flow};
 use execution_tape::disasm::{
     CallTarget, DisasmError, FunctionDisassembly, Operands, disassemble_function,
 };
-use execution_tape::program::{HostSigId, Pc, Program, SpanId};
+use execution_tape::module::{HostSigId, Module, Pc, SpanId};
 use execution_tape::source::BoundSources;
 use execution_tape::value::FuncId;
-use execution_tape::verifier::{FunctionAnalysis, ProgramAnalysis, VerifyConfig, VerifyError};
+use execution_tape::verifier::{FunctionAnalysis, ModuleAnalysis, VerifyConfig, VerifyError};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 const CONTEXT: &str =
@@ -49,12 +49,12 @@ enum Focus {
 }
 
 pub(super) struct Browser<'a> {
-    program: &'a Program,
+    program: &'a Module,
     source_map: Option<BoundSources<'a>>,
     names: Vec<Option<&'a str>>,
     details_code: bool,
     error: Option<VerifyError>,
-    analysis: Option<ProgramAnalysis<'a>>,
+    analysis: Option<ModuleAnalysis<'a>>,
     function_facts: Option<FunctionAnalysis<'a>>,
     facts_pc: Option<Pc>,
     fact_lines: Vec<String>,
@@ -82,11 +82,11 @@ pub(super) struct Browser<'a> {
 
 impl<'a> Browser<'a> {
     #[cfg(test)]
-    pub(super) fn new(program: &'a Program) -> Self {
+    pub(super) fn new(program: &'a Module) -> Self {
         Self::with_sources(program, None)
     }
 
-    pub(super) fn with_sources(program: &'a Program, source_map: Option<BoundSources<'a>>) -> Self {
+    pub(super) fn with_sources(program: &'a Module, source_map: Option<BoundSources<'a>>) -> Self {
         let mut names = vec![None; program.functions.len()];
         for entry in &program.function_names {
             if let Some(slot) = names.get_mut(entry.func.0 as usize)
@@ -95,7 +95,7 @@ impl<'a> Browser<'a> {
                 *slot = program.symbol_str(entry.name).ok();
             }
         }
-        let (analysis, error) = match ProgramAnalysis::new(program, &VerifyConfig::default()) {
+        let (analysis, error) = match ModuleAnalysis::new(program, &VerifyConfig::default()) {
             Ok(analysis) => (Some(analysis), None),
             Err(error) => (None, Some(error)),
         };

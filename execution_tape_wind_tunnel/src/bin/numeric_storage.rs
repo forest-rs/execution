@@ -5,9 +5,9 @@
 
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{Asm, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::{Const, VERSION_MAJOR, VERSION_MINOR, ValueType},
+    module::{Const, VERSION_MAJOR, VERSION_MINOR, ValueType},
     recording::{RecordLimits, RecordedValue, Recorder},
     trace::TraceSink,
     value::{Decimal, Value},
@@ -34,7 +34,7 @@ fn main() {
         size_of::<Decimal>()
     );
     for kind in [ValueType::I64, ValueType::F64, ValueType::Decimal] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![ValueType::Unit, kind, kind]);
         match kind {
@@ -85,7 +85,7 @@ fn main() {
         );
     }
     for decimal in [false, true] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         for index in 0..1024 {
             builder.constant(if decimal {
                 Const::Decimal(Decimal::new(i128::from(index), 2))
@@ -97,8 +97,8 @@ fn main() {
         println!(
             "constants/{}: entries_used={} entries_capacity={} blob_used={} blob_capacity={}",
             if decimal { "Decimal" } else { "I64" },
-            program.const_pool.len() * size_of::<execution_tape::program::ConstEntry>(),
-            program.const_pool.capacity() * size_of::<execution_tape::program::ConstEntry>(),
+            program.const_pool.len() * size_of::<execution_tape::module::ConstEntry>(),
+            program.const_pool.capacity() * size_of::<execution_tape::module::ConstEntry>(),
             program.const_bytes_data.len(),
             program.const_bytes_data.capacity()
         );
@@ -112,7 +112,7 @@ fn main() {
             body.const_decimal(Reg(1), 12345, 2);
         }
         body.ret(Reg::EFFECT, &vec![Reg(1); 1024]);
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let id = builder
             .push_function_checked(
                 body,

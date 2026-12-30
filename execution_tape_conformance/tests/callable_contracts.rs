@@ -3,15 +3,15 @@
 
 //! Callable contracts through ordinary authoring, storage, verification and execution.
 
-use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::{Contract, ContractId, ContractPath, ContractPosition};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{Program, ValueType};
+use execution_tape::module::{Module, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::value::{Closure, FuncId, Value};
-use execution_tape::verifier::{ProgramAnalysis, ValueFact, VerifyConfig, VerifyError};
+use execution_tape::verifier::{ModuleAnalysis, ValueFact, VerifyConfig, VerifyError};
 use execution_tape::vm::{Limits, Trap, Vm};
 
 struct NoHost;
@@ -38,15 +38,15 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
         ret_types: rets.to_vec(),
     }
 }
-fn integer(b: &mut ProgramBuilder) -> ContractId {
+fn integer(b: &mut ModuleBuilder) -> ContractId {
     b.contract(Contract::Kind(ValueType::I64)).unwrap()
 }
-fn nested(b: &mut ProgramBuilder) -> ContractId {
+fn nested(b: &mut ModuleBuilder) -> ContractId {
     let i = integer(b);
     let inner = b.contract(Contract::Tuple(&[Some(i)])).unwrap();
     b.contract(Contract::Tuple(&[Some(inner)])).unwrap()
 }
-fn maker(b: &mut ProgramBuilder, result: ContractId) -> FuncId {
+fn maker(b: &mut ModuleBuilder, result: ContractId) -> FuncId {
     let mut a = body(&[
         ValueType::Unit,
         ValueType::I64,
@@ -68,7 +68,7 @@ fn maker(b: &mut ProgramBuilder, result: ContractId) -> FuncId {
 }
 #[test]
 fn rich_indirect_results_roundtrip_and_feed_projection_and_inspection() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let result = nested(&mut b);
     let target = maker(&mut b, result);
     let callable = b
@@ -104,10 +104,10 @@ fn rich_indirect_results_roundtrip_and_feed_projection_and_inspection() {
         )
         .unwrap();
     let p = b.build_checked().unwrap();
-    let p = Program::decode(&p.encode()).unwrap();
+    let p = Module::decode(&p.encode()).unwrap();
     let verified =
-        execution_tape::verifier::verify_program_owned(p, &VerifyConfig::default()).unwrap();
-    let mut facts = ProgramAnalysis::from(&verified).function(entry).unwrap();
+        execution_tape::verifier::verify_module_owned(p, &VerifyConfig::default()).unwrap();
+    let mut facts = ModuleAnalysis::from(&verified).function(entry).unwrap();
     let at = facts.instruction(pc).unwrap();
     let ValueFact::Contract(id) = at.register(Reg(1)).unwrap().before else {
         panic!("missing callable fact")
@@ -136,7 +136,7 @@ fn rich_indirect_results_roundtrip_and_feed_projection_and_inspection() {
 }
 #[test]
 fn callable_values_survive_aggregate_projection_and_aliasing() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let result = nested(&mut b);
     let target = maker(&mut b, result);
     let call = b
@@ -172,7 +172,7 @@ fn callable_values_survive_aggregate_projection_and_aliasing() {
         vec![Value::I64(42)]
     );
 }
-fn closure_body(b: &mut ProgramBuilder, environment: ContractId) -> FuncId {
+fn closure_body(b: &mut ModuleBuilder, environment: ContractId) -> FuncId {
     let mut a = body(&[ValueType::Unit, ValueType::Agg, ValueType::I64]);
     a.tuple_get(Reg(2), Reg(1), 0).ret(Reg::EFFECT, &[Reg(2)]);
     b.push_function_checked(
@@ -186,7 +186,7 @@ fn closure_body(b: &mut ProgramBuilder, environment: ContractId) -> FuncId {
 }
 #[test]
 fn closure_construction_preserves_exposed_signature_and_checks_concrete_environment() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let i = integer(&mut b);
     let env = b.contract(Contract::Tuple(&[Some(i)])).unwrap();
     let target = closure_body(&mut b, env);
@@ -229,7 +229,7 @@ fn closure_construction_preserves_exposed_signature_and_checks_concrete_environm
 }
 #[test]
 fn rich_closure_boundaries_check_hidden_environments_and_do_not_reuse_another_targets_proof() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let i = integer(&mut b);
     let boolean = b.contract(Contract::Kind(ValueType::Bool)).unwrap();
     let ints = b.contract(Contract::Tuple(&[Some(i)])).unwrap();
@@ -264,10 +264,10 @@ fn rich_closure_boundaries_check_hidden_environments_and_do_not_reuse_another_ta
         )
         .unwrap();
     let source = b.build_checked().unwrap();
-    let decoded = Program::decode(&source.encode()).unwrap();
+    let decoded = Module::decode(&source.encode()).unwrap();
     assert_eq!(source, decoded);
     let p =
-        execution_tape::verifier::verify_program_owned(decoded, &VerifyConfig::default()).unwrap();
+        execution_tape::verifier::verify_module_owned(decoded, &VerifyConfig::default()).unwrap();
     let mut vm = Vm::new(NoHost, Limits::default());
     let env = vm.aggregates_mut().tuple_new(vec![Value::I64(42)]).unwrap();
     let unit = vm.install(p.clone()).unwrap();
@@ -304,7 +304,7 @@ fn rich_closure_boundaries_check_hidden_environments_and_do_not_reuse_another_ta
 }
 #[test]
 fn exact_rich_identity_rejects_equal_kind_hashes_before_dispatch() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let result = nested(&mut b);
     let target = maker(&mut b, result);
     let boolean = b.contract(Contract::Kind(ValueType::Bool)).unwrap();
@@ -330,7 +330,7 @@ fn exact_rich_identity_rejects_equal_kind_hashes_before_dispatch() {
 }
 #[test]
 fn statically_known_incompatible_indirect_targets_are_rejected() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let result = nested(&mut b);
     let target = maker(&mut b, result);
     let call = b.call_sig(sig(&[], &[ValueType::Agg])).unwrap();
@@ -348,7 +348,7 @@ fn statically_known_incompatible_indirect_targets_are_rejected() {
 
 #[test]
 fn higher_order_returns_and_nested_callable_failures_keep_their_contracts() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let i = integer(&mut b);
     let callable = b
         .contract(Contract::Function {
@@ -420,7 +420,7 @@ fn higher_order_returns_and_nested_callable_failures_keep_their_contracts() {
 
 #[test]
 fn callable_signature_positions_and_cached_visits_are_budgeted() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let i = integer(&mut b);
     let callable = b
         .contract(Contract::Function {
@@ -478,7 +478,7 @@ fn callable_signature_positions_and_cached_visits_are_budgeted() {
 
 #[test]
 fn opaque_closures_validate_even_an_unused_unrefined_environment_before_entry() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut target = body(&[ValueType::Unit, ValueType::Agg, ValueType::I64]);
     target.const_i64(Reg(2), 42).ret(Reg::EFFECT, &[Reg(2)]);
     let target = b
@@ -514,7 +514,7 @@ fn opaque_closures_validate_even_an_unused_unrefined_environment_before_entry() 
 
 #[test]
 fn selects_and_nominal_arrays_keep_signatures_without_merging_function_identity() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut targets = Vec::new();
     for number in [42, 7] {
         let mut target = body(&[ValueType::Unit, ValueType::I64]);
@@ -579,7 +579,7 @@ fn an_opaque_host_write_erases_the_destinations_previous_callable_proof() {
             Ok(0)
         }
     }
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut good = body(&[ValueType::Unit, ValueType::I64]);
     good.const_i64(Reg(1), 42).ret(Reg::EFFECT, &[Reg(1)]);
     let good = b

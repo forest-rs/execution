@@ -20,20 +20,20 @@ use core::fmt;
 
 use crate::bytecode::{BytecodeError, DecodedInstr, Instr, decode_instructions};
 use crate::format::DecodeError;
-use crate::opcode::{Opcode, OperandRole};
-use crate::program::{
-    CallSigId, ConstId, ElemTypeId, HostSigId, LinkId, Pc, Program, Reg, TagId, TypeId, ValueType,
+use crate::module::{
+    CallSigId, ConstId, ElemTypeId, HostSigId, LinkId, Module, Pc, Reg, TagId, TypeId, ValueType,
 };
+use crate::opcode::{Opcode, OperandRole};
 pub use crate::register_operands::{RegIter, RegList};
 use crate::value::{Decimal, DecimalRounding, FuncId};
-use crate::verifier::VerifiedProgram;
+use crate::verifier::VerifiedModule;
 
 /// Disassembles `program` into a structured view.
 ///
 /// This is best-effort: if a function fails to decode, the error is recorded in the returned
 /// [`FunctionDisassembly`] and other functions may still be disassembled.
 #[must_use]
-pub fn disassemble(program: &Program) -> Disassembly<'_> {
+pub fn disassemble(program: &Module) -> Disassembly<'_> {
     let mut functions: Vec<FunctionDisassembly<'_>> = Vec::with_capacity(program.functions.len());
     for ix in 0..program.functions.len() {
         let func_id = FuncId(u32::try_from(ix).unwrap_or(u32::MAX));
@@ -45,23 +45,23 @@ pub fn disassemble(program: &Program) -> Disassembly<'_> {
     Disassembly { program, functions }
 }
 
-/// Disassembles a [`VerifiedProgram`].
+/// Disassembles a [`VerifiedModule`].
 ///
-/// This decodes the underlying [`Program`] bytecode to show source virtual-register operands.
+/// This decodes the underlying [`Module`] bytecode to show source virtual-register operands.
 /// For prepared instruction locations, register-bank requirements, and aggregate contracts, use
-/// [`VerifiedProgram::function`] or [`VerifiedProgram::functions`] without decoding bytecode.
+/// [`VerifiedModule::function`] or [`VerifiedModule::functions`] without decoding bytecode.
 #[must_use]
-pub fn disassemble_verified(program: &VerifiedProgram) -> Disassembly<'_> {
-    disassemble(program.program())
+pub fn disassemble_verified(program: &VerifiedModule) -> Disassembly<'_> {
+    disassemble(program.module())
 }
 
 /// Disassembles a single function from `program`.
 ///
 /// Returns [`DisasmError`] if the function is missing or its bytecode cannot be decoded.
-/// For instruction locations alone, [`VerifiedProgram::functions`] lets you iterate
+/// For instruction locations alone, [`VerifiedModule::functions`] lets you iterate
 /// already verified instructions without decoding the function again.
 pub fn disassemble_function(
-    program: &Program,
+    program: &Module,
     func: FuncId,
 ) -> Result<FunctionDisassembly<'_>, DisasmError> {
     let func_def = program
@@ -78,7 +78,7 @@ pub fn disassemble_function(
 }
 
 impl<'a> FunctionDisassembly<'a> {
-    fn from_error(program: &'a Program, func: FuncId, err: DisasmError) -> Self {
+    fn from_error(program: &'a Module, func: FuncId, err: DisasmError) -> Self {
         Self {
             program,
             func,
@@ -88,7 +88,7 @@ impl<'a> FunctionDisassembly<'a> {
 
     /// Returns the underlying program reference.
     #[must_use]
-    pub fn program(&self) -> &Program {
+    pub fn module(&self) -> &Module {
         self.program
     }
 
@@ -198,7 +198,7 @@ impl Labels {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Disassembly<'a> {
     /// The program that was disassembled.
-    pub program: &'a Program,
+    pub program: &'a Module,
     /// Per-function disassemblies in `FuncId` order.
     pub functions: Vec<FunctionDisassembly<'a>>,
 }
@@ -206,7 +206,7 @@ pub struct Disassembly<'a> {
 /// A single-function disassembly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionDisassembly<'a> {
-    program: &'a Program,
+    program: &'a Module,
     func: FuncId,
     decoded: Result<Vec<DecodedInstr>, DisasmError>,
 }
@@ -429,7 +429,7 @@ pub enum InputIndex {
     Index(u32),
     /// Rounding-mode byte for [`Opcode::DecRescale`] and [`Opcode::DecDiv`].
     ///
-    /// Kept raw because disassembly also reads unverified programs; [`DecimalRounding::from_byte`]
+    /// Kept raw because disassembly also reads unverified modules; [`DecimalRounding::from_byte`]
     /// decodes it.
     Rounding(u8),
 }
@@ -440,7 +440,7 @@ pub enum InputIndex {
 /// exposes read/write register iterators.
 #[derive(Copy, Clone, Debug)]
 pub struct InstrView<'a> {
-    program: &'a Program,
+    program: &'a Module,
     func: FuncId,
     decoded: &'a DecodedInstr,
 }
@@ -867,7 +867,7 @@ pub enum ConstValue<'a> {
 }
 
 #[cfg(any())]
-fn instr_view<'a>(program: &'a Program, func: FuncId, di: DecodedInstr) -> InstrView<'a> {
+fn instr_view<'a>(program: &'a Module, func: FuncId, di: DecodedInstr) -> InstrView<'a> {
     let opcode = Opcode::from_u8(di.opcode).unwrap();
     let mut view = InstrView {
         func,
@@ -1288,7 +1288,7 @@ fn instr_view<'a>(program: &'a Program, func: FuncId, di: DecodedInstr) -> Instr
     view
 }
 
-fn instr_view<'a>(program: &'a Program, func: FuncId, di: &'a DecodedInstr) -> InstrView<'a> {
+fn instr_view<'a>(program: &'a Module, func: FuncId, di: &'a DecodedInstr) -> InstrView<'a> {
     InstrView {
         program,
         func,
@@ -1296,24 +1296,24 @@ fn instr_view<'a>(program: &'a Program, func: FuncId, di: &'a DecodedInstr) -> I
     }
 }
 
-fn host_sig_symbol(program: &Program, id: HostSigId) -> Option<&str> {
+fn host_sig_symbol(program: &Module, id: HostSigId) -> Option<&str> {
     let entry = program.host_sigs.get(id.0 as usize)?;
     program.symbol_str(entry.symbol).ok()
 }
 
-fn const_pool_value<'a>(program: &'a Program, id: ConstId) -> Option<ConstValue<'a>> {
+fn const_pool_value<'a>(program: &'a Module, id: ConstId) -> Option<ConstValue<'a>> {
     let entry = program.const_pool.get(id.0 as usize)?;
     match entry {
-        crate::program::ConstEntry::Unit => Some(ConstValue::Unit),
-        crate::program::ConstEntry::Bool(b) => Some(ConstValue::Bool(*b)),
-        crate::program::ConstEntry::I64(i) => Some(ConstValue::I64(*i)),
-        crate::program::ConstEntry::U64(u) => Some(ConstValue::U64(*u)),
-        crate::program::ConstEntry::F64(bits) => Some(ConstValue::F64Bits(*bits)),
-        crate::program::ConstEntry::Decimal(_) => {
+        crate::module::ConstEntry::Unit => Some(ConstValue::Unit),
+        crate::module::ConstEntry::Bool(b) => Some(ConstValue::Bool(*b)),
+        crate::module::ConstEntry::I64(i) => Some(ConstValue::I64(*i)),
+        crate::module::ConstEntry::U64(u) => Some(ConstValue::U64(*u)),
+        crate::module::ConstEntry::F64(bits) => Some(ConstValue::F64Bits(*bits)),
+        crate::module::ConstEntry::Decimal(_) => {
             program.const_decimal(id).ok().map(ConstValue::Decimal)
         }
-        crate::program::ConstEntry::Bytes(_) => program.const_bytes(id).ok().map(ConstValue::Bytes),
-        crate::program::ConstEntry::Str(_) => program.const_str(id).ok().map(ConstValue::Str),
+        crate::module::ConstEntry::Bytes(_) => program.const_bytes(id).ok().map(ConstValue::Bytes),
+        crate::module::ConstEntry::Str(_) => program.const_str(id).ok().map(ConstValue::Str),
     }
 }
 
@@ -1334,7 +1334,7 @@ fn fmt_reg_list(w: &mut fmt::Formatter<'_>, regs: &[u32]) -> fmt::Result {
 
 fn fmt_named_ret_list(
     w: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     func: FuncId,
     regs: &[u32],
 ) -> fmt::Result {
@@ -1354,7 +1354,7 @@ fn fmt_named_ret_list(
 
 fn fmt_named_arg_list(
     w: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     func: FuncId,
     regs: &[u32],
 ) -> fmt::Result {
@@ -1374,7 +1374,7 @@ fn fmt_named_arg_list(
 
 fn fmt_named_func_arg_bindings(
     w: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     func: FuncId,
 ) -> fmt::Result {
     let Some(f) = program.functions.get(func.0 as usize) else {
@@ -1455,7 +1455,7 @@ fn fmt_value_type_list<'a>(
 
 fn fmt_throw(
     w: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     eff: u32,
     tag: TagId,
     name: Option<&str>,
@@ -1484,7 +1484,7 @@ fn is_continuation(instr: &Instr) -> bool {
     )
 }
 
-fn fmt_tag(w: &mut fmt::Formatter<'_>, program: &Program, tag: u32) -> fmt::Result {
+fn fmt_tag(w: &mut fmt::Formatter<'_>, program: &Module, tag: u32) -> fmt::Result {
     write!(w, "tag#{tag}")?;
     if let Some(name) = program.tag_name(TagId(tag)) {
         write!(w, "(\"{name}\")")?;
@@ -1493,7 +1493,7 @@ fn fmt_tag(w: &mut fmt::Formatter<'_>, program: &Program, tag: u32) -> fmt::Resu
 }
 
 /// Formats the operands of a continuation instruction, naming its signature and tag roles.
-fn fmt_continuation(w: &mut fmt::Formatter<'_>, program: &Program, instr: &Instr) -> fmt::Result {
+fn fmt_continuation(w: &mut fmt::Formatter<'_>, program: &Module, instr: &Instr) -> fmt::Result {
     match instr {
         Instr::ContNew {
             dst,
@@ -1600,7 +1600,7 @@ fn fmt_throw_ref(w: &mut fmt::Formatter<'_>, eff: u32, exn: u32) -> fmt::Result 
 
 fn fmt_tag_payload_annotation(
     w: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     tag: TagId,
 ) -> fmt::Result {
     write!(w, " ; payload=")?;
@@ -1631,7 +1631,7 @@ fn fmt_link(w: &mut fmt::Formatter<'_>, link: LinkId, name: Option<&str>) -> fmt
 
 fn fmt_call(
     f: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     target: CallTarget<'_>,
     eff_in: Reg,
     args: RegList<'_>,
@@ -1697,7 +1697,7 @@ fn fmt_call(
 
 fn fmt_call_sig_annotation(
     w: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     call_sig: CallSigId,
 ) -> fmt::Result {
     write!(w, " ; sig=")?;
@@ -1792,7 +1792,7 @@ impl fmt::Display for Disassembly<'_> {
 /// Lists each protected region with the instruction ranges it covers and its clauses.
 fn fmt_regions(
     f: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     func: FuncId,
     label_pcs: &[Pc],
 ) -> fmt::Result {
@@ -2223,8 +2223,8 @@ impl fmt::Display for InputIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
-    use crate::program::ValueType;
+    use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
+    use crate::module::ValueType;
     use alloc::string::ToString;
     use alloc::vec;
 
@@ -2232,12 +2232,12 @@ mod tests {
     fn disasm_errors_keep_decode_causes_and_opcode_locations() {
         use core::error::Error;
 
-        fn inspect(program: &Program) -> Result<(), alloc::boxed::Box<dyn Error>> {
+        fn inspect(program: &Module) -> Result<(), alloc::boxed::Box<dyn Error>> {
             disassemble_function(program, FuncId(0))?;
             Ok(())
         }
 
-        let program = ProgramBuilder::new().build();
+        let program = ModuleBuilder::new().build();
         let error = inspect(&program).unwrap_err();
         assert_eq!(error.to_string(), "cannot decode function: out of bounds");
         assert_eq!(
@@ -2267,7 +2267,7 @@ mod tests {
         a.const_i64(Reg(2), 2);
         a.ret(Reg::EFFECT, &[Reg(2)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -2278,7 +2278,7 @@ mod tests {
         .unwrap();
         let vp = pb.build_verified().unwrap();
 
-        let dis = disassemble(vp.program());
+        let dis = disassemble(vp.module());
         let text = dis.to_string();
         assert!(text.contains("@L"));
         assert!(text.contains("br"));
@@ -2299,8 +2299,8 @@ mod tests {
         a.const_i64(Reg(2), 2);
         a.ret(Reg::EFFECT, &[Reg(2)]);
 
-        let mut pb = ProgramBuilder::new();
-        pb.set_program_name("my_program");
+        let mut pb = ModuleBuilder::new();
+        pb.set_module_name("my_program");
         let func = pb
             .push_function_checked(
                 a,
@@ -2313,7 +2313,7 @@ mod tests {
         pb.set_function_name(func, "main").unwrap();
         let vp = pb.build_verified().unwrap();
 
-        let text = disassemble(vp.program()).to_string();
+        let text = disassemble(vp.module()).to_string();
         assert!(text.contains("; program=\"my_program\""));
         assert!(text.contains("func f0: ; name=\"main\""));
         assert!(text.contains("; name=\"then\""));
@@ -2322,7 +2322,7 @@ mod tests {
 
     #[test]
     fn disasm_includes_function_output_names_for_call_and_ret() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         let mut callee = Asm::new();
         callee.set_register_types(vec![ValueType::Unit, ValueType::I64]);
@@ -2356,7 +2356,7 @@ mod tests {
         pb.set_function_output_name(main_id, 0, "result").unwrap();
 
         let vp = pb.build_verified().unwrap();
-        let text = disassemble(vp.program()).to_string();
+        let text = disassemble(vp.module()).to_string();
         assert!(text.contains("args=[x=r1]"));
         assert!(text.contains("rets=[value=r2]"));
         assert!(text.contains("rets=[result=r2]"));
@@ -2364,7 +2364,7 @@ mod tests {
 
     #[test]
     fn disasm_includes_function_input_names_in_function_header() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         let mut a = Asm::new();
         a.set_register_types(vec![
@@ -2389,7 +2389,7 @@ mod tests {
         pb.set_function_input_name(func, 2, "b").unwrap();
 
         let vp = pb.build_verified().unwrap();
-        let text = disassemble(vp.program()).to_string();
+        let text = disassemble(vp.module()).to_string();
         assert!(text.contains("; args=[cond=r1, a=r2, b=r3]"));
     }
 
@@ -2408,7 +2408,7 @@ mod tests {
         a.const_i64(Reg(2), 2);
         a.ret(Reg::EFFECT, &[Reg(2)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -2419,7 +2419,7 @@ mod tests {
         .unwrap();
         let vp = pb.build_verified().unwrap();
 
-        let fd = disassemble_function(vp.program(), FuncId(0)).unwrap();
+        let fd = disassemble_function(vp.module(), FuncId(0)).unwrap();
         let labels = fd.labels();
         assert_eq!(labels.label_index(Pc(0)), Some(0));
 
@@ -2446,7 +2446,7 @@ mod tests {
         a.const_i64(Reg(1), 7);
         a.ret(Reg::EFFECT, &[Reg(1)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -2457,7 +2457,7 @@ mod tests {
         .unwrap();
         let vp = pb.build_verified().unwrap();
 
-        let fd = disassemble_function(vp.program(), FuncId(0)).unwrap();
+        let fd = disassemble_function(vp.module(), FuncId(0)).unwrap();
         let mut it = fd.instrs();
         let first = it.next().expect("expected const");
         assert!(!first.is_terminator());
@@ -2467,7 +2467,7 @@ mod tests {
 
     #[test]
     fn disasm_formats_call_indirect_with_callee_and_call_sig_annotation() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         let mut callee = Asm::new();
         callee.set_register_types(vec![ValueType::Unit, ValueType::I64]);
@@ -2516,7 +2516,7 @@ mod tests {
         .unwrap();
 
         let vp = pb.build_verified().unwrap();
-        let text = disassemble(vp.program()).to_string();
+        let text = disassemble(vp.module()).to_string();
         assert!(text.contains("call.indirect"));
         assert!(text.contains("call_sig#0, callee=r1"));
         assert!(text.contains("args=[r2], rets=[r3]"));
@@ -2525,7 +2525,7 @@ mod tests {
 
     #[test]
     fn disasm_formats_closure_new_operands() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         let mut a = Asm::new();
         a.set_register_types(vec![
@@ -2546,7 +2546,7 @@ mod tests {
         .unwrap();
 
         let vp = pb.build_verified().unwrap();
-        let text = disassemble(vp.program()).to_string();
+        let text = disassemble(vp.module()).to_string();
         assert!(text.contains("closure.new r3, [r1, r2]"));
     }
 }

@@ -10,7 +10,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use crate::bytecode::{DecodedInstr, Instr};
-use crate::program::{CatchClause, Function, Program, RegionId, RegionRun, TagId};
+use crate::module::{CatchClause, Function, Module, RegionId, RegionRun, TagId};
 
 /// One catch clause reachable from a raising instruction.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -65,7 +65,7 @@ pub(crate) fn innermost(runs: &[RegionRun], pc: u32) -> Option<RegionId> {
 
 impl Protection {
     /// Computes clause chains for `function`, whose regions must already be valid.
-    pub(crate) fn new(program: &Program, function: &Function, decoded: &[DecodedInstr]) -> Self {
+    pub(crate) fn new(program: &Module, function: &Function, decoded: &[DecodedInstr]) -> Self {
         let runs = function.region_runs(program).expect("verified region runs");
         if runs.is_empty() {
             return Self::default();

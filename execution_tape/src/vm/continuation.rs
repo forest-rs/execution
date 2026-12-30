@@ -16,7 +16,7 @@ use alloc::sync::Arc;
 /// leases. The lease that drives it adds its inputs, if borrowed, and its observers.
 pub(super) struct Stack {
     /// The entry unit's program, retained so suspended control never borrows the unit table.
-    pub(super) program: Arc<VerifiedProgram>,
+    pub(super) program: Arc<VerifiedModule>,
     pub(super) unit: UnitId,
     pub(super) entry: FuncId,
     /// The register file and control this stack runs on, lent by its VM.
@@ -66,7 +66,7 @@ impl<'a> Continuation<'a> {
     pub(super) fn new(
         exec: &mut Exec,
         stack: u64,
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
         entry: FuncRef,
         args: Cow<'a, [Value]>,
         options: TurnOptions<'a>,
@@ -113,12 +113,12 @@ impl<'a> Continuation<'a> {
     ) -> Result<(), TrapInfo> {
         budget.select(&self.stack.control);
         self.trace.run_start(
-            self.stack.program.program(),
+            self.stack.program.module(),
             FuncRef::new(self.stack.unit, self.stack.entry),
             self.args.len(),
         );
         self.trace
-            .values(self.stack.program.program(), || ValueEvent::Entry {
+            .values(self.stack.program.module(), || ValueEvent::Entry {
                 entry: FuncRef::new(self.stack.unit, self.stack.entry),
                 args: &self.args,
                 aggregates: vm.memory.aggs(),
@@ -217,7 +217,7 @@ impl Continuation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::{FunctionSig, ProgramBuilder, Reg};
+    use crate::asm::{FunctionSig, ModuleBuilder, Reg};
     use crate::host::SigHash;
 
     struct NoHost;
@@ -234,8 +234,8 @@ mod tests {
         }
     }
 
-    fn program(text: &str) -> Arc<VerifiedProgram> {
-        let mut builder = ProgramBuilder::new();
+    fn program(text: &str) -> Arc<VerifiedModule> {
+        let mut builder = ModuleBuilder::new();
         let text = builder.const_str(text);
         let function = builder
             .declare_function(FunctionSig {
@@ -257,8 +257,8 @@ mod tests {
 
     fn install(
         vm: &mut Vm<NoHost>,
-        program: Arc<VerifiedProgram>,
-    ) -> (Arc<VerifiedProgram>, FuncRef) {
+        program: Arc<VerifiedModule>,
+    ) -> (Arc<VerifiedModule>, FuncRef) {
         let unit = vm.install(Arc::clone(&program)).unwrap();
         (program, FuncRef::new(unit, FuncId(0)))
     }
@@ -266,7 +266,7 @@ mod tests {
     fn start(
         vm: &mut Vm<NoHost>,
         budget: &mut Budget,
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
     ) -> Continuation<'static> {
         let (program, entry) = install(vm, program);
         let mut continuation = Continuation::new(
@@ -367,7 +367,7 @@ mod tests {
         use super::super::turn::Running;
         use crate::host::HostSig;
 
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let pause = builder.host_sig_for(
             "pause",
             HostSig {
@@ -525,9 +525,9 @@ mod tests {
         ));
     }
 
-    fn checked_identity(kind: ValueType) -> Arc<VerifiedProgram> {
+    fn checked_identity(kind: ValueType) -> Arc<VerifiedModule> {
         use crate::asm::{FunctionAbi, Reg};
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let member = builder.contract(Contract::Kind(kind)).unwrap();
         let tuple = builder.contract(Contract::Tuple(&[Some(member)])).unwrap();
         let function = builder
@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn independent_stacks_share_host_admission_limits() {
         use crate::host::HostSig;
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let pause = builder.host_sig_for(
             "pause",
             HostSig {

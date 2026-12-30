@@ -23,13 +23,13 @@
 //! executable memory, at least a page, until it is dropped.
 //!
 //! ```
-//! use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+//! use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 //! use execution_tape::kernel::{Column, ColumnMut, Kernel, KernelScratch, Scalar};
-//! use execution_tape::program::ValueType;
+//! use execution_tape::module::ValueType;
 //! use execution_tape_jit::Jit;
 //!
 //! // fn(x: f32, scale: f32) -> f32 { x * scale + 1.0 }
-//! let mut pb = ProgramBuilder::new();
+//! let mut pb = ModuleBuilder::new();
 //! let f = pb
 //!     .declare_function(FunctionSig {
 //!         arg_types: vec![ValueType::F32, ValueType::F32],

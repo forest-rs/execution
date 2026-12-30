@@ -38,10 +38,10 @@ impl Host for Cells {
         if signature
             != sig_hash_slices(
                 &[
-                    execution_tape::program::ValueType::Obj(CELL),
-                    execution_tape::program::ValueType::I64,
+                    execution_tape::module::ValueType::Obj(CELL),
+                    execution_tape::module::ValueType::I64,
                 ],
-                &[execution_tape::program::ValueType::I64],
+                &[execution_tape::module::ValueType::I64],
             )
             || rets.len() != 1
         {

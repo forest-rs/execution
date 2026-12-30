@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::aggregates::{AggHeap, AggRemap};
-use crate::program::ConstId;
+use crate::module::ConstId;
 use crate::value::{AggHandle, UnitId, Value};
 use crate::vm::UnitTable;
 use alloc::vec;
@@ -33,7 +33,7 @@ pub(crate) enum PayloadSource {
 pub(crate) struct ValueSources<'a> {
     units: &'a UnitTable,
     /// The executing unit's program, which resolves its constants without a table lookup.
-    current: Option<(UnitId, &'a crate::program::Program)>,
+    current: Option<(UnitId, &'a crate::module::Module)>,
     args: &'a [Value],
     aggregates: &'a AggHeap,
 }
@@ -52,19 +52,15 @@ impl<'a> ValueSources<'a> {
     }
 
     /// Resolves constants of `unit` through `program` directly.
-    pub(crate) fn with_current(
-        mut self,
-        unit: UnitId,
-        program: &'a crate::program::Program,
-    ) -> Self {
+    pub(crate) fn with_current(mut self, unit: UnitId, program: &'a crate::module::Module) -> Self {
         self.current = Some((unit, program));
         self
     }
 
-    fn program(self, unit: UnitId) -> Option<&'a crate::program::Program> {
+    fn module(self, unit: UnitId) -> Option<&'a crate::module::Module> {
         match self.current {
             Some((current, program)) if current == unit => Some(program),
-            _ => Some(self.units.get(unit)?.program.program()),
+            _ => Some(self.units.get(unit)?.program.module()),
         }
     }
 
@@ -80,7 +76,7 @@ impl<'a> ValueSources<'a> {
 
     fn bytes(self, source: PayloadSource) -> Option<&'a [u8]> {
         if let PayloadSource::Constant(unit, id) = source {
-            return self.program(unit)?.const_bytes(id).ok();
+            return self.module(unit)?.const_bytes(id).ok();
         }
         match self.value(source)? {
             Value::Bytes(bytes) => Some(bytes),
@@ -90,7 +86,7 @@ impl<'a> ValueSources<'a> {
 
     fn str(self, source: PayloadSource) -> Option<&'a str> {
         if let PayloadSource::Constant(unit, id) = source {
-            return self.program(unit)?.const_str(id).ok();
+            return self.module(unit)?.const_str(id).ok();
         }
         match self.value(source)? {
             Value::Str(s) => Some(s),
@@ -315,12 +311,12 @@ impl ValueArena {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::ProgramBuilder;
+    use crate::asm::ModuleBuilder;
     use alloc::vec;
 
     #[test]
     fn borrowed_payloads_resolve_to_their_original_owners() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let bytes = pb.const_bytes(b"constant");
         let text = pb.const_str("constant");
         let p = alloc::sync::Arc::new(pb.build_verified().unwrap());
@@ -339,11 +335,11 @@ mod tests {
         let cs = arena.borrow_str(PayloadSource::Constant(unit, text));
         assert_eq!(
             arena.bytes(cb, sources).unwrap().as_ptr(),
-            p.program().const_bytes(bytes).unwrap().as_ptr()
+            p.module().const_bytes(bytes).unwrap().as_ptr()
         );
         assert_eq!(
             arena.str(cs, sources).unwrap().as_ptr(),
-            p.program().const_str(text).unwrap().as_ptr()
+            p.module().const_str(text).unwrap().as_ptr()
         );
         for (source, value) in [
             (PayloadSource::Argument(0), &args[0]),

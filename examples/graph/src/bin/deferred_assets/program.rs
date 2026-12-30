@@ -5,11 +5,11 @@
 
 use execution_tape::trace::CodeLocation;
 use execution_tape::{
-    asm::{Asm, FunctionAbi, ProgramBuilder, Reg},
+    asm::{Asm, FunctionAbi, ModuleBuilder, Reg},
     callable::Callable,
     contract::Contract,
     host::HostSig,
-    program::{ElemTypeId, HostTypeId, StructTypeDef, TypeId, ValueType},
+    module::{ElemTypeId, HostTypeId, StructTypeDef, TypeId, ValueType},
     source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping},
 };
 use std::{error::Error, sync::Arc};
@@ -24,8 +24,8 @@ pub(super) struct Compiled {
     pub preview: ElemTypeId,
 }
 pub(super) fn compile() -> Result<Compiled, Box<dyn Error>> {
-    let mut b = ProgramBuilder::new();
-    b.set_program_name("Deferred point-cloud asset");
+    let mut b = ModuleBuilder::new();
+    b.set_module_name("Deferred point-cloud asset");
     let schema = b.struct_type(StructTypeDef {
         field_names: vec![
             "object".into(),
@@ -78,7 +78,7 @@ pub(super) fn compile() -> Result<Compiled, Box<dyn Error>> {
     let program = Arc::new(b.build_verified()?);
     let split = SOURCE.find('\n').expect("source newline");
     let sources = Arc::new(SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: "points.scene".into(),
             text: SOURCE.into(),

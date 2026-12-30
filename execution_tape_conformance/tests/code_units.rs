@@ -5,16 +5,16 @@
 
 use execution_tape::{
     aggregates::AggShape,
-    asm::{CallTarget, Catch, FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{CallTarget, Catch, FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     callable::Callable,
     contract::{Contract, ContractMismatch, ContractViolation},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
     host_binding::HostFunctions,
-    program::{StructTypeDef, ValueType},
+    module::{StructTypeDef, ValueType},
     recording::{ActivationOutcome, RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceMask, TraceSink},
     value::{AggType, Closure, FuncId, FuncRef, UnitId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, RunStatus, Trap, TrapInfo, TurnOptions, Vm},
 };
 use std::sync::Arc;
@@ -33,8 +33,8 @@ impl Host for NoHost {
     }
 }
 
-fn constant(number: i64) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn constant(number: i64) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let entry = b
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -60,8 +60,8 @@ fn every_install_creates_a_distinct_retained_unit() {
     let units = vm.units();
     assert_eq!(units.len(), 2);
     assert!(Arc::ptr_eq(
-        units.program(first).unwrap(),
-        units.program(second).unwrap()
+        units.module(first).unwrap(),
+        units.module(second).unwrap()
     ));
     assert_eq!(
         units.iter().map(|(unit, _)| unit).collect::<Vec<_>>(),
@@ -101,7 +101,7 @@ fn callables_start_only_in_a_unit_of_their_exact_program() {
     let callable = Callable::function(Arc::clone(&program), FuncId(0)).unwrap();
     let mut vm = Vm::new(NoHost, Limits::default());
     let equal_copy = vm
-        .install(Arc::new(VerifiedProgram::clone(&program)))
+        .install(Arc::new(VerifiedModule::clone(&program)))
         .unwrap();
     let Err(error) = vm.start(callable.at(equal_copy), vec![], TurnOptions::default()) else {
         panic!("an equal copy is different code");
@@ -124,8 +124,8 @@ fn point(field: &str) -> StructTypeDef {
 }
 
 /// A unit whose `make` builds a one-field struct and whose `check` accepts only that struct.
-fn struct_unit(field: &str) -> (Arc<VerifiedProgram>, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn struct_unit(field: &str) -> (Arc<VerifiedModule>, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ty = b.struct_type(point(field));
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let shape = b
@@ -224,8 +224,8 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 /// A unit whose only function adds `amount` to its argument.
-fn adds(amount: i64) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn adds(amount: i64) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let f = b
         .declare_function(sig(&[ValueType::I64], &[ValueType::I64]))
         .unwrap();
@@ -240,8 +240,8 @@ fn adds(amount: i64) -> Arc<VerifiedProgram> {
 }
 
 /// A unit whose `apply(f, x)` calls a function value with `x`; `kind` is `Func` or `Closure`.
-fn applies(kind: ValueType) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn applies(kind: ValueType) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let signature = b
         .call_sig(sig(&[ValueType::I64], &[ValueType::I64]))
         .unwrap();
@@ -300,7 +300,7 @@ fn a_function_value_runs_its_own_unit_from_another_unit() {
 
 #[test]
 fn closures_keep_their_body_unit_and_environment_across_units() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let captured = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let body = b
@@ -363,7 +363,7 @@ fn closures_keep_their_body_unit_and_environment_across_units() {
 
 #[test]
 fn indirect_calls_check_signatures_across_units() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let f = b
         .declare_function(sig(&[ValueType::I64], &[ValueType::Bool]))
         .unwrap();
@@ -391,7 +391,7 @@ fn indirect_calls_check_signatures_across_units() {
     ));
 
     // Equal storage kinds but different contracts: the exact signature must match.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let signature = b
         .call_sig(FunctionAbi {
             args: vec![ValueType::Agg.into()],
@@ -410,7 +410,7 @@ fn indirect_calls_check_signatures_across_units() {
     a.ret(Reg::EFFECT, &[result]);
     b.define_function(f, a).unwrap();
     let opaque = vm.install(b.build_verified().unwrap()).unwrap();
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let boxed = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let identity = b
@@ -440,8 +440,8 @@ fn indirect_calls_check_signatures_across_units() {
 }
 
 /// A caller unit whose `main(x)` asks the host for a function twice and calls each with `x`.
-fn dispatcher() -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn dispatcher() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let lookup = b.host_sig_for(
         "lookup",
         HostSig {
@@ -486,8 +486,8 @@ fn dispatcher() -> Arc<VerifiedProgram> {
 }
 
 /// A method unit that pauses at a host request before returning `x + 1`.
-fn pausing_method() -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn pausing_method() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let pause = b.host_sig_for(
         "pause",
         HostSig {
@@ -555,7 +555,7 @@ fn installing_replacement_code_leaves_a_suspended_old_frame_running_its_unit() {
 
 #[test]
 fn a_host_request_can_call_back_into_another_unit() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -598,7 +598,7 @@ fn a_host_request_can_call_back_into_another_unit() {
 /// A unit declaring `boom(i64)`. `fail(x)` throws it; `typed(f)` and `all(f)` call `f(7)` inside
 /// a region catching `boom` or anything, returning the payload or `-1`.
 struct Exceptions {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     /// `fail(x)` throws `boom(x)`.
     fail: FuncId,
     /// `all(f)` returns `f(7)`, or -1 for any caught exception.
@@ -606,7 +606,7 @@ struct Exceptions {
 }
 
 fn exceptions() -> Exceptions {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let boom = b.declare_tag("boom", &[ValueType::I64.into()]).unwrap();
     let signature = b
         .call_sig(sig(&[ValueType::I64], &[ValueType::I64]))
@@ -748,7 +748,7 @@ fn recordings_replay_code_installed_while_suspended() {
 
 #[test]
 fn function_contracts_compare_signatures_of_other_units() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let increment = b
         .contract(Contract::Function {
@@ -799,8 +799,8 @@ fn function_contracts_compare_signatures_of_other_units() {
 }
 
 /// A unit whose `f(x)` returns `bump(x)` from the host.
-fn bumps() -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn bumps() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let bump = b.host_sig_for(
         "bump",
         HostSig {

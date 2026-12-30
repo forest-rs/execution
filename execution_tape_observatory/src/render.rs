@@ -8,7 +8,7 @@ use super::{
     model::{Boundary, Focus, View},
 };
 use super::{palette::*, syntax};
-use execution_tape::program::Pc;
+use execution_tape::module::Pc;
 use execution_tape::recording::{
     Divergence, HostOutcome, Outcome, RecordedValue, ReplayBoundary, ReplayError,
 };
@@ -323,7 +323,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, view: &mut View<'_>) {
         ]),
         Line::from(format!(
             " {} · {}",
-            view.record.program().program().name().map_or_else(
+            view.record.module().module().name().map_or_else(
                 || view.record.entry().map_or_else(
                     || "Unknown invocation".into(),
                     |entry| describe::function_ref(view.record, entry.entry)

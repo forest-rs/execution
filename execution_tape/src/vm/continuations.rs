@@ -24,7 +24,7 @@
 //! own machine stack and switching stack pointers instead of moving frames.
 
 use super::*;
-use crate::program::{CallSigId, TagId};
+use crate::module::{CallSigId, TagId};
 use crate::typed::ExecCatch;
 use crate::value::TagRef;
 use inspection::FrameRegisters;
@@ -654,7 +654,7 @@ impl<H: Host> Vm<H> {
                 .program
                 .verified(frame.func)
                 .expect("active verified function");
-            let program = self.units.unit(frame.unit).program.program();
+            let program = self.units.unit(frame.unit).program.module();
             let span = ctx.span_at(program, at.func, at.pc.0);
             trace.call_scope_enter_if_enabled(program, depth + 1, at, span, caller);
             caller = Some(TraceLocation {
@@ -752,12 +752,12 @@ impl<H: Host> Vm<H> {
         // Close the suspended activations' scopes, innermost first, while they are intact.
         P::instr_end(
             trace,
-            self.units.unit(location.unit).program.program(),
+            self.units.unit(location.unit).program.module(),
             Some(target),
         );
         if trace.enabled(TraceMask::CALL) {
             for depth in (handler.resumer + 1..ctx.frames.len()).rev() {
-                let program = self.units.unit(ctx.frames[depth].unit).program.program();
+                let program = self.units.unit(ctx.frames[depth].unit).program.module();
                 trace.suspend_frame(program, depth + 1, location, span_id);
             }
         }
@@ -813,7 +813,7 @@ impl<H: Host> Vm<H> {
             admission: control.admit(),
             abandoned: true,
         });
-        let program = self.units.unit(location.unit).program.program();
+        let program = self.units.unit(location.unit).program.module();
         // Control leaves the `suspend` for the embedding, which chooses what runs next.
         P::instr_end(trace, program, None);
         if P::values_enabled(trace) {
@@ -836,7 +836,7 @@ impl<H: Host> Vm<H> {
         }
         if trace.enabled(TraceMask::CALL) {
             for depth in (0..ctx.frames.len()).rev() {
-                let program = self.units.unit(ctx.frames[depth].unit).program.program();
+                let program = self.units.unit(ctx.frames[depth].unit).program.module();
                 trace.suspend_frame(program, depth + 1, location, span_id);
             }
         }
@@ -896,7 +896,7 @@ impl<H: Host> Vm<H> {
         base: RegBase,
         args: &[VReg],
     ) -> Result<(), Trap> {
-        let program = self.units.unit(location.unit).program.program();
+        let program = self.units.unit(location.unit).program.module();
         let entry = program.tag(tag).expect("verified tag");
         let contracts = program
             .tag_payload_contracts(entry)
@@ -943,7 +943,7 @@ impl<H: Host> Vm<H> {
         args: &[VReg],
     ) -> Result<(), Trap> {
         let unit = location.unit;
-        let program = self.units.unit(unit).program.program();
+        let program = self.units.unit(unit).program.module();
         let entry = program.call_sig(call_sig).expect("verified call signature");
         let contracts = program
             .call_sig_arg_contracts(entry)
@@ -980,7 +980,7 @@ impl TraceCtx<'_> {
     /// Closes the scope of an activation whose continuation suspended.
     fn suspend_frame(
         &mut self,
-        program: &Program,
+        program: &Module,
         depth: usize,
         location: TraceLocation,
         span: Option<u64>,

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::*;
-use crate::asm::{FunctionSig, ProgramBuilder, Reg};
+use crate::asm::{FunctionSig, ModuleBuilder, Reg};
 use crate::host::{HostError, SigHash, ValueRef};
-use crate::program::StructTypeDef;
+use crate::module::StructTypeDef;
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -23,8 +23,8 @@ impl Host for NoHost {
     }
 }
 
-fn construction(kind: &str, width: usize, count: usize) -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+fn construction(kind: &str, width: usize, count: usize) -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let st = builder.struct_type(StructTypeDef {
         field_names: (0..width).map(|i| alloc::format!("f{i}")).collect(),
         field_types: vec![ValueType::I64; width],
@@ -116,7 +116,7 @@ fn aggregate_budget_is_shared_by_guest_calls_and_checked_replay() {
     use crate::recording::{RecordLimits, Recorder, ReplayOutcome};
     use crate::trace::TraceSink;
 
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let sig = FunctionSig {
         arg_types: vec![],
         ret_types: vec![ValueType::Agg],
@@ -195,7 +195,7 @@ fn aggregate_work_arithmetic_rejects_overflow_without_charging() {
 
 #[test]
 fn borrowed_nested_aggregates_charge_only_new_immediate_fields() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Agg],

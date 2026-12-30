@@ -4,16 +4,16 @@
 //! Links: call targets each installed unit owns and the embedding repoints.
 
 use execution_tape::{
-    asm::{Asm, CallTarget, Catch, FunctionAbi, FunctionSig, LinkBuildError, ProgramBuilder, Reg},
+    asm::{Asm, CallTarget, Catch, FunctionAbi, FunctionSig, LinkBuildError, ModuleBuilder, Reg},
     contract::{Contract, ContractPosition},
     disasm::disassemble,
     format::DecodeError,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{CallSigId, LinkId, Program, StructTypeDef, TypeId, ValueType},
+    module::{CallSigId, LinkId, Module, StructTypeDef, TypeId, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome, StoreRecord},
     trace::{TraceMask, TraceSink},
     value::{FuncId, FuncRef, UnitId, Value},
-    verifier::{MetadataTable, VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{MetadataTable, VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, LinkMismatch, RelinkError, RunStatus, StoreEvent, TurnOptions, Vm},
 };
 use std::sync::Arc;
@@ -40,7 +40,7 @@ fn i64_to_i64() -> FunctionSig {
 }
 
 /// Declares `scale(x) = x * factor` in `b`.
-fn scale(b: &mut ProgramBuilder, factor: i64) -> FuncId {
+fn scale(b: &mut ModuleBuilder, factor: i64) -> FuncId {
     let scale = b.declare_function(i64_to_i64()).unwrap();
     let mut body = b.function_asm(scale).unwrap();
     let x = b.argument(scale, 0).unwrap();
@@ -54,8 +54,8 @@ fn scale(b: &mut ProgramBuilder, factor: i64) -> FuncId {
 }
 
 /// A program whose `CALLER` calls `SCALE` (`x * factor`) through link `"scale"`.
-fn linked(factor: i64) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn linked(factor: i64) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let target = scale(&mut b, factor);
     assert_eq!(target, SCALE, "scale is the first function");
     let link = b.declare_link("scale", target).unwrap();
@@ -75,8 +75,8 @@ const CALLER: FuncId = FuncId(1);
 const LINK: LinkId = LinkId(0);
 
 /// A program with only `scale` at `FuncId(0)`.
-fn scaler(factor: i64) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn scaler(factor: i64) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     scale(&mut b, factor);
     Arc::new(b.build_verified().unwrap())
 }
@@ -174,7 +174,7 @@ fn relinking_rejects_anything_but_an_installed_function_of_the_exact_signature()
     let mut vm = Vm::new(NoHost, Limits::default());
     let caller = vm.install(linked(2)).unwrap();
     // `f0` takes and returns `u64`: the same arity, a different signature.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let wrong = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::U64],
@@ -234,7 +234,7 @@ fn relinking_rejects_anything_but_an_installed_function_of_the_exact_signature()
 
 #[test]
 fn builders_reject_duplicate_names_and_unknown_targets() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let target = scale(&mut b, 1);
     let first = b.declare_link("send", target).unwrap();
     assert_eq!(
@@ -262,8 +262,8 @@ fn builders_reject_duplicate_names_and_unknown_targets() {
 }
 
 /// A one-function program whose body is `body` and which declares `links`.
-fn with_links(body: Asm, links: impl FnOnce(&mut ProgramBuilder)) -> Program {
-    let mut b = ProgramBuilder::new();
+fn with_links(body: Asm, links: impl FnOnce(&mut ModuleBuilder)) -> Module {
+    let mut b = ModuleBuilder::new();
     b.push_function_checked(body, i64_to_i64()).unwrap();
     links(&mut b);
     b.build()
@@ -272,7 +272,7 @@ fn with_links(body: Asm, links: impl FnOnce(&mut ProgramBuilder)) -> Program {
 #[test]
 fn verification_requires_the_target_to_have_the_link_signature() {
     // Repoint the declared link at a `u64 -> u64` function of the same program.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let wrong = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::U64],
@@ -290,9 +290,9 @@ fn verification_requires_the_target_to_have_the_link_signature() {
     b.define_function(right, body).unwrap();
     b.declare_link("right", right).unwrap();
     let mut program = b.build();
-    verify_program(&program, &VerifyConfig::default()).unwrap();
+    verify_module(&program, &VerifyConfig::default()).unwrap();
     program.links[0].target = wrong;
-    let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
     assert!(
         matches!(
             error,
@@ -312,7 +312,7 @@ fn verification_rejects_duplicate_link_names_and_unknown_links() {
         b.declare_link("b", FuncId(0)).unwrap();
     });
     program.links[1].name = program.links[0].name;
-    let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
     assert!(matches!(
         error,
         VerifyError::DuplicateLinkName {
@@ -329,7 +329,7 @@ fn verification_rejects_duplicate_link_names_and_unknown_links() {
     let program = with_links(body, |b| {
         b.declare_link("a", FuncId(0)).unwrap();
     });
-    let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
     assert!(matches!(
         error,
         VerifyError::LinkOutOfBounds {
@@ -355,7 +355,7 @@ fn verification_checks_linked_calls_against_the_link_signature() {
     let program = with_links(body, |b| {
         b.declare_link("self", FuncId(0)).unwrap();
     });
-    let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
     assert!(
         matches!(error, VerifyError::RegisterTypeMismatch { .. }),
         "{error:?}"
@@ -365,8 +365,8 @@ fn verification_checks_linked_calls_against_the_link_signature() {
 #[test]
 fn links_survive_encoding_and_appear_in_disassembly() {
     let program = linked(2);
-    let source = program.program();
-    let decoded = Program::decode(&source.encode()).unwrap();
+    let source = program.module();
+    let decoded = Module::decode(&source.encode()).unwrap();
     assert_eq!(&decoded, source);
     assert_eq!(decoded.link_name(LINK), Some("scale"));
     assert_eq!(decoded.link(LINK).unwrap().target, SCALE);
@@ -419,8 +419,8 @@ fn recordings_replay_relinks_made_before_the_invocation() {
 }
 
 /// A program with `f0(value) -> i64` whose argument has contract `argument`.
-fn takes(argument: impl FnOnce(&mut ProgramBuilder) -> FunctionAbi) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn takes(argument: impl FnOnce(&mut ModuleBuilder) -> FunctionAbi) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let abi = argument(&mut b);
     let function = b.declare_function(abi).unwrap();
     let mut body = b.function_asm(function).unwrap();
@@ -433,11 +433,11 @@ fn takes(argument: impl FnOnce(&mut ProgramBuilder) -> FunctionAbi) -> Arc<Verif
 
 #[test]
 fn relinking_compares_full_contracts_not_just_kinds() {
-    let opaque = |_: &mut ProgramBuilder| FunctionAbi {
+    let opaque = |_: &mut ModuleBuilder| FunctionAbi {
         args: vec![ValueType::Agg.into()],
         rets: vec![ValueType::I64.into()],
     };
-    let pair = |b: &mut ProgramBuilder| {
+    let pair = |b: &mut ModuleBuilder| {
         let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
         let pair = b
             .contract(Contract::Tuple(&[Some(integer), Some(integer)]))
@@ -473,14 +473,14 @@ fn relinking_compares_full_contracts_not_just_kinds() {
 #[test]
 fn programs_find_links_by_name() {
     let program = linked(2);
-    let program = program.program();
+    let program = program.module();
     assert_eq!(program.link_by_name("scale"), Some(LINK));
     assert_eq!(program.link_by_name("missing"), None);
 }
 
 #[test]
 fn an_exception_from_a_link_target_unwinds_to_the_caller() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let raise = b
         .declare_function(FunctionSig {
@@ -533,7 +533,7 @@ fn field(name: &str) -> StructTypeDef {
 
 /// Declares `read(point) -> i64 = point.0 * factor`, with `point` a struct of `field(name)`
 /// declared after `decoys` other struct types, so its `TypeId` is `decoys`.
-fn reader(b: &mut ProgramBuilder, name: &str, decoys: usize, factor: i64) -> (FuncId, TypeId) {
+fn reader(b: &mut ModuleBuilder, name: &str, decoys: usize, factor: i64) -> (FuncId, TypeId) {
     for decoy in 0..decoys {
         b.struct_type(field(&format!("decoy{decoy}")));
     }
@@ -568,7 +568,7 @@ fn reader(b: &mut ProgramBuilder, name: &str, decoys: usize, factor: i64) -> (Fu
 #[test]
 fn relinking_matches_struct_types_by_shape_across_programs() {
     // The caller's point is `TypeId(1)`; the replacement's equal point is `TypeId(0)`.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let (read, ty) = reader(&mut b, "x", 1, 1);
     let link = b.declare_link("read", read).unwrap();
     let entry = b
@@ -590,7 +590,7 @@ fn relinking_matches_struct_types_by_shape_across_programs() {
     let caller = vm.install(b.build_verified().unwrap()).unwrap();
 
     let replacement = |name: &str| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         reader(&mut b, name, 0, 10);
         Arc::new(b.build_verified().unwrap())
     };
@@ -622,7 +622,7 @@ fn relinking_matches_struct_types_by_shape_across_programs() {
 
 #[test]
 fn verification_names_the_link_when_an_argument_breaks_its_contract() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let pair = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let first = b
@@ -652,7 +652,7 @@ fn verification_names_the_link_when_an_argument_breaks_its_contract() {
     let [result] = b.emit_call(&mut a, link, &[tuple]).unwrap();
     a.ret(Reg::EFFECT, &[result]);
     b.define_function(entry, a).unwrap();
-    let error = verify_program(&b.build(), &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&b.build(), &VerifyConfig::default()).unwrap_err();
     assert!(
         matches!(
             error,
@@ -674,7 +674,7 @@ fn malformed_target_signatures_report_the_function_not_the_link() {
         b.declare_link("self", FuncId(0)).unwrap();
     });
     program.functions[0].arg_types.offset = u32::MAX - 1;
-    let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
     assert!(
         !matches!(
             error,
@@ -731,7 +731,7 @@ const LINKS: u8 = 17;
 
 #[test]
 fn the_link_section_decodes_strictly() {
-    let bytes = linked(2).program().encode();
+    let bytes = linked(2).module().encode();
     let original = sections(&bytes);
     let links = original
         .iter()
@@ -752,7 +752,7 @@ fn the_link_section_decodes_strictly() {
                 )
             })
             .collect();
-        Program::decode(&assemble(&bytes, &replaced))
+        Module::decode(&assemble(&bytes, &replaced))
     };
     assert!(with(links.clone()).is_ok(), "the unchanged section decodes");
 
@@ -771,17 +771,17 @@ fn the_link_section_decodes_strictly() {
     let mut twice = original.clone();
     twice.push((LINKS, links));
     assert_eq!(
-        Program::decode(&assemble(&bytes, &twice)),
+        Module::decode(&assemble(&bytes, &twice)),
         Err(DecodeError::DuplicateSection)
     );
 }
 
 #[test]
 fn decoded_links_must_name_existing_signatures_and_functions() {
-    let source = linked(2).program().clone();
-    let reject = |program: &Program| {
-        let decoded = Program::decode(&program.encode()).unwrap();
-        verify_program(&decoded, &VerifyConfig::default()).unwrap_err()
+    let source = linked(2).module().clone();
+    let reject = |program: &Module| {
+        let decoded = Module::decode(&program.encode()).unwrap();
+        verify_module(&decoded, &VerifyConfig::default()).unwrap_err()
     };
     let bad_links = |error: &VerifyError| {
         matches!(
@@ -819,7 +819,7 @@ fn decoded_links_must_name_existing_signatures_and_functions() {
 }
 
 /// Declares `scale(x) = { wait(); x * factor }`, which pauses on a host request.
-fn pausing_scale(b: &mut ProgramBuilder, factor: i64) -> FuncId {
+fn pausing_scale(b: &mut ModuleBuilder, factor: i64) -> FuncId {
     let wait = b.host_sig_for(
         "wait",
         HostSig {
@@ -841,8 +841,8 @@ fn pausing_scale(b: &mut ProgramBuilder, factor: i64) -> FuncId {
 }
 
 /// `CALLER(x)` returns `(scale(x), scale(x))`, both through link `"scale"`.
-fn twice(factor: i64) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn twice(factor: i64) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let target = pausing_scale(&mut b, factor);
     let link = b.declare_link("scale", target).unwrap();
     let caller = b
@@ -861,15 +861,15 @@ fn twice(factor: i64) -> Arc<VerifiedProgram> {
     Arc::new(b.build_verified().unwrap())
 }
 
-fn pausing_scaler(factor: i64) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn pausing_scaler(factor: i64) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     pausing_scale(&mut b, factor);
     Arc::new(b.build_verified().unwrap())
 }
 
 /// Runs `CALLER(4)` of `program`, a `twice(2)`, relinking to `pausing_scaler(3)` while the first call waits.
 fn relink_mid_call(
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     recorder: Option<&mut Recorder>,
 ) -> (Vec<Value>, UnitId, UnitId) {
     let mut vm = Vm::new(NoHost, Limits::default());
@@ -953,8 +953,8 @@ fn recordings_replay_relinks_made_while_the_invocation_waits() {
 }
 
 /// `CALLER(x)` suspends on `ask(x)`, then calls `SCALE` (`answer * factor`) through `"scale"`.
-fn asking(factor: i64) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn asking(factor: i64) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let ask = b
         .declare_tag_with_results("ask", &[ValueType::I64.into()], &[ValueType::I64.into()])
         .unwrap();
@@ -979,7 +979,7 @@ fn asking(factor: i64) -> Arc<VerifiedProgram> {
 /// Runs `CALLER(4)` of `program`, an `asking(2)`, answering its suspension with 5 after
 /// relinking to a `scaler(3)` installed while it waits.
 fn relink_at_suspension(
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     recorder: Option<&mut Recorder>,
 ) -> (Vec<Value>, UnitId, UnitId) {
     let mut vm = Vm::new(NoHost, Limits::default());

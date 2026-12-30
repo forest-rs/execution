@@ -12,7 +12,7 @@ use core::fmt;
 use execution_tape::aggregates::{AggError, AggHeap, AggRemap, ValueSnapshot};
 use execution_tape::callable::{Callable, CallableError};
 use execution_tape::value::{AggHandle, AggType, FuncRef, ShapeId, UnitId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Units, Vm};
 
 use crate::TapeError;
@@ -28,7 +28,7 @@ mod tests;
 /// aggregate outputs from one invocation form a bundle: retaining one keeps that bundle alive.
 /// Dropping its last owner releases it without an executor callback or collection pass.
 ///
-/// Program-local function and nominal type IDs retain their exact prepared program. Portable
+/// Module-local function and nominal type IDs retain their exact prepared program. Portable
 /// scalar and tuple-only values can cross programs; scoped IDs cannot be reinterpreted by a
 /// different program. Host object tokens remain host-owned and do not retain external objects.
 ///
@@ -47,7 +47,7 @@ pub enum TapeValueDomain<'a> {
     Portable,
     /// Scoped IDs belong to this exact prepared program. Equivalent names, signatures and
     /// numeric IDs in another preparation do not establish identity.
-    Program(&'a Arc<VerifiedProgram>),
+    Module(&'a Arc<VerifiedModule>),
     /// A raw aggregate or callable was converted without an owner; execution rejects it.
     Unowned,
 }
@@ -57,9 +57,9 @@ impl fmt::Debug for TapeValueDomain<'_> {
         match self {
             Self::Portable => f.write_str("Portable"),
             Self::Unowned => f.write_str("Unowned"),
-            Self::Program(program) => f
-                .debug_tuple("Program")
-                .field(&program.program().name())
+            Self::Module(program) => f
+                .debug_tuple("Module")
+                .field(&program.module().name())
                 .finish(),
         }
     }
@@ -69,9 +69,9 @@ impl fmt::Debug for TapeValueDomain<'_> {
 enum Repr {
     Inline(Value),
     Payload(Arc<Value>),
-    Program {
+    Module {
         value: Value,
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
     },
     Shared {
         bundle: Arc<Bundle>,
@@ -82,7 +82,7 @@ enum Repr {
 struct Bundle {
     snapshot: ValueSnapshot,
     origins: Origins,
-    programs: Vec<Option<Arc<VerifiedProgram>>>,
+    programs: Vec<Option<Arc<VerifiedModule>>>,
 }
 
 // Tokens identify original immutable nodes across copies made at invocation boundaries. They
@@ -167,7 +167,7 @@ impl TapeValue {
     /// Shared roots retain the whole snapshot bundle, so choose retention groups deliberately.
     pub fn from_snapshot(
         snapshot: ValueSnapshot,
-        program: Option<Arc<VerifiedProgram>>,
+        program: Option<Arc<VerifiedModule>>,
     ) -> Result<Vec<Self>, TapeError> {
         let origins = Origins::fresh(snapshot.aggregates().len_u32());
         Self::adopt(snapshot, program.as_ref(), None, origins)
@@ -175,7 +175,7 @@ impl TapeValue {
 
     fn adopt(
         snapshot: ValueSnapshot,
-        program: Option<&Arc<VerifiedProgram>>,
+        program: Option<&Arc<VerifiedModule>>,
         units: Option<Units<'_>>,
         origins: Origins,
     ) -> Result<Vec<Self>, TapeError> {
@@ -194,7 +194,7 @@ impl TapeValue {
                 Scope::Shaped => Some(program.ok_or(TapeError::MissingProgram { root })?),
                 Scope::Code(unit) => Some(
                     match units {
-                        Some(units) => units.program(unit),
+                        Some(units) => units.module(unit),
                         None => program,
                     }
                     .ok_or(TapeError::MissingProgram { root })?,
@@ -217,7 +217,7 @@ impl TapeValue {
                     },
                 },
                 Value::Func(_) => Self {
-                    repr: Repr::Program {
+                    repr: Repr::Module {
                         value: bundle.snapshot.values()[index].clone(),
                         program: Arc::clone(
                             bundle.programs[index]
@@ -237,7 +237,7 @@ impl TapeValue {
     #[must_use]
     pub fn value(&self) -> &Value {
         match &self.repr {
-            Repr::Inline(value) | Repr::Program { value, .. } => value,
+            Repr::Inline(value) | Repr::Module { value, .. } => value,
             Repr::Payload(value) => value,
             Repr::Shared { bundle, index } => &bundle.snapshot.values()[*index],
         }
@@ -266,11 +266,11 @@ impl TapeValue {
     pub fn retain_callable(&self) -> Result<Callable, CallableError> {
         match self.value() {
             Value::Func(function) => Callable::function(
-                Arc::clone(self.program().ok_or(CallableError::MissingCodeOwner)?),
+                Arc::clone(self.module().ok_or(CallableError::MissingCodeOwner)?),
                 function.func,
             ),
             Value::Closure(closure) => Callable::retain(
-                Arc::clone(self.program().ok_or(CallableError::MissingCodeOwner)?),
+                Arc::clone(self.module().ok_or(CallableError::MissingCodeOwner)?),
                 self.aggregates().ok_or(CallableError::MissingCodeOwner)?,
                 execution_tape::host::ValueRef::Closure(*closure),
             ),
@@ -287,17 +287,17 @@ impl TapeValue {
             Repr::Inline(Value::Agg(_) | Value::Func(_) | Value::Closure(_)) => {
                 TapeValueDomain::Unowned
             }
-            Repr::Program { program, .. } => TapeValueDomain::Program(program),
+            Repr::Module { program, .. } => TapeValueDomain::Module(program),
             Repr::Shared { bundle, index } => bundle.programs[*index]
                 .as_ref()
-                .map_or(TapeValueDomain::Portable, TapeValueDomain::Program),
+                .map_or(TapeValueDomain::Portable, TapeValueDomain::Module),
             _ => TapeValueDomain::Portable,
         }
     }
 
-    fn program(&self) -> Option<&Arc<VerifiedProgram>> {
+    fn module(&self) -> Option<&Arc<VerifiedModule>> {
         match self.domain() {
-            TapeValueDomain::Program(program) => Some(program),
+            TapeValueDomain::Module(program) => Some(program),
             _ => None,
         }
     }
@@ -305,13 +305,13 @@ impl TapeValue {
     pub(crate) fn validate_input(
         &self,
         index: usize,
-        program: &Arc<VerifiedProgram>,
+        program: &Arc<VerifiedModule>,
     ) -> Result<(), TapeError> {
         if matches!(self.domain(), TapeValueDomain::Unowned) {
             return Err(TapeError::UnownedInput { input: index });
         }
         if self
-            .program()
+            .module()
             .is_some_and(|owner| !Arc::ptr_eq(owner, program))
         {
             return Err(TapeError::ProgramMismatch { input: index });
@@ -322,7 +322,7 @@ impl TapeValue {
     pub(crate) fn publish(
         vm: &mut Vm<impl execution_tape::host::Host>,
         values: impl Iterator<Item = Value>,
-        program: &Arc<VerifiedProgram>,
+        program: &Arc<VerifiedModule>,
         origins: &mut Origins,
         outputs: &mut Vec<Self>,
     ) -> Result<(), TapeError> {
@@ -338,10 +338,10 @@ impl TapeValue {
                 Value::Func(function) => {
                     let owner = vm
                         .units()
-                        .program(function.unit)
+                        .module(function.unit)
                         .ok_or(TapeError::MissingProgram { root })?;
                     outputs.push(Self {
-                        repr: Repr::Program {
+                        repr: Repr::Module {
                             value,
                             program: Arc::clone(owner),
                         },
@@ -419,7 +419,7 @@ impl PartialEq for TapeValue {
             },
             (Value::Func(a), Value::Func(b)) => {
                 a == b
-                    && matches!((self.program(), other.program()), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+                    && matches!((self.module(), other.module()), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
             }
             (Value::Closure(a), Value::Closure(b)) => {
                 a.func == b.func
@@ -433,7 +433,7 @@ impl PartialEq for TapeValue {
                             },
                         ) => {
                             a_owner.origins.key(a.env) == b_owner.origins.key(b.env)
-                                && matches!((self.program(), other.program()), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+                                && matches!((self.module(), other.module()), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
                         }
                         _ => false,
                     }

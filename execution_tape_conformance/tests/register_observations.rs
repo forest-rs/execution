@@ -3,9 +3,9 @@
 
 //! Borrowed register observations are explicit and never expose unwritten destinations.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{Pc, Program, ValueType};
+use execution_tape::module::{Module, Pc, ValueType};
 use execution_tape::trace::{RegisterEvent, RegisterPhase, TraceLocation, TraceMask, TraceSink};
 use execution_tape::value::FuncRef;
 use execution_tape::value::{FuncId, Value};
@@ -33,13 +33,13 @@ struct Observe {
     selected: Option<Pc>,
 }
 impl TraceSink for Observe {
-    fn run_mask(&mut self, _: &Program, mask: TraceMask) {
+    fn run_mask(&mut self, _: &Module, mask: TraceMask) {
         self.masks.push(mask);
     }
     fn wants_registers(&self, location: TraceLocation, _: RegisterPhase) -> bool {
         self.selected.is_none_or(|pc| location.pc == pc)
     }
-    fn registers(&mut self, _: &Program, event: RegisterEvent<'_>) {
+    fn registers(&mut self, _: &Module, event: RegisterEvent<'_>) {
         self.events.push((
             event.location.pc,
             event.phase,
@@ -53,7 +53,7 @@ impl TraceSink for Observe {
 }
 #[test]
 fn aliases_borrow_old_inputs_and_new_outputs_with_exact_scalar_and_text_values() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut a = Asm::new();
     a.set_register_types(vec![
         ValueType::Unit,
@@ -133,8 +133,8 @@ fn aliases_borrow_old_inputs_and_new_outputs_with_exact_scalar_and_text_values()
             .all(|(pc, _, _)| Some(*pc) == sink.selected)
     );
 }
-fn sink_selected_pc(p: &execution_tape::verifier::VerifiedProgram) -> Pc {
-    execution_tape::disasm::disassemble_function(p.program(), FuncId(0))
+fn sink_selected_pc(p: &execution_tape::verifier::VerifiedModule) -> Pc {
+    execution_tape::disasm::disassemble_function(p.module(), FuncId(0))
         .unwrap()
         .instrs()
         .nth(1)

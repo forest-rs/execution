@@ -3,10 +3,10 @@
 
 //! Producer-declared register kinds through the public assembly, codec and preparation APIs.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::format::{DecodeError, Reader};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{HostTypeId, Pc, Program, ValueType};
+use execution_tape::module::{HostTypeId, Module, Pc, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::{FuncId, Value};
@@ -27,13 +27,13 @@ impl Host for NoHost {
     }
 }
 use execution_tape::verifier::{
-    MetadataTable, VerifyConfig, VerifyError, verify_program, verify_program_owned,
-    verify_program_owned_with_lints, verify_program_with_lints,
+    MetadataTable, VerifyConfig, VerifyError, verify_module, verify_module_owned,
+    verify_module_owned_with_lints, verify_module_with_lints,
 };
 
-fn program(mut asm: Asm, kinds: &[ValueType], args: &[ValueType], rets: &[ValueType]) -> Program {
+fn program(mut asm: Asm, kinds: &[ValueType], args: &[ValueType], rets: &[ValueType]) -> Module {
     asm.set_register_types(kinds.to_vec());
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -46,23 +46,23 @@ fn program(mut asm: Asm, kinds: &[ValueType], args: &[ValueType], rets: &[ValueT
     builder.build()
 }
 
-fn error(program: &Program) -> VerifyError {
+fn error(program: &Module) -> VerifyError {
     let config = VerifyConfig::default();
-    let expected = verify_program(program, &config).unwrap_err();
+    let expected = verify_module(program, &config).unwrap_err();
     assert_eq!(
-        verify_program_with_lints(program, &config).unwrap_err(),
+        verify_module_with_lints(program, &config).unwrap_err(),
         expected,
         "verification entrypoints must diagnose the same invalid contract"
     );
     assert_eq!(
-        verify_program_owned(program.clone(), &config)
+        verify_module_owned(program.clone(), &config)
             .unwrap_err()
             .error,
         expected,
         "verification entrypoints must diagnose the same invalid contract"
     );
     assert_eq!(
-        verify_program_owned_with_lints(program.clone(), &config)
+        verify_module_owned_with_lints(program.clone(), &config)
             .unwrap_err()
             .error,
         expected,
@@ -95,9 +95,9 @@ fn declared_kinds_roundtrip_share_storage_and_ignore_section_order() {
         kinds
     );
     assert_eq!(function.register_type(&p, Reg(4)).unwrap(), kinds[4]);
-    verify_program(&p, &VerifyConfig::default()).unwrap();
+    verify_module(&p, &VerifyConfig::default()).unwrap();
     let encoded = p.encode();
-    assert_eq!(Program::decode(&encoded).unwrap(), p);
+    assert_eq!(Module::decode(&encoded).unwrap(), p);
     // Container header is magic[8], major[2], minor[2]. Reverse complete sections.
     let mut reader = Reader::new(&encoded[12..]);
     let mut sections = Vec::new();
@@ -112,7 +112,7 @@ fn declared_kinds_roundtrip_share_storage_and_ignore_section_order() {
     for section in sections.into_iter().rev() {
         reordered.extend_from_slice(section);
     }
-    assert_eq!(Program::decode(&reordered).unwrap(), p);
+    assert_eq!(Module::decode(&reordered).unwrap(), p);
 }
 
 #[test]
@@ -245,8 +245,8 @@ fn block_parameter_kinds_come_from_the_function() {
         &[],
         &[ValueType::I64],
     );
-    let verified = verify_program_owned(
-        Program::decode(&p.encode()).unwrap(),
+    let verified = verify_module_owned(
+        Module::decode(&p.encode()).unwrap(),
         &VerifyConfig::default(),
     )
     .unwrap();
@@ -267,7 +267,7 @@ fn prior_wire_version_is_rejected_explicitly() {
     let mut bytes = program(asm, &[ValueType::Unit], &[], &[]).encode();
     bytes[10..12].copy_from_slice(&1_u16.to_le_bytes());
     assert!(matches!(
-        Program::decode(&bytes),
+        Module::decode(&bytes),
         Err(DecodeError::UnsupportedVersion { minor: 1, .. })
     ));
 }
@@ -322,12 +322,12 @@ fn nested_projection_overwriting_its_source_keeps_the_inner_proof() {
         &[],
         &[ValueType::I64],
     );
-    let decoded = Program::decode(&p.encode()).unwrap();
+    let decoded = Module::decode(&p.encode()).unwrap();
     let config = VerifyConfig::default();
-    verify_program(&decoded, &config).unwrap();
-    verify_program_with_lints(&decoded, &config).unwrap();
-    let prepared = verify_program_owned(decoded.clone(), &config).unwrap();
-    verify_program_owned_with_lints(decoded, &config).unwrap();
+    verify_module(&decoded, &config).unwrap();
+    verify_module_with_lints(&decoded, &config).unwrap();
+    let prepared = verify_module_owned(decoded.clone(), &config).unwrap();
+    verify_module_owned_with_lints(decoded, &config).unwrap();
     assert_eq!(
         {
             let mut vm = Vm::new(NoHost, Limits::default());
@@ -351,7 +351,7 @@ fn logical_register_views_ignore_backing_pool_ids_and_unrelated_entries() {
     let mut asm = Asm::new();
     asm.ret(Reg::EFFECT, &[]);
     let first = program(asm, &kinds, &[], &[]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder.host_sig_for(
         "unused",
         HostSig {
@@ -389,8 +389,8 @@ fn logical_register_views_ignore_backing_pool_ids_and_unrelated_entries() {
     left.hash(&mut left_hash);
     right.hash(&mut right_hash);
     assert_eq!(left_hash.finish(), right_hash.finish());
-    assert_eq!(Program::decode(&second.encode()).unwrap(), second);
-    verify_program(&second, &VerifyConfig::default()).unwrap();
+    assert_eq!(Module::decode(&second.encode()).unwrap(), second);
+    verify_module(&second, &VerifyConfig::default()).unwrap();
 }
 
 #[test]
@@ -406,7 +406,7 @@ fn inactive_functions_and_instructions_have_static_contracts_checked() {
             ..
         }
     ));
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     for declared in [ValueType::I64, ValueType::Bool] {
         let mut asm = Asm::new();
         asm.set_register_types(vec![ValueType::Unit, declared])
@@ -471,7 +471,7 @@ fn malformed_encoded_ledgers_are_rejected_before_allocation_or_field_reinterpret
             writer.write_uleb128_u64(u64::try_from(payload.len()).unwrap());
             writer.write_bytes(payload);
         }
-        assert!(Program::decode(writer.as_slice()).is_err());
+        assert!(Module::decode(writer.as_slice()).is_err());
     }
 }
 

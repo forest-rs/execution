@@ -5,13 +5,13 @@
 
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{AccessSink, Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash, ValueRef},
-    program::{Program, SpanId, ValueType},
+    module::{Module, SpanId, ValueType},
     recording::{CaptureFault, RecordLimits, Recorder, ReplayOutcome},
     trace::{ScopeKind, TraceMask, TraceOutcome, TraceSink},
     value::{FuncId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, RunStatus, Trap, TurnOptions, Vm},
 };
 use std::sync::Arc;
@@ -41,8 +41,8 @@ impl Host for Echo {
     }
 }
 
-fn fixture() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn fixture() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let child = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Str],
@@ -135,7 +135,7 @@ struct Events {
 impl TraceSink for Events {
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         _: ScopeKind,
         _: usize,
         _location: execution_tape::trace::TraceLocation,
@@ -145,7 +145,7 @@ impl TraceSink for Events {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         _: ScopeKind,
         _: usize,
         _location: execution_tape::trace::TraceLocation,
@@ -154,7 +154,7 @@ impl TraceSink for Events {
     ) {
         self.cancelled_scopes += usize::from(matches!(outcome, TraceOutcome::Cancelled));
     }
-    fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
         self.cancelled_runs += usize::from(matches!(outcome, TraceOutcome::Cancelled));
     }
 }
@@ -349,7 +349,7 @@ fn return_observer_panic_releases_the_execution_lease_without_a_second_panic() {
     impl TraceSink for PanicAtReturn {
         fn instr_end(
             &mut self,
-            _: &Program,
+            _: &Module,
             _: execution_tape::trace::TraceLocation,
             next: Option<execution_tape::trace::TraceLocation>,
             outcome: TraceOutcome<'_>,
@@ -365,7 +365,7 @@ fn return_observer_panic_releases_the_execution_lease_without_a_second_panic() {
         }
         fn scope_exit(
             &mut self,
-            _: &Program,
+            _: &Module,
             _: ScopeKind,
             _: usize,
             _location: execution_tape::trace::TraceLocation,
@@ -378,7 +378,7 @@ fn return_observer_panic_releases_the_execution_lease_without_a_second_panic() {
             }
         }
     }
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -432,7 +432,7 @@ fn contract_proof_work_and_successful_proofs_survive_suspension() {
         asm::{FunctionAbi, Reg},
         contract::Contract,
     };
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let tuple = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let child = b

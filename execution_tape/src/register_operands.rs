@@ -4,7 +4,7 @@
 //! Register iteration shared by verification and disassembly.
 
 use crate::bytecode::{MAX_REGISTER_LISTS, MAX_SCALAR_OPERANDS};
-use crate::program::Reg;
+use crate::module::Reg;
 
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct OperandIter<'a, const SCALARS: usize, const LISTS: usize> {

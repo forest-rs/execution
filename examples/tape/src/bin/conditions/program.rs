@@ -12,13 +12,13 @@
 
 use super::language::{Class, Policy, RESTART_TOKEN, RestartMode};
 use execution_tape::{
-    asm::{Asm, CallTarget, Catch, ClosureLayout, ContractRef, FunctionAbi, ProgramBuilder, Reg},
+    asm::{Asm, CallTarget, Catch, ClosureLayout, ContractRef, FunctionAbi, ModuleBuilder, Reg},
     contract::{Contract, ContractId},
     host::HostSig,
-    program::{HostSigId, TagId, ValueType},
+    module::{HostSigId, TagId, ValueType},
     source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping},
     value::FuncId,
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
 };
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
@@ -159,7 +159,7 @@ pub(super) fn restart_name(name: i64) -> String {
     }
 }
 pub(super) struct Fixture {
-    pub(super) program: Arc<VerifiedProgram>,
+    pub(super) program: Arc<VerifiedModule>,
     pub(super) entry: FuncId,
     pub(super) sources: SourceMap,
 }
@@ -192,7 +192,7 @@ struct Services {
     load: HostSigId,
 }
 struct Compiler {
-    builder: ProgramBuilder,
+    builder: ModuleBuilder,
     closures: BTreeMap<u32, ClosureLayout>,
     integer: ContractId,
     boolean: ContractId,
@@ -204,8 +204,8 @@ struct Compiler {
 }
 impl Compiler {
     fn new(capture: i64) -> Result<Self> {
-        let mut builder = ProgramBuilder::new();
-        builder.set_program_name("Language conditions and scoped recovery");
+        let mut builder = ModuleBuilder::new();
+        builder.set_module_name("Language conditions and scoped recovery");
         let integer = builder.contract(Contract::Kind(ValueType::I64))?;
         let boolean = builder.contract(Contract::Kind(ValueType::Bool))?;
         let pair = [ValueType::I64, ValueType::Bool];
@@ -659,7 +659,7 @@ pub(super) fn compile(expression: Expr, capture: i64) -> Result<Fixture> {
     let entry = compiler.function("main", Kind::Entry, &expression, 0)?;
     let program = Arc::new(compiler.builder.build_verified()?);
     let sources = SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: "conditions.expr (assembled AST)".into(),
             text: compiler.source,
@@ -839,15 +839,15 @@ pub(super) fn scenario(name: &str) -> Result<Fixture> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use execution_tape::{disasm::disassemble_function, program::Program, source::SourceError};
+    use execution_tape::{disasm::disassemble_function, module::Module, source::SourceError};
 
     #[test]
     fn every_scenario_has_exact_source_for_each_verified_instruction() {
         for name in CASES {
             let fixture = scenario(name).unwrap();
-            let sources = fixture.sources.bind(fixture.program.program()).unwrap();
+            let sources = fixture.sources.bind(fixture.program.module()).unwrap();
             for function in fixture.program.functions() {
-                let code = disassemble_function(fixture.program.program(), function.id()).unwrap();
+                let code = disassemble_function(fixture.program.module(), function.id()).unwrap();
                 for instruction in code.instrs() {
                     let location = execution_tape::trace::CodeLocation {
                         func: function.id(),
@@ -860,8 +860,8 @@ mod tests {
                 }
             }
             // The authored map also binds to an independently decoded copy of the exact tape.
-            let encoded = fixture.program.program().encode();
-            let decoded = Program::decode(&encoded).unwrap();
+            let encoded = fixture.program.module().encode();
+            let decoded = Module::decode(&encoded).unwrap();
             fixture.sources.bind(&decoded).unwrap();
         }
     }
@@ -872,7 +872,7 @@ mod tests {
         let old = compile(expression.clone(), 40).unwrap();
         let current = compile(expression, 41).unwrap();
         assert!(matches!(
-            old.sources.bind(current.program.program()),
+            old.sources.bind(current.program.module()),
             Err(SourceError::ProgramMismatch)
         ));
     }

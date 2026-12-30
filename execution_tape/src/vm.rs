@@ -5,7 +5,7 @@
 //!
 //! The VM executes programs with explicit limits (fuel, call depth, host calls).
 //!
-//! The VM executes [`VerifiedProgram`]s only.
+//! The VM executes [`VerifiedModule`]s only.
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -21,10 +21,10 @@ use crate::decimal::{self, DecimalError};
 use crate::float;
 use crate::host::{AccessSink, Host, HostContext, HostError, ValueRef};
 use crate::math;
+use crate::module::ValueType;
+use crate::module::{ConstEntry, Function, Module};
+use crate::module::{Pc, SpanId};
 use crate::num32;
-use crate::program::ValueType;
-use crate::program::{ConstEntry, Function, Program};
-use crate::program::{Pc, SpanId};
 use crate::program_memory::{Checkpoint, ProgramMemory};
 use crate::trace::{
     HostCallOutcome, ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent,
@@ -37,7 +37,7 @@ use crate::typed::{
 use crate::value::{
     AggHandle, Closure, Decimal, FuncId, FuncRef, Obj, ObjHandle, TagRef, UnitId, Value,
 };
-use crate::verifier::VerifiedProgram;
+use crate::verifier::VerifiedModule;
 
 #[cfg(test)]
 mod aggregate_tests;
@@ -345,7 +345,7 @@ pub enum Trap {
     /// An indirect target has the right storage kinds but different compositional contracts.
     CallableSignatureMismatch {
         /// Expected indirect signature, local to the calling unit's program.
-        signature: crate::program::CallSigId,
+        signature: crate::module::CallSigId,
         /// Selected guest function, which may belong to another unit.
         function: FuncRef,
     },
@@ -424,7 +424,7 @@ pub enum Trap {
         /// The object.
         object: Obj,
         /// The destination's host type.
-        to: crate::program::HostTypeId,
+        to: crate::module::HostTypeId,
         /// The host's answer: `None`, or an object of another host type.
         converted: Option<Obj>,
     },
@@ -485,7 +485,7 @@ pub enum Trap {
     /// compared with the signature's arguments and results after canonicalization.
     ContinuationSignatureMismatch {
         /// Expected signature, local to the consuming unit's program.
-        signature: crate::program::CallSigId,
+        signature: crate::module::CallSigId,
     },
     /// `suspend` found no `on` clause for its tag on any `resume` that encloses it.
     UnhandledSuspension {
@@ -909,7 +909,7 @@ impl Registers {
     }
 
     /// Stores `value` in `unit`'s global `index`, below `count`, the unit's program's
-    /// [`VerifiedProgram::global_count`]. The unit's globals are sized to `count` at its first
+    /// [`VerifiedModule::global_count`]. The unit's globals are sized to `count` at its first
     /// store, so a program pays for the globals it names, as for its registers.
     fn set_global(&mut self, unit: UnitId, index: u32, count: u32, value: Value) {
         let unit = unit.0 as usize;
@@ -1065,7 +1065,7 @@ impl<'a> TraceCtx<'a> {
     }
 
     #[inline]
-    fn run_start(&mut self, program: &Program, entry: FuncRef, arg_count: usize) {
+    fn run_start(&mut self, program: &Module, entry: FuncRef, arg_count: usize) {
         if self.mask != TraceMask::NONE
             && let Some(sink) = self.sink.as_mut()
         {
@@ -1080,7 +1080,7 @@ impl<'a> TraceCtx<'a> {
     }
 
     #[inline]
-    fn run_end(&mut self, program: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, program: &Module, outcome: TraceOutcome<'_>) {
         if self.enabled(TraceMask::RUN)
             && let Some(t) = self.sink.as_mut()
         {
@@ -1090,7 +1090,7 @@ impl<'a> TraceCtx<'a> {
     }
 
     #[inline]
-    fn values<'event>(&mut self, program: &Program, event: impl FnOnce() -> ValueEvent<'event>) {
+    fn values<'event>(&mut self, program: &Module, event: impl FnOnce() -> ValueEvent<'event>) {
         if self.enabled(TraceMask::VALUES)
             && let Some(sink) = self.sink.as_mut()
         {
@@ -1101,7 +1101,7 @@ impl<'a> TraceCtx<'a> {
     #[inline]
     fn instr_if_enabled(
         &mut self,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         next_pc: u32,
         span_id: Option<u64>,
@@ -1125,7 +1125,7 @@ impl<'a> TraceCtx<'a> {
     #[inline]
     fn call_scope_enter_if_enabled(
         &mut self,
-        program: &Program,
+        program: &Module,
         depth: usize,
         location: TraceLocation,
         span_id: Option<u64>,
@@ -1151,7 +1151,7 @@ impl<'a> TraceCtx<'a> {
     #[inline]
     fn call_scope_exit_if_enabled(
         &mut self,
-        program: &Program,
+        program: &Module,
         depth: usize,
         location: TraceLocation,
         span_id: Option<u64>,
@@ -1175,9 +1175,9 @@ impl<'a> TraceCtx<'a> {
     #[inline]
     fn host_scope_enter_if_enabled(
         &mut self,
-        program: &Program,
-        host_sig: crate::program::HostSigId,
-        symbol: crate::program::SymbolId,
+        program: &Module,
+        host_sig: crate::module::HostSigId,
+        symbol: crate::module::SymbolId,
         sig_hash: crate::host::SigHash,
         depth: usize,
         location: TraceLocation,
@@ -1212,9 +1212,9 @@ impl<'a> TraceCtx<'a> {
     #[inline]
     fn host_scope_exit_if_enabled(
         &mut self,
-        program: &Program,
-        host_sig: crate::program::HostSigId,
-        symbol: crate::program::SymbolId,
+        program: &Module,
+        host_sig: crate::module::HostSigId,
+        symbol: crate::module::SymbolId,
         sig_hash: crate::host::SigHash,
         depth: usize,
         location: TraceLocation,
@@ -1241,7 +1241,7 @@ impl<'a> TraceCtx<'a> {
     }
     fn instr_end(
         &mut self,
-        program: &Program,
+        program: &Module,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
     ) {
@@ -1261,7 +1261,7 @@ impl<'a> TraceCtx<'a> {
     ) {
         // A call (including a tail call at the root) may have crossed units. The
         // location and its program must agree even when closing an ancestor scope.
-        let program = units.unit(location.unit).program.program();
+        let program = units.unit(location.unit).program.module();
         // A host failure/cancellation closes the host scope before its instruction attempt.
         if matches!(self.scopes.last(), Some((ScopeKind::HostCall { .. }, _))) {
             let (kind, depth) = self.scopes.pop().expect("open host scope");
@@ -1299,7 +1299,7 @@ impl<'a> TraceCtx<'a> {
     ///
     /// The sink leaves first, so that `release` is its last event even if it panics and the
     /// computation is cancelled instead.
-    fn release(&mut self, program: &Program) {
+    fn release(&mut self, program: &Module) {
         let sink = self.sink.take();
         self.scopes.clear();
         self.pending = None;
@@ -1337,7 +1337,7 @@ impl<'a> TraceCtx<'a> {
                     .verified(frame.func)
                     .expect("active verified function");
                 open.push(crate::trace::OpenScope {
-                    program: units.unit(frame.unit).program.program(),
+                    program: units.unit(frame.unit).program.module(),
                     kind: ScopeKind::CallFrame {
                         func: FuncRef::new(frame.unit, frame.func),
                         caller: control.caller(index),
@@ -1357,7 +1357,7 @@ impl<'a> TraceCtx<'a> {
             && self.enabled(TraceMask::HOST)
         {
             open.push(crate::trace::OpenScope {
-                program: units.unit(pending.location.unit).program.program(),
+                program: units.unit(pending.location.unit).program.module(),
                 kind: ScopeKind::HostCall {
                     host_sig: pending.import,
                     symbol: pending.symbol,
@@ -1373,7 +1373,7 @@ impl<'a> TraceCtx<'a> {
             .map(|pending| pending.location);
         self.scopes = open.iter().map(|scope| (scope.kind, scope.depth)).collect();
         self.pending = attempt;
-        let program = units.unit(entry.unit).program.program();
+        let program = units.unit(entry.unit).program.module();
         let mask = self.mask;
         let sink = self.sink.as_mut().expect("checked above");
         sink.run_mask(program, mask);
@@ -1419,7 +1419,7 @@ impl<'a> TraceCtx<'a> {
 fn read_object_bytes<H: Host, P: TracePolicy, R>(
     host: &H,
     trace: &mut TraceCtx<'_>,
-    program: &Program,
+    program: &Module,
     location: TraceLocation,
     object: Obj,
     read: impl FnOnce(&[u8]) -> R,
@@ -1446,7 +1446,7 @@ trait TracePolicy {
     fn registers(
         _register_state: &mut Self::RegisterState,
         _trace: &mut TraceCtx<'_>,
-        _program: &Program,
+        _program: &Module,
         _ctx: &Registers,
         _location: TraceLocation,
         _base: RegBase,
@@ -1457,17 +1457,17 @@ trait TracePolicy {
     #[inline(always)]
     fn values<'a>(
         _trace: &mut TraceCtx<'_>,
-        _program: &Program,
+        _program: &Module,
         _event: impl FnOnce() -> ValueEvent<'a>,
     ) {
     }
 
     #[inline(always)]
-    fn instr_end(_trace: &mut TraceCtx<'_>, _program: &Program, _next: Option<TraceLocation>) {}
+    fn instr_end(_trace: &mut TraceCtx<'_>, _program: &Module, _next: Option<TraceLocation>) {}
 
     fn instr(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         next_pc: u32,
         span_id: Option<u64>,
@@ -1476,7 +1476,7 @@ trait TracePolicy {
 
     fn call_scope_enter(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
+        program: &Module,
         depth: usize,
         location: TraceLocation,
         span_id: Option<u64>,
@@ -1485,7 +1485,7 @@ trait TracePolicy {
 
     fn call_scope_exit(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
+        program: &Module,
         depth: usize,
         location: TraceLocation,
         span_id: Option<u64>,
@@ -1493,9 +1493,9 @@ trait TracePolicy {
 
     fn host_scope_enter(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
-        host_sig: crate::program::HostSigId,
-        symbol: crate::program::SymbolId,
+        program: &Module,
+        host_sig: crate::module::HostSigId,
+        symbol: crate::module::SymbolId,
         sig_hash: crate::host::SigHash,
         depth: usize,
         location: TraceLocation,
@@ -1504,9 +1504,9 @@ trait TracePolicy {
 
     fn host_scope_exit(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
-        host_sig: crate::program::HostSigId,
-        symbol: crate::program::SymbolId,
+        program: &Module,
+        host_sig: crate::module::HostSigId,
+        symbol: crate::module::SymbolId,
         sig_hash: crate::host::SigHash,
         depth: usize,
         location: TraceLocation,
@@ -1523,7 +1523,7 @@ impl TracePolicy for NoTracePolicy {
     #[inline(always)]
     fn instr(
         _trace: &mut TraceCtx<'_>,
-        _program: &Program,
+        _program: &Module,
         _location: TraceLocation,
         _next_pc: u32,
         _span_id: Option<u64>,
@@ -1534,7 +1534,7 @@ impl TracePolicy for NoTracePolicy {
     #[inline(always)]
     fn call_scope_enter(
         _trace: &mut TraceCtx<'_>,
-        _program: &Program,
+        _program: &Module,
         _depth: usize,
         _location: TraceLocation,
         _span_id: Option<u64>,
@@ -1545,7 +1545,7 @@ impl TracePolicy for NoTracePolicy {
     #[inline(always)]
     fn call_scope_exit(
         _trace: &mut TraceCtx<'_>,
-        _program: &Program,
+        _program: &Module,
         _depth: usize,
         _location: TraceLocation,
         _span_id: Option<u64>,
@@ -1555,9 +1555,9 @@ impl TracePolicy for NoTracePolicy {
     #[inline(always)]
     fn host_scope_enter(
         _trace: &mut TraceCtx<'_>,
-        _program: &Program,
-        _host_sig: crate::program::HostSigId,
-        _symbol: crate::program::SymbolId,
+        _program: &Module,
+        _host_sig: crate::module::HostSigId,
+        _symbol: crate::module::SymbolId,
         _sig_hash: crate::host::SigHash,
         _depth: usize,
         _location: TraceLocation,
@@ -1568,9 +1568,9 @@ impl TracePolicy for NoTracePolicy {
     #[inline(always)]
     fn host_scope_exit(
         _trace: &mut TraceCtx<'_>,
-        _program: &Program,
-        _host_sig: crate::program::HostSigId,
-        _symbol: crate::program::SymbolId,
+        _program: &Module,
+        _host_sig: crate::module::HostSigId,
+        _symbol: crate::module::SymbolId,
         _sig_hash: crate::host::SigHash,
         _depth: usize,
         _location: TraceLocation,
@@ -1591,7 +1591,7 @@ impl TracePolicy for WithTracePolicy {
     fn registers(
         register_state: &mut Self::RegisterState,
         trace: &mut TraceCtx<'_>,
-        program: &Program,
+        program: &Module,
         ctx: &Registers,
         location: TraceLocation,
         base: RegBase,
@@ -1612,21 +1612,21 @@ impl TracePolicy for WithTracePolicy {
     #[inline(always)]
     fn values<'a>(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
+        program: &Module,
         event: impl FnOnce() -> ValueEvent<'a>,
     ) {
         trace.values(program, event);
     }
 
     #[inline(always)]
-    fn instr_end(trace: &mut TraceCtx<'_>, program: &Program, next: Option<TraceLocation>) {
+    fn instr_end(trace: &mut TraceCtx<'_>, program: &Module, next: Option<TraceLocation>) {
         trace.instr_end(program, next, TraceOutcome::Ok);
     }
 
     #[inline(always)]
     fn instr(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         next_pc: u32,
         span_id: Option<u64>,
@@ -1638,7 +1638,7 @@ impl TracePolicy for WithTracePolicy {
     #[inline(always)]
     fn call_scope_enter(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
+        program: &Module,
         depth: usize,
         location: TraceLocation,
         span_id: Option<u64>,
@@ -1650,7 +1650,7 @@ impl TracePolicy for WithTracePolicy {
     #[inline(always)]
     fn call_scope_exit(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
+        program: &Module,
         depth: usize,
         location: TraceLocation,
         span_id: Option<u64>,
@@ -1661,9 +1661,9 @@ impl TracePolicy for WithTracePolicy {
     #[inline(always)]
     fn host_scope_enter(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
-        host_sig: crate::program::HostSigId,
-        symbol: crate::program::SymbolId,
+        program: &Module,
+        host_sig: crate::module::HostSigId,
+        symbol: crate::module::SymbolId,
         sig_hash: crate::host::SigHash,
         depth: usize,
         location: TraceLocation,
@@ -1677,9 +1677,9 @@ impl TracePolicy for WithTracePolicy {
     #[inline(always)]
     fn host_scope_exit(
         trace: &mut TraceCtx<'_>,
-        program: &Program,
-        host_sig: crate::program::HostSigId,
-        symbol: crate::program::SymbolId,
+        program: &Module,
+        host_sig: crate::module::HostSigId,
+        symbol: crate::module::SymbolId,
         sig_hash: crate::host::SigHash,
         depth: usize,
         location: TraceLocation,
@@ -1781,7 +1781,7 @@ impl<H: Host> Vm<H> {
         budget.limit_frames(self.saved.resident_frames());
         control.start_run();
         let original_len = outputs.len();
-        let program_ref = program.program();
+        let program_ref = program.module();
         let mut trace = TraceCtx::new(trace_mask, trace);
         trace.run_start(program_ref, FuncRef::new(unit, entry), args.len());
 
@@ -1831,7 +1831,7 @@ impl<H: Host> Vm<H> {
     }
 
     /// The program of an entry unit, or the trap for a unit this VM did not install.
-    fn entry_program(&self, unit: UnitId) -> Result<&Arc<VerifiedProgram>, TrapInfo> {
+    fn entry_program(&self, unit: UnitId) -> Result<&Arc<VerifiedModule>, TrapInfo> {
         self.units
             .get(unit)
             .map(|unit| &unit.program)
@@ -1850,7 +1850,7 @@ impl<H: Host> Vm<H> {
         ctx: &mut Registers,
         budget: &mut Budget,
         control: &mut ExecutionControl,
-        program: &VerifiedProgram,
+        program: &VerifiedModule,
         unit: UnitId,
         entry: FuncId,
         args: &[Value],
@@ -1891,13 +1891,13 @@ impl<H: Host> Vm<H> {
         &mut self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        program: &VerifiedProgram,
+        program: &VerifiedModule,
         unit: UnitId,
         entry: FuncId,
         args: &[Value],
         trace: &mut TraceCtx<'_>,
     ) -> Result<(), TrapInfo> {
-        let program_ref = program.program();
+        let program_ref = program.module();
         ctx.clear();
         ctx.unit = unit;
 
@@ -1960,7 +1960,7 @@ impl<H: Host> Vm<H> {
         };
         let mut loaded_unit = top.unit;
         let mut current: &Unit = self.units.unit(loaded_unit);
-        let mut program: &VerifiedProgram = &current.program;
+        let mut program: &VerifiedModule = &current.program;
 
         // The top frame's index, unit, function, register base and verified body, kept between
         // instructions and looked up again only when the frame stack's epoch moves: a frame
@@ -1978,7 +1978,7 @@ impl<H: Host> Vm<H> {
                 }
                 let Some(vf) = program.verified(top.func) else {
                     let (func, pc) = (top.func, top.pc);
-                    let span_id = ctx.span_at(program.program(), func, pc);
+                    let span_id = ctx.span_at(program.module(), func, pc);
                     return Err(ctx.trap(func, pc, span_id, Trap::InvalidPc));
                 };
                 (
@@ -2014,7 +2014,7 @@ impl<H: Host> Vm<H> {
                         .is_some_and(|body| core::ptr::eq(body, vf)),
                 "the kept top frame is the frame stack's top"
             );
-            let program_ref = program.program();
+            let program_ref = program.module();
             if budget.fuel == 0 {
                 return Err(ctx.trap(
                     ctx.cur_func(),
@@ -2291,7 +2291,7 @@ impl<H: Host> Vm<H> {
                     // it never started; this unit still names the tag and holds the payload.
                     let at = ctx.raising_location(&self.units);
                     let raising = &self.units.unit(at.unit).program;
-                    let at_span = ctx.span_at(raising.program(), at.func, at.pc.0);
+                    let at_span = ctx.span_at(raising.module(), at.func, at.pc.0);
                     self.raise::<P>(
                         ctx,
                         budget,
@@ -4058,7 +4058,7 @@ impl<H: Host> Vm<H> {
                             let (unit, function, body) =
                                 indirect_target(&self.units, unit_id, sig, target, false)
                                     .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
-                            (target, unit.program.program(), function, body, None)
+                            (target, unit.program.module(), function, body, None)
                         }
                         GuestTarget::Closure(sig, reg) => {
                             let closure = ctx.read_closure(base, reg);
@@ -4067,7 +4067,7 @@ impl<H: Host> Vm<H> {
                                     .map_err(|t| ctx.trap(func_id, pc, span_id, t))?;
                             (
                                 closure.func,
-                                unit.program.program(),
+                                unit.program.module(),
                                 function,
                                 body,
                                 Some(closure.env),
@@ -4113,8 +4113,8 @@ impl<H: Host> Vm<H> {
                                 .ok_or_else(|| ctx.trap(func_id, pc, span_id, Trap::InvalidPc))?;
                             (
                                 resolved,
-                                unit.program(),
-                                &unit.program().functions[resolved.func.0 as usize],
+                                unit.module(),
+                                &unit.module().functions[resolved.func.0 as usize],
                                 body,
                                 None,
                             )
@@ -4656,7 +4656,7 @@ impl<H: Host> Vm<H> {
                             )
                         })?
                         .program
-                        .program();
+                        .module();
                     let body = body_program
                         .functions
                         .get(closure.func.func.0 as usize)
@@ -5294,7 +5294,7 @@ impl<H: Host> Vm<H> {
             )
         })?;
         // An indirect tail call can replace the root with code from another unit.
-        let program = self.units.unit(site.location.unit).program.program();
+        let program = self.units.unit(site.location.unit).program.module();
         P::call_scope_exit(trace, program, ctx.frames.len(), site.location, site.span);
         P::instr_end(trace, program, None);
         budget.frames -= 1;
@@ -5509,7 +5509,7 @@ impl<H: Host> Vm<H> {
     /// with. The limits move with the VM through [`Self::replace_host`].
     ///
     /// ```compile_fail,E0499
-    /// # use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+    /// # use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
     /// # use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
     /// # use execution_tape::value::{FuncRef, Value};
     /// # use execution_tape::vm::{TurnOptions, Limits, Vm};
@@ -5521,7 +5521,7 @@ impl<H: Host> Vm<H> {
     /// #     }
     /// # }
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// # let mut builder = ProgramBuilder::new();
+    /// # let mut builder = ModuleBuilder::new();
     /// # let entry = builder.declare_function(FunctionSig { arg_types: vec![], ret_types: vec![] })?;
     /// # let mut asm = builder.function_asm(entry)?;
     /// # asm.ret(Reg::EFFECT, &[]);
@@ -5670,7 +5670,7 @@ impl Registers {
             &mut self.objs,
             counts.objs,
             Obj {
-                host_type: crate::program::HostTypeId(0),
+                host_type: crate::module::HostTypeId(0),
                 handle: ObjHandle(0),
             },
         );
@@ -6196,13 +6196,13 @@ impl Registers {
 
     #[inline]
     #[must_use]
-    fn cur_span(&self, program: &Program) -> Option<u64> {
+    fn cur_span(&self, program: &Module) -> Option<u64> {
         self.span_at(program, self.cur_func(), self.cur_pc())
     }
 
     #[inline]
     #[must_use]
-    fn span_at(&self, program: &Program, func: FuncId, pc: u32) -> Option<u64> {
+    fn span_at(&self, program: &Module, func: FuncId, pc: u32) -> Option<u64> {
         let f = program.functions.get(func.0 as usize)?;
         let spans = f.spans(program).ok()?;
         let mut cur_pc: u64 = 0;
@@ -6314,7 +6314,7 @@ fn validate_entry_args(entry: &ExecFunc, args: &[Value]) -> Result<(), Trap> {
 fn indirect_target(
     units: &UnitTable,
     caller: UnitId,
-    call_sig: crate::program::CallSigId,
+    call_sig: crate::module::CallSigId,
     target: FuncRef,
     closure: bool,
 ) -> Result<(&Unit, &Function, &ExecFunc), Trap> {
@@ -6323,7 +6323,7 @@ fn indirect_target(
         .ok_or(Trap::UnknownUnit { unit: target.unit })?;
     let program = &callee.program;
     let function = program
-        .program()
+        .module()
         .functions
         .get(target.func.0 as usize)
         .ok_or(Trap::InvalidPc)?;
@@ -6331,9 +6331,9 @@ fn indirect_target(
     let caller = units.unit(caller);
     if !callee.accepts_call(target.func, closure, caller, call_sig) {
         indirect_signature_types(
-            caller.program.program(),
+            caller.program.module(),
             call_sig,
-            program.program(),
+            program.module(),
             function,
             closure,
         )?;
@@ -6348,9 +6348,9 @@ fn indirect_target(
 /// Reports the first kind disagreement between a call signature and a target in any program.
 #[inline]
 fn indirect_signature_types(
-    caller: &Program,
-    call_sig: crate::program::CallSigId,
-    callee: &Program,
+    caller: &Module,
+    call_sig: crate::module::CallSigId,
+    callee: &Module,
     callee_fn: &Function,
     is_closure: bool,
 ) -> Result<(), Trap> {
@@ -6482,13 +6482,13 @@ mod tests {
         assert!(ctx.i64s.is_empty());
         assert_eq!(ctx.i64s.capacity(), capacity);
     }
-    use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use crate::bytecode::Instr;
     use crate::host::{AccessSink, HostContext, HostSig, ResourceKeyRef, SigHash};
-    use crate::program::{ByteRange, CallSigEntry, FunctionDef, Program, TypeTableDef, ValueType};
+    use crate::module::{ByteRange, CallSigEntry, FunctionDef, Module, TypeTableDef, ValueType};
     use crate::trace::{TraceMask, TraceOutcome, TraceSink};
     use crate::value::AggType;
-    use crate::verifier::{VerifyConfig, verify_program_owned};
+    use crate::verifier::{VerifyConfig, verify_module_owned};
     use alloc::format;
     use alloc::vec;
     use alloc::vec::Vec;
@@ -6496,7 +6496,7 @@ mod tests {
     #[test]
     fn tail_calls_rotate_arguments_at_constant_depth_and_consume_fuel() {
         use ValueType::*;
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let sig = FunctionSig {
             arg_types: vec![I64, I64, I64],
             ret_types: vec![I64, I64],
@@ -6550,7 +6550,7 @@ mod tests {
     #[test]
     fn tail_replacement_preserves_waiting_parent_and_changes_activation() {
         use ValueType::*;
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let sig = FunctionSig {
             arg_types: vec![I64],
             ret_types: vec![I64],
@@ -6605,7 +6605,7 @@ mod tests {
         impl TraceSink for Scopes {
             fn scope_enter(
                 &mut self,
-                _: &Program,
+                _: &Module,
                 kind: ScopeKind,
                 depth: usize,
                 location: TraceLocation,
@@ -6617,7 +6617,7 @@ mod tests {
             }
             fn scope_exit(
                 &mut self,
-                program: &Program,
+                program: &Module,
                 _: ScopeKind,
                 depth: usize,
                 location: TraceLocation,
@@ -6636,7 +6636,7 @@ mod tests {
                 ..Limits::default()
             },
         );
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let sig = FunctionSig {
             arg_types: vec![],
             ret_types: vec![ValueType::I64],
@@ -6651,7 +6651,7 @@ mod tests {
         a.trap(7);
         b.define_function(fails, a).unwrap();
         let target = vm.install(b.build_verified().unwrap()).unwrap();
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let cs = b.call_sig(sig).unwrap();
         let entry = b
             .declare_function(FunctionSig {
@@ -6713,7 +6713,7 @@ mod tests {
     fn tail_call_cannot_skip_a_refined_return_contract() {
         use crate::asm::FunctionAbi;
         for mode in ["direct", "indirect", "link"] {
-            let mut b = ProgramBuilder::new();
+            let mut b = ModuleBuilder::new();
             let tuple = b.contract(Contract::Tuple(&[])).unwrap();
             let sig = FunctionSig {
                 arg_types: vec![ValueType::Agg],
@@ -6745,7 +6745,7 @@ mod tests {
                 a.tail_call(target, Reg::EFFECT, &[Reg(1)]);
             }
             b.define_function(caller, a).unwrap();
-            let err = verify_program_owned(b.build(), &VerifyConfig::default()).unwrap_err();
+            let err = verify_module_owned(b.build(), &VerifyConfig::default()).unwrap_err();
             assert!(matches!(
                 err.error,
                 crate::verifier::VerifyError::TailCallResultMismatch { .. }
@@ -6756,7 +6756,7 @@ mod tests {
     #[test]
     fn aggregate_contracts_are_checked_before_entry_and_every_call_kind() {
         for mode in 0..7 {
-            let mut pb = ProgramBuilder::new();
+            let mut pb = ModuleBuilder::new();
             let integer = pb.contract(Contract::Kind(ValueType::I64)).unwrap();
             let tuple_contract = pb.contract(Contract::Tuple(&[Some(integer)])).unwrap();
             let mut body = Asm::new();
@@ -6900,7 +6900,7 @@ mod tests {
         impl TraceSink for Sink {
             fn instr(
                 &mut self,
-                _: &Program,
+                _: &Module,
                 location: TraceLocation,
                 _: Pc,
                 _: Option<SpanId>,
@@ -6919,7 +6919,7 @@ mod tests {
             }
             fn instr_end(
                 &mut self,
-                _: &Program,
+                _: &Module,
                 location: TraceLocation,
                 next: Option<TraceLocation>,
                 outcome: TraceOutcome<'_>,
@@ -6930,7 +6930,7 @@ mod tests {
             }
             fn scope_enter(
                 &mut self,
-                _: &Program,
+                _: &Module,
                 kind: ScopeKind,
                 depth: usize,
                 _location: TraceLocation,
@@ -6940,7 +6940,7 @@ mod tests {
             }
             fn scope_exit(
                 &mut self,
-                _: &Program,
+                _: &Module,
                 kind: ScopeKind,
                 depth: usize,
                 _location: TraceLocation,
@@ -6973,7 +6973,7 @@ mod tests {
             }
         }
         for mode in 0..7 {
-            let mut pb = ProgramBuilder::new();
+            let mut pb = ModuleBuilder::new();
             let hs = pb.host_sig_for(
                 "trace.test",
                 HostSig {
@@ -7122,7 +7122,7 @@ mod tests {
         impl TraceSink for Observe {
             fn instr_end(
                 &mut self,
-                _: &Program,
+                _: &Module,
                 _: TraceLocation,
                 _: Option<TraceLocation>,
                 outcome: TraceOutcome<'_>,
@@ -7133,7 +7133,7 @@ mod tests {
                 }
             }
         }
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let import = pb.host_sig_for(
             "fallible",
             HostSig {
@@ -7194,7 +7194,7 @@ mod tests {
         #[derive(Default)]
         struct StateHost {
             offset: i64,
-            calls: Vec<crate::program::HostSigId>,
+            calls: Vec<crate::module::HostSigId>,
         }
         impl Host for StateHost {
             fn call(
@@ -7206,13 +7206,13 @@ mod tests {
                 ctx: HostContext<'_, '_>,
             ) -> Result<u64, HostError> {
                 let id = ctx.host_sig_id();
-                assert!(ctx.program().host_sig(id).is_some());
+                assert!(ctx.module().host_sig(id).is_some());
                 self.calls.push(id);
                 rets[0] = Value::I64(self.offset + i64::from(id.0));
                 Ok(0)
             }
         }
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let sig = HostSig {
             args: vec![],
             rets: vec![ValueType::I64],
@@ -7255,7 +7255,7 @@ mod tests {
     #[test]
     fn temporary_aggregates_do_not_accumulate_across_returns_or_traps() {
         for mode in ["scalar", "retained", "trap"] {
-            let mut pb = ProgramBuilder::new();
+            let mut pb = ModuleBuilder::new();
             let mut body = Asm::new();
             body.set_register_types(vec![
                 ValueType::Unit,
@@ -7315,7 +7315,7 @@ mod tests {
 
     #[test]
     fn returned_graphs_are_compacted_with_sharing_and_closure_environments() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut target = Asm::new();
         target.set_register_types(vec![ValueType::Unit, ValueType::Agg]);
         target.ret(Reg::EFFECT, &[]);
@@ -7433,7 +7433,7 @@ mod tests {
         impl TraceSink for Ends {
             fn instr_end(
                 &mut self,
-                _: &Program,
+                _: &Module,
                 _: TraceLocation,
                 _: Option<TraceLocation>,
                 outcome: TraceOutcome<'_>,
@@ -7443,7 +7443,7 @@ mod tests {
 
             fn scope_exit(
                 &mut self,
-                _: &Program,
+                _: &Module,
                 _: ScopeKind,
                 _: usize,
                 _location: TraceLocation,
@@ -7454,7 +7454,7 @@ mod tests {
             }
         }
         for ty in [ValueType::Agg, ValueType::Closure] {
-            let mut pb = ProgramBuilder::new();
+            let mut pb = ModuleBuilder::new();
             let mut body = Asm::new();
             body.set_register_types(vec![ValueType::Unit, ty, ValueType::Agg]);
             body.tuple_new(Reg(2), &[]);
@@ -7545,7 +7545,7 @@ mod tests {
             }
         }
         for trap in [true, false] {
-            let mut pb = ProgramBuilder::new();
+            let mut pb = ModuleBuilder::new();
             let sig = pb.host_sig_for(
                 "remember",
                 HostSig {
@@ -7600,7 +7600,7 @@ mod tests {
 
     #[test]
     fn reusable_results_append_preserve_on_traps_and_outlive_context_reset() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![
             ValueType::Unit,
@@ -7689,8 +7689,8 @@ mod tests {
 
     #[test]
     fn borrowed_payloads_survive_calls_projection_and_program_switches() {
-        fn program(bytes: &[u8], text: &str) -> VerifiedProgram {
-            let mut pb = ProgramBuilder::new();
+        fn program(bytes: &[u8], text: &str) -> VerifiedModule {
+            let mut pb = ModuleBuilder::new();
             let mut callee = Asm::new();
             callee.set_register_types(vec![ValueType::Unit, ValueType::Bytes, ValueType::Str]);
             callee.ret(Reg::EFFECT, &[Reg(1), Reg(2)]);
@@ -7809,12 +7809,12 @@ mod tests {
                 Ok(0)
             }
         }
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let b1 = pb.const_bytes(b"first");
         let b2 = pb.const_bytes(b"second");
         let s1 = pb.const_str("first");
         let s2 = pb.const_str("second");
-        let st = pb.struct_type(crate::program::StructTypeDef {
+        let st = pb.struct_type(crate::module::StructTypeDef {
             field_names: vec!["bytes".into(), "text".into()],
             field_types: vec![ValueType::Bytes, ValueType::Str],
         });
@@ -7921,7 +7921,7 @@ mod tests {
         }
     }
 
-    fn add_call_sig(p: &mut Program, args: &[ValueType], rets: &[ValueType]) -> u32 {
+    fn add_call_sig(p: &mut Module, args: &[ValueType], rets: &[ValueType]) -> u32 {
         let mut table = crate::contract::ContractTableBuilder::new();
         for (id, contract) in p.contracts.iter() {
             assert_eq!(table.intern(contract).unwrap(), id);
@@ -7961,7 +7961,7 @@ mod tests {
         a.const_i64(Reg(1), 7);
         a.ret(Reg::EFFECT, &[Reg(1)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -7993,13 +7993,13 @@ mod tests {
                 TraceMask::RUN | TraceMask::INSTR
             }
 
-            fn run_start(&mut self, _program: &Program, _entry: FuncRef, _arg_count: usize) {
+            fn run_start(&mut self, _program: &Module, _entry: FuncRef, _arg_count: usize) {
                 self.starts += 1;
             }
 
             fn instr(
                 &mut self,
-                _program: &Program,
+                _program: &Module,
                 _location: TraceLocation,
                 _next_pc: Pc,
                 _span_id: Option<SpanId>,
@@ -8008,7 +8008,7 @@ mod tests {
                 self.instrs.push(opcode);
             }
 
-            fn run_end(&mut self, _program: &Program, outcome: TraceOutcome<'_>) {
+            fn run_end(&mut self, _program: &Module, outcome: TraceOutcome<'_>) {
                 self.ends += 1;
                 assert!(matches!(outcome, TraceOutcome::Ok));
             }
@@ -8019,7 +8019,7 @@ mod tests {
         a.const_i64(Reg(1), 7);
         a.ret(Reg::EFFECT, &[Reg(1)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -8059,7 +8059,7 @@ mod tests {
             rets: vec![ValueType::I64],
         };
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for("id", sig.clone());
 
         let mut a = Asm::new();
@@ -8093,7 +8093,7 @@ mod tests {
             rets: vec![],
         };
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for("id", sig);
 
         let mut a = Asm::new();
@@ -8128,7 +8128,7 @@ mod tests {
         };
         let expected_hash = crate::host::sig_hash(&sig);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for("missing.literal", sig);
 
         let mut a = Asm::new();
@@ -8171,7 +8171,7 @@ mod tests {
             rets: vec![ValueType::I64; n as usize],
         };
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for("id", sig);
 
         // Register layout:
@@ -8254,7 +8254,7 @@ mod tests {
             rets: vec![ValueType::I64],
         };
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for("lazy", sig);
 
         let mut a = Asm::new();
@@ -8336,7 +8336,7 @@ mod tests {
             rets: vec![ValueType::I64],
         };
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for("id", sig);
 
         let mut a = Asm::new();
@@ -8418,7 +8418,7 @@ mod tests {
             args: vec![ValueType::Agg],
             rets: vec![ValueType::I64],
         };
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for("tuple.sum2", sig);
         let mut a = Asm::new();
         a.set_register_types(vec![
@@ -8458,7 +8458,7 @@ mod tests {
         a.set_register_types(vec![ValueType::Unit, ValueType::Closure]);
         a.ret(Reg::EFFECT, &[Reg(1)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -8501,7 +8501,7 @@ mod tests {
         a.tuple_get(Reg(3), Reg(2), 0);
         a.ret(Reg::EFFECT, &[Reg(3)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -8550,7 +8550,7 @@ mod tests {
         ])
         .unwrap();
 
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -8568,7 +8568,7 @@ mod tests {
                 spans: vec![],
             }],
         );
-        let p = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let p = verify_module_owned(p, &VerifyConfig::default()).unwrap();
 
         let mut vm = Vm::new(TestHost, Limits::default());
         let env = vm
@@ -8631,7 +8631,7 @@ mod tests {
         }])
         .unwrap();
 
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -8662,7 +8662,7 @@ mod tests {
             add_call_sig(&mut p, &[ValueType::I64], &[ValueType::I64]),
             0
         );
-        let p = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let p = verify_module_owned(p, &VerifyConfig::default()).unwrap();
 
         let mut vm = Vm::new(TestHost, Limits::default());
         let unit = vm.install(p.clone()).unwrap();
@@ -8711,7 +8711,7 @@ mod tests {
         }])
         .unwrap();
 
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -8743,7 +8743,7 @@ mod tests {
             ],
         );
         assert_eq!(add_call_sig(&mut p, &[], &[ValueType::Agg]), 0);
-        let p = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let p = verify_module_owned(p, &VerifyConfig::default()).unwrap();
 
         let mut vm = Vm::new(TestHost, Limits::default());
         let unit = vm.install(p.clone()).unwrap();
@@ -8755,7 +8755,7 @@ mod tests {
 
     #[test]
     fn vm_executes_closure_that_reads_typed_tuple_env() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let call_sig = pb
             .call_sig(FunctionSig {
                 arg_types: vec![ValueType::I64],
@@ -8854,7 +8854,7 @@ mod tests {
         ])
         .unwrap();
 
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -8885,7 +8885,7 @@ mod tests {
             add_call_sig(&mut p, &[ValueType::I64], &[ValueType::I64]),
             0
         );
-        let p = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let p = verify_module_owned(p, &VerifyConfig::default()).unwrap();
 
         let mut vm = Vm::new(TestHost, Limits::default());
         let unit = vm.install(p.clone()).unwrap();
@@ -8927,7 +8927,7 @@ mod tests {
         ])
         .unwrap();
 
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -8958,7 +8958,7 @@ mod tests {
             add_call_sig(&mut p, &[ValueType::I64], &[ValueType::I64]),
             0
         );
-        let p = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let p = verify_module_owned(p, &VerifyConfig::default()).unwrap();
 
         let mut vm = Vm::new(TestHost, Limits::default());
         let unit = vm.install(p.clone()).unwrap();
@@ -8997,7 +8997,7 @@ mod tests {
         ])
         .unwrap();
 
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -9011,7 +9011,7 @@ mod tests {
             }],
         );
         assert_eq!(add_call_sig(&mut p, &[], &[ValueType::I64]), 0);
-        let p = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let p = verify_module_owned(p, &VerifyConfig::default()).unwrap();
 
         let mut vm = Vm::new(TestHost, Limits::default());
         let unit = vm.install(p.clone()).unwrap();
@@ -9043,7 +9043,7 @@ mod tests {
         a.place(l_else).unwrap();
         a.const_i64(Reg(2), 2);
         a.ret(Reg::EFFECT, &[Reg(2)]);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -9076,7 +9076,7 @@ mod tests {
         a.i64_add(Reg(3), Reg(1), Reg(2));
         a.ret(Reg::EFFECT, &[Reg(3)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -9107,7 +9107,7 @@ mod tests {
         a.mov(Reg(2), Reg(1));
         a.ret(Reg::EFFECT, &[Reg(2)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -9152,7 +9152,7 @@ mod tests {
         a.select(Reg(4), Reg(1), Reg(2), Reg(3));
         a.ret(Reg::EFFECT, &[Reg(4)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -9252,7 +9252,7 @@ mod tests {
         a1.const_i64(Reg(7), 1);
         a1.i64_sub(Reg(8), Reg(2), Reg(7)); // n - 1
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let sig = pb
             .call_sig(FunctionSig {
                 arg_types: vec![ValueType::I64],
@@ -9326,7 +9326,7 @@ mod tests {
         a1.set_register_types(vec![ValueType::Unit, ValueType::Agg]);
         a1.ret(Reg::EFFECT, &[Reg(1)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let sig = pb
             .call_sig(FunctionSig {
                 arg_types: vec![],
@@ -9431,7 +9431,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -9455,7 +9455,7 @@ mod tests {
         );
         // call_sig: () -> I64 — mismatches callee's return type of U64
         assert_eq!(add_call_sig(&mut p, &[], &[ValueType::I64]), 0);
-        let p = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let p = verify_module_owned(p, &VerifyConfig::default()).unwrap();
 
         let mut vm = Vm::new(TestHost, Limits::default());
         let env = vm.aggregates_mut().tuple_new(vec![]).unwrap();

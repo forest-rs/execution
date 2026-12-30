@@ -7,14 +7,14 @@
 //! pins the edges a frontend relies on to literal results, the branch-on-flag idiom, the
 //! encoding and disassembly, and the verifier's typing.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
+use execution_tape::module::{Module, ValueType};
 use execution_tape::opcode::{Opcode, OpcodePrefix};
-use execution_tape::program::{Program, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
 use execution_tape::verifier::{
-    VerifiedProgram, VerifyConfig, VerifyError, verify_program, verify_program_owned,
+    VerifiedModule, VerifyConfig, VerifyError, verify_module, verify_module_owned,
 };
 use execution_tape::vm::{Limits, Trap, Vm};
 
@@ -39,8 +39,8 @@ type Emit = fn(&mut Asm, Reg, Reg, Reg) -> &mut Asm;
 
 /// Builds `f(x) -> (value, flag)` for each conversion, in order, roundtripped through the wire
 /// format.
-fn program(input: ValueType, conversions: &[(Emit, ValueType)]) -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+fn program(input: ValueType, conversions: &[(Emit, ValueType)]) -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     for &(emit, output) in conversions {
         let id = builder
             .declare_function(FunctionSig {
@@ -56,11 +56,11 @@ fn program(input: ValueType, conversions: &[(Emit, ValueType)]) -> VerifiedProgr
         builder.define_function(id, body).unwrap();
     }
     let bytes = builder.build().encode();
-    verify_program_owned(Program::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
+    verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 
 /// Runs every function of `program` on `x`, returning each `(value, flag)`.
-fn run_all(program: &VerifiedProgram, count: usize, x: Value) -> Vec<(Value, bool)> {
+fn run_all(program: &VerifiedModule, count: usize, x: Value) -> Vec<(Value, bool)> {
     let mut vm = Vm::new(NoHost, Limits::default());
     let unit = vm.install(program.clone()).unwrap();
     (0..count)
@@ -214,7 +214,7 @@ fn integer_narrowing_reports_values_that_do_not_fit() {
     }
 }
 
-fn program_u64() -> VerifiedProgram {
+fn program_u64() -> VerifiedModule {
     program(
         U64,
         &[(Asm::u64_to_u32_ovf, U32), (Asm::u64_to_i64_ovf, I64)],
@@ -466,7 +466,7 @@ fn float_conversions_report_every_float_that_is_not_an_integer_in_range() {
     }
 }
 
-fn program_f32() -> VerifiedProgram {
+fn program_f32() -> VerifiedModule {
     program(
         F32,
         &[(Asm::f32_to_i32_exact, I32), (Asm::f32_to_u32_exact, U32)],
@@ -477,7 +477,7 @@ fn program_f32() -> VerifiedProgram {
 /// path instead of trapping. `narrow(x)` returns `x` as `i32`, or `-1` when it does not fit.
 #[test]
 fn a_branch_on_the_flag_replaces_the_trap() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let id = builder
         .declare_function(FunctionSig {
             arg_types: vec![I64],
@@ -498,7 +498,7 @@ fn a_branch_on_the_flag_replaces_the_trap() {
     builder.define_function(id, a).unwrap();
     let checked = builder.build_verified().unwrap();
 
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let id = builder
         .declare_function(FunctionSig {
             arg_types: vec![I64],
@@ -569,7 +569,7 @@ fn checked_conversion_codes_and_disassembly_are_stable() {
 
     let program = program_u64();
     let disassembly =
-        execution_tape::disasm::disassemble_function(program.program(), FuncId(1)).unwrap();
+        execution_tape::disasm::disassemble_function(program.module(), FuncId(1)).unwrap();
     let first = disassembly.instrs().next().unwrap();
     assert!(
         first.to_string().ends_with("u64.to_i64_ovf r2, r3, [r1]"),
@@ -580,7 +580,7 @@ fn checked_conversion_codes_and_disassembly_are_stable() {
 
     let program = program_f32();
     let disassembly =
-        execution_tape::disasm::disassemble_function(program.program(), FuncId(0)).unwrap();
+        execution_tape::disasm::disassemble_function(program.module(), FuncId(0)).unwrap();
     let first = disassembly.instrs().next().unwrap();
     assert!(
         first.to_string().ends_with("f32.to_i32_exact r2, r3, [r1]"),
@@ -604,7 +604,7 @@ fn verifier_requires_a_bool_flag_and_matching_types() {
         a.set_register_types(vec![ValueType::Unit, operand, result, flag]);
         emit(&mut a, Reg(2), Reg(3), Reg(1));
         a.ret(Reg::EFFECT, &[]);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -613,7 +613,7 @@ fn verifier_requires_a_bool_flag_and_matching_types() {
             },
         )
         .unwrap();
-        let error = verify_program(&pb.build(), &VerifyConfig::default()).unwrap_err();
+        let error = verify_module(&pb.build(), &VerifyConfig::default()).unwrap_err();
         assert!(
             matches!(error, VerifyError::RegisterTypeMismatch { .. }),
             "{result:?}/{flag:?}/{operand:?}: {error:?}"

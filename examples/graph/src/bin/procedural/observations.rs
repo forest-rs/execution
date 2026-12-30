@@ -456,7 +456,7 @@ impl Capture {
         )?;
         fs::write(
             directory.join("program.extape"),
-            compiled.program.program().encode(),
+            compiled.program.module().encode(),
         )?;
         fs::write(directory.join("parameters.expr"), SOURCE)?;
         let mut mappings = String::new();

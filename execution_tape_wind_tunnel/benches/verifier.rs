@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use execution_tape::verifier::{VerifyConfig, verify_program};
+use execution_tape::verifier::{VerifyConfig, verify_module};
 use std::hint::black_box;
 
 #[path = "support/programs.rs"]
@@ -19,13 +19,13 @@ use programs::{diamonds, straight_line, tuples};
 
 fn bench_verifier(c: &mut Criterion) {
     let config = VerifyConfig::default();
-    let mut group = c.benchmark_group("verify_program");
+    let mut group = c.benchmark_group("verify_module");
     for instructions in [32, 256, 1024] {
         let p = straight_line(instructions);
         group.bench_with_input(
             BenchmarkId::new("straight_line", instructions),
             &p,
-            |b, p| b.iter(|| verify_program(black_box(p), black_box(&config)).unwrap()),
+            |b, p| b.iter(|| verify_module(black_box(p), black_box(&config)).unwrap()),
         );
     }
     for (count, registers) in [(16, 64), (64, 64), (64, 256)] {
@@ -33,13 +33,13 @@ fn bench_verifier(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("diamonds", format!("{count}x{registers}")),
             &p,
-            |b, p| b.iter(|| verify_program(black_box(p), black_box(&config)).unwrap()),
+            |b, p| b.iter(|| verify_module(black_box(p), black_box(&config)).unwrap()),
         );
     }
     for count in [16, 64, 256] {
         let p = tuples(count);
         group.bench_with_input(BenchmarkId::new("tuples", count), &p, |b, p| {
-            b.iter(|| verify_program(black_box(p), black_box(&config)).unwrap());
+            b.iter(|| verify_module(black_box(p), black_box(&config)).unwrap());
         });
     }
     group.finish();

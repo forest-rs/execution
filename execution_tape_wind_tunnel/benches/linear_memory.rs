@@ -7,12 +7,12 @@
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{HostTypeId, ValueType},
+    module::{HostTypeId, ValueType},
     trace::TraceMask,
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, Vm},
 };
 use std::hint::black_box;
@@ -84,9 +84,9 @@ enum Access {
     Fields,
 }
 
-fn build(access: Access) -> VerifiedProgram {
+fn build(access: Access) -> VerifiedModule {
     use ValueType::{Bool, U32};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let bytes = matches!(access, Access::Bytes);
     let load = b.host_sig_for(
         if bytes { "get8" } else { "get32" },
@@ -197,9 +197,9 @@ fn linear_memory(c: &mut Criterion) {
 
 // One output word combines three disjoint input planes. The host ABI
 // changes between runs, but the pixel operations and loop are identical.
-fn masked_program(fields: bool) -> VerifiedProgram {
+fn masked_program(fields: bool) -> VerifiedModule {
     use ValueType::{Bool, U32};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let load = b.host_sig_for(
         "get32",
         HostSig {

@@ -7,7 +7,7 @@ use execution_tape::{
     codec::DecodedOperand,
     disasm::ConstValue,
     host::ValueRef,
-    program::{Const, ConstEntry},
+    module::{Const, ConstEntry},
     recording::RecordedValue,
     value::{AggHandle, Closure, Decimal, FuncId, Obj, Value},
 };

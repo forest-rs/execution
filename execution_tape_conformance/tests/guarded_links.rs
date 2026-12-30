@@ -6,13 +6,13 @@
 //! the guard while the fallback's request waits.
 
 use execution_tape::{
-    asm::{CallBuildError, FunctionSig, LinkBuildError, ProgramBuilder, Reg},
+    asm::{CallBuildError, FunctionSig, LinkBuildError, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{HostTypeId, LinkGuardEntry, LinkId, Pc, Program, ValueType},
+    module::{HostTypeId, LinkGuardEntry, LinkId, Module, Pc, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome, StoreRecord},
     trace::{TraceMask, TraceSink},
     value::{FuncId, FuncRef, Obj, ObjHandle, UnitId, Value},
-    verifier::{VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{
         GuardKeys, GuardedLink, Limits, LinkGuard, PendingHostCall, RelinkError, RunStatus,
         TurnOptions, TurnOutcome, Vm,
@@ -63,13 +63,13 @@ const AREA: LinkId = LinkId(0);
 /// `area(<circle>) = 1` and `area(<square>) = 2`; `dispatch(obj)` selects one by key;
 /// `miss(link, key, obj)` asks the host to fill the guard, then dispatches; `send(obj)` sends
 /// `area` through guarded link `AREA`, keyed by the receiver's class.
-fn program() -> Arc<VerifiedProgram> {
+fn program() -> Arc<VerifiedModule> {
     let object = ValueType::Obj(SHAPES);
     let unary = FunctionSig {
         arg_types: vec![object],
         ret_types: vec![ValueType::I64],
     };
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     for (expected, area) in [(CIRCLE_AREA, 1), (SQUARE_AREA, 2)] {
         let method = b.declare_function(unary.clone()).unwrap();
         assert_eq!(method, expected, "methods come first");
@@ -352,7 +352,7 @@ fn every_install_starts_unfilled_and_guards_are_per_unit() {
 
 #[test]
 fn relinks_refuse_the_wrong_kind_of_link_keys_or_target() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let unary = FunctionSig {
         arg_types: vec![ValueType::I64],
         ret_types: vec![ValueType::I64],
@@ -403,8 +403,8 @@ fn relinks_refuse_the_wrong_kind_of_link_keys_or_target() {
 
 /// A program with `f(x: i64) -> i64`, a fallback of `fallback` arguments, and one guarded
 /// link from `f` comparing `keys` keys; `call` emits the call site through `emit`.
-fn guarded_program(key_count: u32, fallback: &[ValueType]) -> Program {
-    let mut b = ProgramBuilder::new();
+fn guarded_program(key_count: u32, fallback: &[ValueType]) -> Module {
+    let mut b = ModuleBuilder::new();
     let f = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::I64],
@@ -436,7 +436,7 @@ fn guarded_program(key_count: u32, fallback: &[ValueType]) -> Program {
 #[test]
 fn the_verifier_checks_guards_and_their_fallbacks() {
     use ValueType::{I64, U64};
-    let verify = |program: &Program| verify_program(program, &VerifyConfig::default());
+    let verify = |program: &Module| verify_module(program, &VerifyConfig::default());
     assert!(verify(&guarded_program(1, &[U64, U64, I64])).is_ok());
     assert!(verify(&guarded_program(2, &[U64, U64, U64, I64])).is_ok());
     for keys in [0, 5] {
@@ -457,7 +457,7 @@ fn the_verifier_checks_guards_and_their_fallbacks() {
     }
 
     // `call.link` cannot bypass a guard, and `call.link.guard` needs a guarded link and its keys.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let unary = FunctionSig {
         arg_types: vec![I64],
         ret_types: vec![I64],
@@ -544,9 +544,9 @@ fn the_verifier_checks_guards_and_their_fallbacks() {
 #[test]
 fn guards_survive_encoding_and_disassemble_with_their_keys() {
     let program = program();
-    let bytes = program.program().encode();
-    let decoded = Program::decode(&bytes).unwrap();
-    assert_eq!(decoded.links, program.program().links);
+    let bytes = program.module().encode();
+    let decoded = Module::decode(&bytes).unwrap();
+    assert_eq!(decoded.links, program.module().links);
     assert_eq!(
         decoded.link(AREA).unwrap().guard,
         Some(LinkGuardEntry {
@@ -554,7 +554,7 @@ fn guards_survive_encoding_and_disassemble_with_their_keys() {
             fallback: MISS
         })
     );
-    let send = execution_tape::disasm::disassemble_function(program.program(), SEND).unwrap();
+    let send = execution_tape::disasm::disassemble_function(program.module(), SEND).unwrap();
     let call = send.instrs().nth(1).unwrap().to_string();
     assert!(call.contains("call.link.guard"), "{call}");
     assert!(call.contains("keys=[r2]"), "{call}");
@@ -710,7 +710,7 @@ fn a_guard_changed_while_the_computation_is_saved_replays() {
 #[test]
 fn linked_tail_calls_replace_the_root_on_hits_and_misses() {
     use ValueType::U64;
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let sig = FunctionSig {
         arg_types: vec![U64, U64],
         ret_types: vec![U64, U64],
@@ -744,7 +744,7 @@ fn linked_tail_calls_replace_the_root_on_hits_and_misses() {
     a.tail_call_link_guard(guarded, Reg::EFFECT, &[Reg(1), Reg(2)], &[Reg(2), Reg(1)]);
     b.define_function(dispatch, a).unwrap();
 
-    let program = Program::decode(&b.build().encode()).unwrap();
+    let program = Module::decode(&b.build().encode()).unwrap();
     let disasm = execution_tape::disasm::disassemble_function(&program, dispatch).unwrap();
     let instr = disasm.instrs().next().unwrap().to_string();
     assert!(
@@ -752,7 +752,7 @@ fn linked_tail_calls_replace_the_root_on_hits_and_misses() {
         "{instr}"
     );
     let verified = Arc::new(
-        execution_tape::verifier::verify_program_owned(program, &VerifyConfig::default()).unwrap(),
+        execution_tape::verifier::verify_module_owned(program, &VerifyConfig::default()).unwrap(),
     );
     let mut vm = Vm::new(
         Shapes,
@@ -795,7 +795,7 @@ fn a_guard_compares_every_key() {
         arg_types: vec![object, object],
         ret_types: vec![ValueType::I64],
     };
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let f = b.declare_function(binary.clone()).unwrap();
     let mut a = b.function_asm(f).unwrap();
     let out = a.alloc_register(ValueType::I64);
@@ -887,17 +887,17 @@ fn section(bytes: &[u8], tag: u8) -> Option<core::ops::Range<usize>> {
 
 #[test]
 fn malformed_guard_sections_are_rejected() {
-    let bytes = program().program().encode();
+    let bytes = program().module().encode();
     let payload = section(&bytes, 18).expect("a link guard section");
     // One guard: link 0, one key, fallback MISS.
     assert_eq!(&bytes[payload.clone()], [1, 0, 1, 3]);
     let changed = |offset: usize, byte: u8| {
         let mut bytes = bytes.clone();
         bytes[payload.start + offset] = byte;
-        Program::decode(&bytes)
+        Module::decode(&bytes)
     };
-    let verify = |program: Program| verify_program(&program, &VerifyConfig::default());
-    assert!(Program::decode(&bytes).is_ok());
+    let verify = |program: Module| verify_module(&program, &VerifyConfig::default());
+    assert!(Module::decode(&bytes).is_ok());
     assert!(
         changed(1, 5).is_err(),
         "a guard for a link that does not exist"
@@ -921,7 +921,7 @@ fn malformed_guard_sections_are_rejected() {
     let mut unguarded = bytes[..payload.start - 2].to_vec();
     unguarded.extend_from_slice(&bytes[payload.end..]);
     assert!(matches!(
-        verify(Program::decode(&unguarded).unwrap()).unwrap_err(),
+        verify(Module::decode(&unguarded).unwrap()).unwrap_err(),
         VerifyError::LinkGuardKeys {
             link: AREA,
             expected: 0,

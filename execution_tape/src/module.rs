@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Program container and (draft) binary encoding/decoding.
+//! Module container and (draft) binary encoding/decoding.
 //!
 //! This module focuses on the *portable container format*; it does not validate control-flow or
 //! type semantics. That is the job of a verifier layer (v1 ticket `et-2ef3`; see
@@ -38,7 +38,7 @@ pub struct HostSymbol {
 /// A host-call symbol table entry stored in a compact representation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SymbolEntry {
-    /// UTF-8 symbol bytes (range into [`Program::symbol_data`]).
+    /// UTF-8 symbol bytes (range into [`Module::symbol_data`]).
     pub bytes: ByteRange,
 }
 
@@ -83,7 +83,7 @@ impl SpanId {
     /// [`SpanId::try_from`] for an id that may be zero, such as one read from external input.
     ///
     /// ```
-    /// # use execution_tape::program::SpanId;
+    /// # use execution_tape::module::SpanId;
     /// const ENTRY: SpanId = SpanId::new(17);
     /// assert_eq!(ENTRY.get(), 17);
     /// assert_eq!(SpanId::try_from(17), Ok(ENTRY));
@@ -124,7 +124,7 @@ impl TryFrom<u64> for SpanId {
     }
 }
 
-/// Symbol table identifier (index into [`Program::symbols`]).
+/// Symbol table identifier (index into [`Module::symbols`]).
 ///
 /// This is a non-zero index: symbol index `0` is reserved (and encoded as an empty symbol) and is
 /// never referenced by a [`SymbolId`]. This lets `Option<SymbolId>` use the niche optimization.
@@ -139,26 +139,26 @@ impl SymbolId {
     }
 }
 
-/// Constant pool identifier (index into [`Program::const_pool`]).
+/// Constant pool identifier (index into [`Module::const_pool`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ConstId(pub u32);
 
-/// Host signature identifier (index into [`Program::host_sigs`]).
+/// Host signature identifier (index into [`Module::host_sigs`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HostSigId(pub u32);
 
-/// Call signature identifier (index into [`Program::call_sigs`]).
+/// Call signature identifier (index into [`Module::call_sigs`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CallSigId(pub u32);
 
-/// Exception tag identifier (index into [`Program::tags`]).
+/// Exception tag identifier (index into [`Module::tags`]).
 ///
-/// A tag is a nominal, program-local identity. Two tags with equal payload contracts remain
+/// A tag is a nominal, module-local identity. Two tags with equal payload contracts remain
 /// different exceptions; compare tags by identity, never by their payload signature.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TagId(pub u32);
 
-/// Link identifier (index into [`Program::links`]).
+/// Link identifier (index into [`Module::links`]).
 ///
 /// A link is a call target that each installed unit of the program owns and the embedding can
 /// repoint with [`crate::vm::Vm::relink`]; `call.link` calls whatever the calling unit's link
@@ -239,24 +239,24 @@ impl core::fmt::Display for Reg {
 /// `format!("pc {pc}")` reads `pc 12`.
 ///
 /// ```compile_fail,E0308
-/// # use execution_tape::asm::ProgramBuilder;
+/// # use execution_tape::asm::ModuleBuilder;
 /// # use execution_tape::value::FuncId;
-/// let program = ProgramBuilder::new().build();
+/// let program = ModuleBuilder::new().build();
 /// program.label_name(FuncId(0), 4); // A position is a `Pc`, never a bare integer.
 /// ```
 ///
 /// ```compile_fail,E0308
-/// # use execution_tape::asm::ProgramBuilder;
-/// # use execution_tape::program::Pc;
-/// let program = ProgramBuilder::new().build();
+/// # use execution_tape::asm::ModuleBuilder;
+/// # use execution_tape::module::Pc;
+/// let program = ModuleBuilder::new().build();
 /// program.label_name(0, Pc(4)); // A function is a `FuncId`.
 /// ```
 ///
 /// ```
-/// # use execution_tape::asm::ProgramBuilder;
-/// # use execution_tape::program::Pc;
+/// # use execution_tape::asm::ModuleBuilder;
+/// # use execution_tape::module::Pc;
 /// # use execution_tape::value::FuncId;
-/// let program = ProgramBuilder::new().build();
+/// let program = ModuleBuilder::new().build();
 /// assert_eq!(program.label_name(FuncId(0), Pc(4)), None);
 /// assert_eq!(format!("function #{}, pc {}", FuncId(0), Pc(4)), "function #0, pc 4");
 /// ```
@@ -283,7 +283,7 @@ impl core::fmt::UpperHex for Pc {
     }
 }
 
-/// Implements `Display` as the bare index for program-local ids, so `format!("tag {tag}")`
+/// Implements `Display` as the bare index for module-local ids, so `format!("tag {tag}")`
 /// reads the same as it did for the raw integer.
 macro_rules! display_index {
     ($($id:ty),* $(,)?) => {
@@ -407,7 +407,7 @@ impl CatchClause {
 pub struct RegionEntry {
     /// Enclosing region; it must be an earlier region of the same function.
     pub parent: Option<RegionId>,
-    /// Clause range (into [`Program::catch_clauses`]).
+    /// Clause range (into [`Module::catch_clauses`]).
     pub clauses: ByteRange,
 }
 
@@ -422,7 +422,7 @@ pub struct RegionRun {
     pub region: RegionId,
 }
 
-/// An input protected region used by [`crate::asm::ProgramBuilder`].
+/// An input protected region used by [`crate::asm::ModuleBuilder`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegionDef {
     /// Enclosing region of the same function.
@@ -457,48 +457,48 @@ pub struct Function {
     pub ret_count: u32,
     /// Total virtual registers used by the function.
     pub reg_count: u32,
-    /// Register kind IDs range (into [`Program::register_type_ids`]).
+    /// Register kind IDs range (into [`Module::register_type_ids`]).
     /// Its length must equal `reg_count`.
     pub register_types: ByteRange,
-    /// Raw bytecode stream range (into [`Program::bytecode_data`]).
+    /// Raw bytecode stream range (into [`Module::bytecode_data`]).
     pub bytecode: ByteRange,
-    /// Span mapping table range (into [`Program::spans`]).
+    /// Span mapping table range (into [`Module::spans`]).
     pub spans: ByteRange,
-    /// Argument contracts range (into [`Program::contract_ids`]).
+    /// Argument contracts range (into [`Module::contract_ids`]).
     pub arg_types: ByteRange,
-    /// Result contracts range (into [`Program::contract_ids`]).
+    /// Result contracts range (into [`Module::contract_ids`]).
     pub ret_types: ByteRange,
-    /// Optional argument name ids range (into [`Program::value_name_ids`]).
+    /// Optional argument name ids range (into [`Module::value_name_ids`]).
     ///
     /// Entries are symbol table indices (so `0` means “no name”).
     ///
     /// If this range is empty, no argument names are present for the function.
     pub arg_name_ids: ByteRange,
-    /// Optional return name ids range (into [`Program::value_name_ids`]).
+    /// Optional return name ids range (into [`Module::value_name_ids`]).
     ///
     /// Entries are symbol table indices (so `0` means “no name”).
     ///
     /// If this range is empty, no return names are present for the function.
     pub ret_name_ids: ByteRange,
-    /// Protected regions range (into [`Program::regions`]); empty for unprotected code.
+    /// Protected regions range (into [`Module::regions`]); empty for unprotected code.
     pub regions: ByteRange,
-    /// Region runs range (into [`Program::region_runs`]), sorted by `start_pc`.
+    /// Region runs range (into [`Module::region_runs`]), sorted by `start_pc`.
     pub region_runs: ByteRange,
 }
 
 impl Function {
     /// Borrows this function's protected regions, indexed by [`RegionId`].
-    pub fn regions<'a>(&self, program: &'a Program) -> Result<&'a [RegionEntry], DecodeError> {
+    pub fn regions<'a>(&self, program: &'a Module) -> Result<&'a [RegionEntry], DecodeError> {
         slice_range(&program.regions, self.regions)
     }
 
     /// Borrows this function's region runs, sorted by start offset.
-    pub fn region_runs<'a>(&self, program: &'a Program) -> Result<&'a [RegionRun], DecodeError> {
+    pub fn region_runs<'a>(&self, program: &'a Module) -> Result<&'a [RegionRun], DecodeError> {
         slice_range(&program.region_runs, self.region_runs)
     }
 
     /// Returns one declared register kind without expanding or scanning the ledger.
-    pub fn register_type(&self, program: &Program, reg: Reg) -> Result<ValueType, DecodeError> {
+    pub fn register_type(&self, program: &Module, reg: Reg) -> Result<ValueType, DecodeError> {
         let Reg(reg) = reg;
         if reg >= self.reg_count || self.register_types.len != self.reg_count {
             return Err(DecodeError::OutOfBounds);
@@ -521,7 +521,7 @@ impl Function {
 
     pub(crate) fn register_type_ids<'a>(
         &self,
-        program: &'a Program,
+        program: &'a Module,
     ) -> Result<&'a [u32], DecodeError> {
         let ids = slice_range(&program.register_type_ids, self.register_types)?;
         if ids.len() != self.reg_count as usize {
@@ -530,8 +530,8 @@ impl Function {
         Ok(ids)
     }
 
-    // Only for a Program whose metadata has already been validated and is still borrowed.
-    pub(crate) fn verified_register_types<'a>(&self, program: &'a Program) -> RegisterTypes<'a> {
+    // Only for a Module whose metadata has already been validated and is still borrowed.
+    pub(crate) fn verified_register_types<'a>(&self, program: &'a Module) -> RegisterTypes<'a> {
         RegisterTypes {
             ids: self
                 .register_type_ids(program)
@@ -543,7 +543,7 @@ impl Function {
     /// Borrows this function's declared register kinds, including the effect token at r0.
     pub fn register_types<'a>(
         &self,
-        program: &'a Program,
+        program: &'a Module,
     ) -> Result<RegisterTypes<'a>, DecodeError> {
         let ids = self.register_type_ids(program)?;
         if ids
@@ -560,35 +560,35 @@ impl Function {
 
     /// Returns this function's argument types slice from `program`.
     #[inline]
-    pub fn arg_types<'a>(&self, program: &'a Program) -> Result<ContractKinds<'a>, DecodeError> {
+    pub fn arg_types<'a>(&self, program: &'a Module) -> Result<ContractKinds<'a>, DecodeError> {
         program.function_arg_types(self)
     }
 
     /// Returns this function's return types slice from `program`.
     #[inline]
-    pub fn ret_types<'a>(&self, program: &'a Program) -> Result<ContractKinds<'a>, DecodeError> {
+    pub fn ret_types<'a>(&self, program: &'a Module) -> Result<ContractKinds<'a>, DecodeError> {
         program.function_ret_types(self)
     }
 
     /// Borrows the authoritative argument contracts, excluding the effect token.
-    pub fn arg_contracts<'a>(&self, program: &'a Program) -> Result<&'a [ContractId], DecodeError> {
+    pub fn arg_contracts<'a>(&self, program: &'a Module) -> Result<&'a [ContractId], DecodeError> {
         program.function_contracts(self.arg_types)
     }
 
     /// Borrows the authoritative result contracts.
-    pub fn ret_contracts<'a>(&self, program: &'a Program) -> Result<&'a [ContractId], DecodeError> {
+    pub fn ret_contracts<'a>(&self, program: &'a Module) -> Result<&'a [ContractId], DecodeError> {
         program.function_contracts(self.ret_types)
     }
 
     /// Returns this function's bytecode stream from `program`.
     #[inline]
-    pub fn bytecode<'a>(&self, program: &'a Program) -> Result<&'a [u8], DecodeError> {
+    pub fn bytecode<'a>(&self, program: &'a Module) -> Result<&'a [u8], DecodeError> {
         program.function_bytecode(self)
     }
 
     /// Returns this function's span table entries from `program`.
     #[inline]
-    pub fn spans<'a>(&self, program: &'a Program) -> Result<&'a [SpanEntry], DecodeError> {
+    pub fn spans<'a>(&self, program: &'a Module) -> Result<&'a [SpanEntry], DecodeError> {
         program.function_spans(self)
     }
 }
@@ -656,7 +656,7 @@ fn slice_range<T>(data: &[T], range: ByteRange) -> Result<&[T], DecodeError> {
         .ok_or(DecodeError::OutOfBounds)
 }
 
-/// An input function definition used to construct a [`Program`] with packed arenas.
+/// An input function definition used to construct a [`Module`] with packed arenas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionDef {
     /// Argument types (excluding the implicit effect token).
@@ -683,7 +683,7 @@ pub(crate) struct GuestFunctionDef {
     pub(crate) region_runs: Vec<RegionRun>,
 }
 
-/// An input host signature definition used to construct a [`Program`].
+/// An input host signature definition used to construct a [`Module`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostSigDef {
     /// Host symbol id.
@@ -696,7 +696,7 @@ pub struct HostSigDef {
 
 /// A decoded `execution_tape` program.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Program {
+pub struct Module {
     /// Symbol table (host-call symbols and optional debug metadata names).
     pub symbols: Vec<SymbolEntry>,
     /// Packed UTF-8 symbol data.
@@ -707,9 +707,9 @@ pub struct Program {
     pub const_bytes_data: Vec<u8>,
     /// Packed UTF-8 string arena for constant strings.
     pub const_str_data: String,
-    /// Program-owned call-signature table.
+    /// Module-owned call-signature table.
     pub call_sigs: Vec<CallSigEntry>,
-    /// Program-owned exception tags, indexed by [`TagId`].
+    /// Module-owned exception tags, indexed by [`TagId`].
     pub tags: Vec<TagEntry>,
     /// Tags imported rather than defined, in increasing order.
     ///
@@ -749,10 +749,10 @@ pub struct Program {
     pub bytecode_data: Vec<u8>,
     /// Packed span arena; functions reference slices by [`ByteRange`] interpreted as a span-entry range.
     pub spans: Vec<SpanEntry>,
-    /// Program functions.
+    /// Module functions.
     pub functions: Vec<Function>,
     /// Optional program name.
-    pub program_name: Option<SymbolId>,
+    pub module_name: Option<SymbolId>,
     /// Optional function-name entries.
     ///
     /// Frontends may emit these for debugging, profiling, and diagnostics. These are not required
@@ -798,12 +798,12 @@ pub enum ConstEntry {
     U64(u64),
     /// `f64` literal (IEEE 754 bits are serialized as little-endian).
     F64(u64),
-    /// Packed decimal literal (17 bytes in [`Program::const_bytes_data`]).
-    /// Use [`Program::const_decimal`] to read its value.
+    /// Packed decimal literal (17 bytes in [`Module::const_bytes_data`]).
+    /// Use [`Module::const_decimal`] to read its value.
     Decimal(ByteRange),
-    /// Raw byte string (range into [`Program::const_bytes_data`]).
+    /// Raw byte string (range into [`Module::const_bytes_data`]).
     Bytes(ByteRange),
-    /// UTF-8 string (range into [`Program::const_str_data`]).
+    /// UTF-8 string (range into [`Module::const_str_data`]).
     Str(ByteRange),
 }
 
@@ -909,9 +909,9 @@ pub struct HostSigEntry {
 /// An exact compositional indirect-call signature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallSigEntry {
-    /// Argument contracts range into `Program::contract_ids`.
+    /// Argument contracts range into `Module::contract_ids`.
     pub args: ByteRange,
-    /// Result contracts range into `Program::contract_ids`.
+    /// Result contracts range into `Module::contract_ids`.
     pub rets: ByteRange,
 }
 
@@ -923,10 +923,10 @@ pub struct CallSigEntry {
 pub struct TagEntry {
     /// Tag name; unique within the program and used by diagnostics and tooling.
     pub name: SymbolId,
-    /// Payload contracts range into `Program::contract_ids`, in payload order.
+    /// Payload contracts range into `Module::contract_ids`, in payload order.
     pub payload: ByteRange,
     /// Contracts of the values a handler resumes a suspension with, into
-    /// `Program::contract_ids`.
+    /// `Module::contract_ids`.
     pub results: ByteRange,
 }
 
@@ -979,7 +979,7 @@ pub struct StructTypeDef {
     pub field_types: Vec<ValueType>,
 }
 
-/// An input program type table used to construct a [`Program`].
+/// An input program type table used to construct a [`Module`].
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct TypeTableDef {
     /// Struct definitions. [`TypeId`] is the index into this vector.
@@ -1120,7 +1120,7 @@ impl TypeTable {
     }
 }
 
-impl Program {
+impl Module {
     /// Constructs a program by packing function bytecode and span entries into per-program arenas.
     ///
     /// This keeps the in-memory representation compact (no `Vec<Vec<_>>` or per-function allocations)
@@ -1345,7 +1345,7 @@ impl Program {
             bytecode_data,
             spans,
             functions: packed_functions,
-            program_name: None,
+            module_name: None,
             function_names: Vec::new(),
             labels: Vec::new(),
         }
@@ -1354,7 +1354,7 @@ impl Program {
     /// Returns the program name, if present.
     #[must_use]
     pub fn name(&self) -> Option<&str> {
-        self.program_name.and_then(|id| self.symbol_str(id).ok())
+        self.module_name.and_then(|id| self.symbol_str(id).ok())
     }
 
     /// Returns the function name for `func`, if present.
@@ -1506,13 +1506,13 @@ impl Program {
     /// Returns the function definition for `func`, or `None` for an unknown id.
     ///
     /// The definition holds ranges into this program; [`Function::bytecode`] and
-    /// [`Function::spans`] resolve them. A [`verifier::VerifiedProgram`] offers the same lookup,
-    /// with verified accessors, as [`verifier::VerifiedProgram::function`].
+    /// [`Function::spans`] resolve them. A [`verifier::VerifiedModule`] offers the same lookup,
+    /// with verified accessors, as [`verifier::VerifiedModule::function`].
     ///
     /// ```
-    /// # use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    /// # use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     /// # use execution_tape::value::FuncId;
-    /// let mut builder = ProgramBuilder::new();
+    /// let mut builder = ModuleBuilder::new();
     /// let mut body = Asm::new();
     /// body.ret(Reg::EFFECT, &[]);
     /// let sig = FunctionSig { arg_types: vec![], ret_types: vec![] };
@@ -2020,11 +2020,11 @@ impl Program {
             write_section(&mut w, SectionTag::LinkGuards, payload.as_slice());
         }
 
-        if self.program_name.is_some() || !self.function_names.is_empty() || !self.labels.is_empty()
+        if self.module_name.is_some() || !self.function_names.is_empty() || !self.labels.is_empty()
         {
             let mut payload = Writer::new();
 
-            match self.program_name {
+            match self.module_name {
                 None => payload.write_u8(0),
                 Some(name) => {
                     payload.write_u8(1);
@@ -2139,17 +2139,17 @@ fn write_section(w: &mut Writer, tag: SectionTag, payload: &[u8]) {
 
 #[derive(Clone, Debug, Default)]
 struct NamesDef {
-    program_name: Option<SymbolId>,
+    module_name: Option<SymbolId>,
     function_names: Vec<FunctionNameEntry>,
     labels: Vec<LabelNameEntry>,
 }
 
 fn decode_names(payload: &[u8]) -> Result<NamesDef, DecodeError> {
     let mut r = Reader::new(payload);
-    let has_program_name = r.read_u8()?;
-    let program_name = if has_program_name == 0 {
+    let has_module_name = r.read_u8()?;
+    let module_name = if has_module_name == 0 {
         None
-    } else if has_program_name == 1 {
+    } else if has_module_name == 1 {
         Some(SymbolId(r.read_uleb128_u32_nz()?))
     } else {
         return Err(DecodeError::OutOfBounds);
@@ -2184,7 +2184,7 @@ fn decode_names(payload: &[u8]) -> Result<NamesDef, DecodeError> {
     }
 
     Ok(NamesDef {
-        program_name,
+        module_name,
         function_names,
         labels,
     })
@@ -2213,7 +2213,7 @@ fn decode_symbols(payload: &[u8]) -> Result<(Vec<SymbolEntry>, String), DecodeEr
     Ok((symbols, symbol_data))
 }
 
-fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Program, DecodeError> {
+fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError> {
     let mut symbols: Vec<SymbolEntry> = Vec::new();
     let mut symbol_data: String = String::new();
     let mut const_pool: Vec<ConstEntry> = Vec::new();
@@ -2424,7 +2424,7 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Program, DecodeErro
 
     // Pack value types in builder order — host sigs, then functions, then call
     // sigs (appended after the function loop) — so `decode(p.encode()) == p`
-    // holds for builder-produced programs. See `ProgramBuilder::build`.
+    // holds for builder-produced programs. See `ModuleBuilder::build`.
     let mut value_types: Vec<ValueType> = Vec::new();
     let mut value_name_ids: Vec<Option<SymbolId>> = Vec::new();
     let mut host_sigs: Vec<HostSigEntry> = Vec::with_capacity(host_sig_defs.len());
@@ -2660,7 +2660,7 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Program, DecodeErro
     }
 
     // Validate optional name metadata.
-    if let Some(name) = names.program_name
+    if let Some(name) = names.module_name
         && symbols.get(name.index() as usize).is_none()
     {
         return Err(DecodeError::OutOfBounds);
@@ -2719,7 +2719,7 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Program, DecodeErro
         links.get_mut(index).ok_or(DecodeError::OutOfBounds)?.guard = Some(guard);
     }
 
-    Ok(Program {
+    Ok(Module {
         symbols,
         symbol_data,
         const_pool,
@@ -2742,7 +2742,7 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Program, DecodeErro
         bytecode_data,
         spans,
         functions,
-        program_name: names.program_name,
+        module_name: names.module_name,
         function_names: names.function_names,
         labels: names.labels,
     })
@@ -3647,12 +3647,12 @@ mod tests {
 
     #[test]
     fn function_looks_up_definitions_by_id() {
-        use crate::asm::{Asm, FunctionSig, ProgramBuilder};
+        use crate::asm::{Asm, FunctionSig, ModuleBuilder};
         let sig = || FunctionSig {
             arg_types: vec![],
             ret_types: vec![],
         };
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let mut first = Asm::new();
         first.ret(Reg::EFFECT, &[]);
         let first = builder.push_function_checked(first, sig()).unwrap();
@@ -3671,7 +3671,7 @@ mod tests {
         );
     }
 
-    fn add_call_sig(p: &mut Program, args: &[ValueType], rets: &[ValueType]) -> CallSigId {
+    fn add_call_sig(p: &mut Module, args: &[ValueType], rets: &[ValueType]) -> CallSigId {
         let mut table = ContractTableBuilder::new();
         for (id, contract) in p.contracts.iter() {
             assert_eq!(table.intern(contract).unwrap(), id);
@@ -3716,7 +3716,7 @@ mod tests {
 
     #[test]
     fn decode_preserves_shared_and_reordered_blob_references() {
-        let original = Program::new(
+        let original = Module::new(
             vec![],
             vec![],
             vec![],
@@ -3775,12 +3775,12 @@ mod tests {
             func.spans = original.functions[usize::try_from(spans).unwrap()].spans;
         }
         // Includes shared and empty entries, and retains the unreferenced fourth blobs.
-        assert_eq!(Program::decode(reordered.as_slice()).unwrap(), expected);
+        assert_eq!(Module::decode(reordered.as_slice()).unwrap(), expected);
     }
 
     #[test]
     fn program_roundtrips() {
-        let p = Program::new(
+        let p = Module::new(
             vec![
                 HostSymbol {
                     symbol: "mesh.make_cube".into(),
@@ -3841,14 +3841,14 @@ mod tests {
         );
 
         let bytes = p.encode();
-        let back = Program::decode(&bytes).unwrap();
+        let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
     }
 
     #[test]
     fn program_roundtrips_compositional_guest_contracts() {
-        use crate::asm::{Asm, FunctionAbi, ProgramBuilder, Reg};
-        let mut builder = ProgramBuilder::new();
+        use crate::asm::{Asm, FunctionAbi, ModuleBuilder, Reg};
+        let mut builder = ModuleBuilder::new();
         let integer = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
         let tuple = builder
             .contract(Contract::Tuple(&[Some(integer), None]))
@@ -3867,7 +3867,7 @@ mod tests {
             .unwrap();
         let p = builder.build_checked().unwrap();
         let bytes = p.encode();
-        let decoded = Program::decode(&bytes).unwrap();
+        let decoded = Module::decode(&bytes).unwrap();
         assert_eq!(p, decoded);
         assert_eq!(
             decoded.contracts.get(tuple),
@@ -3877,7 +3877,7 @@ mod tests {
 
     #[test]
     fn program_roundtrips_with_function_input_and_output_names() {
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![
                 HostSymbol {
                     symbol: "mesh.make_cube".into(),
@@ -3914,7 +3914,7 @@ mod tests {
         p.functions[0].ret_name_ids = ByteRange { offset: 1, len: 1 };
 
         let bytes = p.encode();
-        let back = Program::decode(&bytes).unwrap();
+        let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
     }
 
@@ -3950,7 +3950,7 @@ mod tests {
 
     #[test]
     fn program_roundtrips_with_repeated_field_names_across_structs() {
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -3971,13 +3971,13 @@ mod tests {
         );
 
         let bytes = p.encode();
-        let back = Program::decode(&bytes).unwrap();
+        let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
     }
 
     #[test]
     fn call_sigs_section_is_omitted_when_empty() {
-        let p = Program::new(
+        let p = Module::new(
             vec![HostSymbol { symbol: "x".into() }],
             vec![],
             vec![],
@@ -3990,7 +3990,7 @@ mod tests {
 
     #[test]
     fn program_roundtrips_with_call_sigs() {
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![HostSymbol { symbol: "x".into() }],
             vec![],
             vec![],
@@ -4012,13 +4012,13 @@ mod tests {
         let tags = section_tags(&bytes);
         assert!(tags.contains(&(SectionTag::CallSigs as u8)));
 
-        let back = Program::decode(&bytes).unwrap();
+        let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
     }
 
     #[test]
     fn call_sig_hash_is_stable_for_same_signature() {
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![HostSymbol { symbol: "x".into() }],
             vec![],
             vec![],
@@ -4080,8 +4080,8 @@ mod tests {
     }
 
     #[test]
-    fn program_names_roundtrip() {
-        let mut p = Program::new(
+    fn module_names_roundtrip() {
+        let mut p = Module::new(
             vec![
                 HostSymbol {
                     symbol: "my_program".into(),
@@ -4104,7 +4104,7 @@ mod tests {
                 spans: vec![],
             }],
         );
-        p.program_name = Some(SymbolId(NonZeroU32::new(1).unwrap()));
+        p.module_name = Some(SymbolId(NonZeroU32::new(1).unwrap()));
         p.function_names = vec![FunctionNameEntry {
             func: FuncId(0),
             name: SymbolId(NonZeroU32::new(2).unwrap()),
@@ -4116,7 +4116,7 @@ mod tests {
         }];
 
         let bytes = p.encode();
-        let back = Program::decode(&bytes).unwrap();
+        let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
 
         assert_eq!(back.name(), Some("my_program"));
@@ -4126,7 +4126,7 @@ mod tests {
 
     #[test]
     fn unknown_section_is_skipped() {
-        let p = Program::new(
+        let p = Module::new(
             vec![HostSymbol { symbol: "x".into() }],
             vec![],
             vec![],
@@ -4140,13 +4140,13 @@ mod tests {
         bytes.push(3); // uleb128(3)
         bytes.extend_from_slice(&[9, 9, 9]);
 
-        let back = Program::decode(&bytes).unwrap();
+        let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, p);
     }
 
     #[test]
     fn duplicate_section_is_rejected() {
-        let p = Program::new(
+        let p = Module::new(
             vec![HostSymbol { symbol: "x".into() }],
             vec![],
             vec![],
@@ -4158,12 +4158,12 @@ mod tests {
         let dup = bytes[12..].to_vec(); // duplicate first section onwards
         bytes.extend_from_slice(&dup);
 
-        assert_eq!(Program::decode(&bytes), Err(DecodeError::DuplicateSection));
+        assert_eq!(Module::decode(&bytes), Err(DecodeError::DuplicateSection));
     }
 
     #[test]
     fn missing_function_table_is_rejected() {
-        let p = Program::new(
+        let p = Module::new(
             vec![HostSymbol { symbol: "x".into() }],
             vec![],
             vec![],
@@ -4174,7 +4174,7 @@ mod tests {
         let bytes = p.encode();
         let bytes = strip_section(&bytes, SectionTag::FunctionTable as u8);
         assert_eq!(
-            Program::decode(&bytes),
+            Module::decode(&bytes),
             Err(DecodeError::MissingSection {
                 tag: SectionTag::FunctionTable as u8
             })
@@ -4250,7 +4250,7 @@ mod tests {
             write_section(&mut w, SectionTag::HostSigs, p.as_slice());
         }
 
-        assert_eq!(Program::decode(w.as_slice()), Err(DecodeError::OutOfBounds));
+        assert_eq!(Module::decode(w.as_slice()), Err(DecodeError::OutOfBounds));
     }
 
     fn strip_section(bytes: &[u8], tag_to_strip: u8) -> Vec<u8> {

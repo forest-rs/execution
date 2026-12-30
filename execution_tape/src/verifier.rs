@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Program verification for `execution_tape`.
+//! Module verification for `execution_tape`.
 //!
 //! Verification rejects malformed programs before they reach the interpreter. It checks container
 //! bounds and consistency, control flow, initialization, and types, then lowers bytecode to typed
@@ -24,7 +24,7 @@ mod tags;
 pub use blocks::{BlockDeclarationError, BlockEdgeError};
 
 pub use contracts::inspection::{
-    EdgeBinding, FactOrigin, FunctionAnalysis, IncomingEdge, InstructionFacts, ProgramAnalysis,
+    EdgeBinding, FactOrigin, FunctionAnalysis, IncomingEdge, InstructionFacts, ModuleAnalysis,
     RegisterFact, ValueFact,
 };
 pub use inspection::{FunctionStats, InstructionInfo, VerifiedFunction};
@@ -45,11 +45,11 @@ use crate::contract::{Contract, ContractKinds, ContractPosition, ContractViolati
 use crate::format::DecodeError;
 use crate::host::sig_hash_slices;
 use crate::instr_operands;
-use crate::opcode::CodeBytes;
-use crate::program::{
-    CallSigId, ConstEntry, ConstId, ElemTypeId, Function, HostSigId, LinkId, Pc, Program, Reg,
+use crate::module::{
+    CallSigId, ConstEntry, ConstId, ElemTypeId, Function, HostSigId, LinkId, Module, Pc, Reg,
     RegionId, RegisterTypes, SpanEntry, SpanId, SymbolId, TagId, TypeId, ValueType,
 };
+use crate::opcode::CodeBytes;
 use crate::typed::{
     AggReg, BoolReg, BytesReg, ClosureReg, ContReg, DecimalReg, ExecClause, ExecDecoded, ExecFunc,
     ExecInstr, ExecProtection, ExnReg, F32Reg, F64Reg, FieldIndex, FuncReg, GuestTarget, I32Reg,
@@ -68,11 +68,11 @@ use crate::vm::Vm;
 /// (and potentially optimize around) verifier-enforced invariants from [`VerifyConfig`], while
 /// still validating host ABI conformance at runtime.
 ///
-/// Internally, a [`VerifiedProgram`] also carries a decoded instruction stream so the VM does not
+/// Internally, a [`VerifiedModule`] also carries a decoded instruction stream so the VM does not
 /// need to decode bytecode at runtime.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VerifiedProgram {
-    program: Program,
+pub struct VerifiedModule {
+    program: Module,
     verified_functions: Vec<ExecFunc>,
     /// One more than the highest global index the program names, so a computation keeps that
     /// many globals for the unit.
@@ -142,7 +142,7 @@ fn global_count(functions: &[ExecFunc]) -> u32 {
         .unwrap_or(0)
 }
 
-impl VerifiedProgram {
+impl VerifiedModule {
     /// How many globals the program uses: one more than the highest index its
     /// `global.has`, `global.get` and `global.set` name, at most [`MAX_GLOBALS`]. A
     /// computation that stores one of them keeps this many for the unit.
@@ -153,7 +153,7 @@ impl VerifiedProgram {
 
     /// Returns the underlying program.
     #[must_use]
-    pub fn program(&self) -> &Program {
+    pub fn module(&self) -> &Module {
         &self.program
     }
 
@@ -195,7 +195,7 @@ impl VerifiedProgram {
 
     /// Consumes `self` and returns the underlying program.
     #[must_use]
-    pub fn into_program(self) -> Program {
+    pub fn into_module(self) -> Module {
         self.program
     }
 }
@@ -221,7 +221,7 @@ pub enum VerifyError {
     },
     /// A compositional contract contradicts its nominal schema, even if it is unused.
     InvalidContract {
-        /// Program-local contract definition.
+        /// Module-local contract definition.
         contract: crate::contract::ContractId,
         /// Invalid nominal identity, field count or member kind.
         error: crate::contract::ContractDefinitionError,
@@ -642,7 +642,7 @@ pub enum VerifyError {
         /// The function the link names when installed.
         target: FuncId,
     },
-    /// A guarded link compares no keys or more than [`crate::program::MAX_GUARD_KEYS`], or
+    /// A guarded link compares no keys or more than [`crate::module::MAX_GUARD_KEYS`], or
     /// its fallback is not a function of the program.
     LinkGuardInvalid {
         /// The link.
@@ -1088,7 +1088,7 @@ impl VerifyError {
                 f,
                 "guarded link#{link} must compare 1 to {} keys and fall back to a function of \
                  the program",
-                crate::program::MAX_GUARD_KEYS
+                crate::module::MAX_GUARD_KEYS
             ),
             Self::LinkFallbackMismatch { link, fallback } => write!(
                 f,
@@ -1307,7 +1307,7 @@ impl fmt::Display for ExceptionPlace {
 }
 
 /// Rejects `Exn` and `Cont` anywhere a value could reach the embedding or the aggregate heap.
-fn verify_exception_places(program: &Program) -> Result<(), VerifyError> {
+fn verify_exception_places(program: &Module) -> Result<(), VerifyError> {
     verify_guest_only_places(program, ValueType::Exn, |place| {
         VerifyError::ExceptionReference { place }
     })?;
@@ -1318,7 +1318,7 @@ fn verify_exception_places(program: &Program) -> Result<(), VerifyError> {
 
 /// Rejects the guest-only `kind` in host signatures, tag payloads and results, and schemas.
 fn verify_guest_only_places(
-    program: &Program,
+    program: &Module,
     guest_only: ValueType,
     error: impl Fn(ExceptionPlace) -> VerifyError,
 ) -> Result<(), VerifyError> {
@@ -1384,8 +1384,8 @@ impl Default for VerifyConfig {
 
 /// Verifies container, control-flow, initialization, type, and lowering rules for `program`.
 ///
-/// Use [`verify_program_with_lints`] to additionally compute non-fatal diagnostics.
-pub fn verify_program(program: &Program, cfg: &VerifyConfig) -> Result<(), VerifyError> {
+/// Use [`verify_module_with_lints`] to additionally compute non-fatal diagnostics.
+pub fn verify_module(program: &Module, cfg: &VerifyConfig) -> Result<(), VerifyError> {
     metadata::verify(program)?;
     verify_host_sigs(program)?;
     verify_call_sigs(program)?;
@@ -1402,8 +1402,8 @@ pub fn verify_program(program: &Program, cfg: &VerifyConfig) -> Result<(), Verif
 }
 
 /// Verifies `program` and also computes non-fatal lint warnings.
-pub fn verify_program_with_lints(
-    program: &Program,
+pub fn verify_module_with_lints(
+    program: &Module,
     cfg: &VerifyConfig,
 ) -> Result<Vec<VerifyLint>, VerifyError> {
     metadata::verify(program)?;
@@ -1423,47 +1423,47 @@ pub fn verify_program_with_lints(
     Ok(lints)
 }
 
-/// Verifies `program` and returns a [`VerifiedProgram`] wrapper on success.
+/// Verifies `program` and returns a [`VerifiedModule`] wrapper on success.
 ///
-/// A rejected program is returned unchanged with the error, in a [`RejectedProgram`] that renders
+/// A rejected program is returned unchanged with the error, in a [`RejectedModule`] that renders
 /// the error with the program's own names and locations.
 #[expect(
     clippy::result_large_err,
-    reason = "the verified program holds the same program, so boxing the error would not shrink the result"
+    reason = "the verified module holds the same program, so boxing the error would not shrink the result"
 )]
-pub fn verify_program_owned(
-    program: Program,
+pub fn verify_module_owned(
+    program: Module,
     cfg: &VerifyConfig,
-) -> Result<VerifiedProgram, RejectedProgram> {
+) -> Result<VerifiedModule, RejectedModule> {
     verify_owned(program, cfg, false).map(|(verified, _)| verified)
 }
 
-/// Verifies `program`, returning the [`VerifiedProgram`] plus non-fatal lint warnings.
+/// Verifies `program`, returning the [`VerifiedModule`] plus non-fatal lint warnings.
 ///
-/// A rejected program is returned with the error, as [`verify_program_owned`] does.
+/// A rejected program is returned with the error, as [`verify_module_owned`] does.
 #[expect(
     clippy::result_large_err,
-    reason = "the verified program holds the same program, so boxing the error would not shrink the result"
+    reason = "the verified module holds the same program, so boxing the error would not shrink the result"
 )]
-pub fn verify_program_owned_with_lints(
-    program: Program,
+pub fn verify_module_owned_with_lints(
+    program: Module,
     cfg: &VerifyConfig,
-) -> Result<(VerifiedProgram, Vec<VerifyLint>), RejectedProgram> {
+) -> Result<(VerifiedModule, Vec<VerifyLint>), RejectedModule> {
     verify_owned(program, cfg, true)
 }
 
 #[expect(
     clippy::result_large_err,
-    reason = "the verified program holds the same program, so boxing the error would not shrink the result"
+    reason = "the verified module holds the same program, so boxing the error would not shrink the result"
 )]
 fn verify_owned(
-    program: Program,
+    program: Module,
     cfg: &VerifyConfig,
     collect_lints: bool,
-) -> Result<(VerifiedProgram, Vec<VerifyLint>), RejectedProgram> {
+) -> Result<(VerifiedModule, Vec<VerifyLint>), RejectedModule> {
     match verify_functions(&program, cfg, collect_lints) {
         Ok((verified_functions, init_tables, lints)) => Ok((
-            VerifiedProgram {
+            VerifiedModule {
                 global_count: global_count(&verified_functions),
                 program,
                 verified_functions,
@@ -1471,7 +1471,7 @@ fn verify_owned(
             },
             lints,
         )),
-        Err(error) => Err(RejectedProgram { error, program }),
+        Err(error) => Err(RejectedModule { error, program }),
     }
 }
 
@@ -1479,7 +1479,7 @@ type VerifiedFunctions = (Vec<ExecFunc>, Vec<InitTable>, Vec<VerifyLint>);
 
 /// Verifies `program` for execution, returning each function's prepared form and the lints.
 fn verify_functions(
-    program: &Program,
+    program: &Module,
     cfg: &VerifyConfig,
     collect_lints: bool,
 ) -> Result<VerifiedFunctions, VerifyError> {
@@ -1507,41 +1507,41 @@ fn verify_functions(
 
 /// A program the verifier rejected, returned with the error.
 ///
-/// [`verify_program_owned`] consumes its program; this hands it back, so the error can be
+/// [`verify_module_owned`] consumes its program; this hands it back, so the error can be
 /// rendered with the program's names and locations without decoding it again, and the program
 /// can be inspected or repaired. `Display` renders [`VerifyError::display_in`] the program;
 /// `Debug` shows the error alone.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct RejectedProgram {
+pub struct RejectedModule {
     /// Why the program was rejected.
     pub error: VerifyError,
     /// The rejected program, unchanged.
-    pub program: Program,
+    pub program: Module,
 }
 
-impl fmt::Debug for RejectedProgram {
+impl fmt::Debug for RejectedModule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RejectedProgram")
+        f.debug_struct("RejectedModule")
             .field("error", &self.error)
             .finish_non_exhaustive()
     }
 }
 
-impl fmt::Display for RejectedProgram {
+impl fmt::Display for RejectedModule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.error.display_in(&self.program).fmt(f)
     }
 }
 
-impl core::error::Error for RejectedProgram {
+impl core::error::Error for RejectedModule {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         Some(&self.error)
     }
 }
 
-impl From<RejectedProgram> for VerifyError {
-    fn from(rejected: RejectedProgram) -> Self {
+impl From<RejectedModule> for VerifyError {
+    fn from(rejected: RejectedModule) -> Self {
         rejected.error
     }
 }
@@ -1549,7 +1549,7 @@ impl From<RejectedProgram> for VerifyError {
 /// Checks that every call signature and function signature resolves.
 ///
 /// Installation interns these signatures per VM; see [`crate::vm::Vm::install`].
-fn verify_signature_ranges(program: &Program) -> Result<(), VerifyError> {
+fn verify_signature_ranges(program: &Module) -> Result<(), VerifyError> {
     for (i, entry) in program.call_sigs.iter().enumerate() {
         let error = |_| VerifyError::CallSigMalformed {
             call_sig: CallSigId(u32::try_from(i).expect("verified function/signature count")),
@@ -1576,7 +1576,7 @@ struct ExecFuncContainer {
     lints: Vec<VerifyLint>,
 }
 
-fn verify_function_value_names(program: &Program) -> Result<(), VerifyError> {
+fn verify_function_value_names(program: &Module) -> Result<(), VerifyError> {
     for (func_id, func) in program.functions.iter().enumerate() {
         let func_id = FuncId(u32::try_from(func_id).unwrap_or(u32::MAX));
 
@@ -1638,7 +1638,7 @@ fn verify_function_value_names(program: &Program) -> Result<(), VerifyError> {
     Ok(())
 }
 
-fn verify_host_sigs(program: &Program) -> Result<(), VerifyError> {
+fn verify_host_sigs(program: &Module) -> Result<(), VerifyError> {
     for (i, hs) in program.host_sigs.iter().enumerate() {
         let host_sig = u32::try_from(i).unwrap_or(u32::MAX);
         if (hs.symbol.index() as usize) >= program.symbols.len() {
@@ -1665,7 +1665,7 @@ fn verify_host_sigs(program: &Program) -> Result<(), VerifyError> {
     Ok(())
 }
 
-fn verify_call_sigs(program: &Program) -> Result<(), VerifyError> {
+fn verify_call_sigs(program: &Module) -> Result<(), VerifyError> {
     for (i, cs) in program.call_sigs.iter().enumerate() {
         let call_sig = u32::try_from(i).unwrap_or(u32::MAX);
         let _ = program
@@ -1683,7 +1683,7 @@ fn verify_call_sigs(program: &Program) -> Result<(), VerifyError> {
 }
 
 fn verify_function_container(
-    program: &Program,
+    program: &Module,
     func_id: FuncId,
     func: &Function,
     cfg: &VerifyConfig,
@@ -1791,7 +1791,7 @@ fn verify_function_container(
 }
 
 fn verify_id_operands_in_bounds(
-    program: &Program,
+    program: &Module,
     func: FuncId,
     decoded: &[DecodedInstr],
 ) -> Result<(), VerifyError> {
@@ -1954,7 +1954,7 @@ fn build_span_by_instr_ix(
 }
 
 fn verify_function_bytecode(
-    program: &Program,
+    program: &Module,
     func_id: FuncId,
     func: &Function,
     bytecode: &[u8],
@@ -4289,7 +4289,7 @@ fn verify_function_bytecode(
 
 /// Translates validated regions into execution indexes and mapped parameter registers.
 fn prepare_protection(
-    program: &Program,
+    program: &Module,
     func: &Function,
     decoded: &[DecodedInstr],
     source_to_exec: &[u32],
@@ -4438,7 +4438,7 @@ fn lint_function_bytecode(
 }
 
 fn validate_instr_reads_writes(
-    program: &Program,
+    program: &Module,
     func_id: FuncId,
     pc: u32,
     instr: &Instr,
@@ -4787,7 +4787,7 @@ fn check_object(
 }
 
 fn validate_instr_types(
-    program: &Program,
+    program: &Module,
     func_id: FuncId,
     pc: u32,
     instr: &Instr,
@@ -5874,19 +5874,19 @@ fn compute_block_writes(
 mod tests {
     use super::*;
     use crate::asm::{Asm, Reg};
-    use crate::asm::{BuildError, FunctionSig, ProgramBuilder};
-    use crate::opcode::Opcode;
-    use crate::program::{
-        ByteRange, CallSigEntry, Const, FunctionDef, HostSymbol, Program, SpanId, StructTypeDef,
+    use crate::asm::{BuildError, FunctionSig, ModuleBuilder};
+    use crate::module::{
+        ByteRange, CallSigEntry, Const, FunctionDef, HostSymbol, Module, SpanId, StructTypeDef,
         TypeTableDef, ValueType,
     };
+    use crate::opcode::Opcode;
     use crate::value::FuncId;
     use alloc::string::ToString;
     use alloc::vec;
 
     /// A builder for `mistyped(finish: u32)`, which adds `finish` as an `f32`.
-    fn mistyped() -> ProgramBuilder {
-        let mut pb = ProgramBuilder::new();
+    fn mistyped() -> ModuleBuilder {
+        let mut pb = ModuleBuilder::new();
         let entry = pb
             .declare_function(FunctionSig {
                 arg_types: vec![ValueType::U32],
@@ -5908,7 +5908,7 @@ mod tests {
         let program = mistyped().build();
         let rendered = "function #0 \"mistyped\", pc 0 (f32.add r2, [r1, r1]): \
                         r1 declared U32, required F32 (r1 is input \"finish\")";
-        let rejected = verify_program_owned(program.clone(), &VerifyConfig::default()).unwrap_err();
+        let rejected = verify_module_owned(program.clone(), &VerifyConfig::default()).unwrap_err();
         assert_eq!(rejected.program, program);
         assert!(matches!(
             rejected.error,
@@ -5917,9 +5917,9 @@ mod tests {
         assert_eq!(rejected.to_string(), rendered);
         assert_eq!(
             alloc::format!("{rejected:?}"),
-            alloc::format!("RejectedProgram {{ error: {:?}, .. }}", rejected.error)
+            alloc::format!("RejectedModule {{ error: {:?}, .. }}", rejected.error)
         );
-        let with_lints = verify_program_owned_with_lints(program, &VerifyConfig::default());
+        let with_lints = verify_module_owned_with_lints(program, &VerifyConfig::default());
         assert_eq!(with_lints.unwrap_err(), rejected);
         assert_eq!(VerifyError::from(rejected.clone()), rejected.error);
 
@@ -5939,7 +5939,7 @@ mod tests {
     }
 
     fn tuple_contract(
-        pb: &mut ProgramBuilder,
+        pb: &mut ModuleBuilder,
         kinds: &[Option<ValueType>],
     ) -> crate::contract::ContractId {
         let members: Vec<_> = kinds
@@ -5953,7 +5953,7 @@ mod tests {
         SpanId::new(v)
     }
 
-    fn add_call_sig(p: &mut Program, args: &[ValueType], rets: &[ValueType]) -> u32 {
+    fn add_call_sig(p: &mut Module, args: &[ValueType], rets: &[ValueType]) -> u32 {
         let mut table = crate::contract::ContractTableBuilder::new();
         for (id, contract) in p.contracts.iter() {
             assert_eq!(table.intern(contract).unwrap(), id);
@@ -5987,7 +5987,7 @@ mod tests {
 
     #[test]
     fn verifier_accepts_minimal_program() {
-        let p = Program::new(
+        let p = Module::new(
             vec![HostSymbol { symbol: "x".into() }],
             vec![],
             vec![],
@@ -6004,7 +6004,7 @@ mod tests {
                 }],
             }],
         );
-        verify_program(&p, &VerifyConfig::default()).unwrap();
+        verify_module(&p, &VerifyConfig::default()).unwrap();
     }
 
     #[test]
@@ -6026,7 +6026,7 @@ mod tests {
             asm.select(Reg(3), Reg(1), Reg(4), Reg(4));
             asm.tuple_get(Reg(5), Reg(3), 0);
             asm.ret(Reg::EFFECT, &[Reg(5)]);
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             builder
                 .push_function_checked(
                     asm,
@@ -6036,7 +6036,7 @@ mod tests {
                     },
                 )
                 .unwrap();
-            let result = verify_program_owned(builder.build(), &VerifyConfig::default())
+            let result = verify_module_owned(builder.build(), &VerifyConfig::default())
                 .map_err(|rejected| rejected.error);
             if ret_type == ValueType::Bool {
                 result.unwrap();
@@ -6085,7 +6085,7 @@ mod tests {
             asm.i64_add(Reg(3), Reg(2), Reg(2));
             asm.ret(Reg::EFFECT, &[Reg(3)]);
 
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             builder
                 .push_function_checked(
                     asm,
@@ -6095,7 +6095,7 @@ mod tests {
                     },
                 )
                 .unwrap();
-            let result = verify_program_owned(builder.build(), &VerifyConfig::default())
+            let result = verify_module_owned(builder.build(), &VerifyConfig::default())
                 .map_err(|rejected| rejected.error);
             match right_type {
                 Some(ValueType::I64) => {
@@ -6120,7 +6120,7 @@ mod tests {
 
     #[test]
     fn verifier_accepts_closure_in_function_signature() {
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6133,7 +6133,7 @@ mod tests {
                 spans: vec![],
             }],
         );
-        verify_program(&p, &VerifyConfig::default()).unwrap();
+        verify_module(&p, &VerifyConfig::default()).unwrap();
     }
 
     #[test]
@@ -6150,7 +6150,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6169,7 +6169,7 @@ mod tests {
             }],
         );
 
-        let verified = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let verified = verify_module_owned(p, &VerifyConfig::default()).unwrap();
         let f0 = verified.verified(FuncId(0)).unwrap();
         match &f0.instrs[0].instr {
             ExecInstr::ClosureNew { dst, func, env } => {
@@ -6195,7 +6195,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6214,7 +6214,7 @@ mod tests {
             }],
         );
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(
             err,
             VerifyError::RegisterTypeMismatch {
@@ -6241,7 +6241,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6260,7 +6260,7 @@ mod tests {
             }],
         );
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(
             err,
             VerifyError::RegisterTypeMismatch {
@@ -6287,7 +6287,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6306,7 +6306,7 @@ mod tests {
             }],
         );
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(
             err,
             VerifyError::RegisterTypeMismatch {
@@ -6342,7 +6342,7 @@ mod tests {
         }])
         .unwrap();
 
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6374,7 +6374,7 @@ mod tests {
             0
         );
 
-        let verified = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let verified = verify_module_owned(p, &VerifyConfig::default()).unwrap();
         let f0 = verified.verified(FuncId(0)).unwrap();
         match &f0.instrs[0].instr {
             ExecInstr::Call {
@@ -6405,7 +6405,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6428,7 +6428,7 @@ mod tests {
             0
         );
 
-        let verified = verify_program_owned(p, &VerifyConfig::default()).unwrap();
+        let verified = verify_module_owned(p, &VerifyConfig::default()).unwrap();
         let f0 = verified.verified(FuncId(0)).unwrap();
         match &f0.instrs[0].instr {
             ExecInstr::Call {
@@ -6459,7 +6459,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6473,7 +6473,7 @@ mod tests {
             }],
         );
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::CallSigOutOfBounds {
                 func: FuncId(0),
                 pc: Pc(0),
@@ -6499,7 +6499,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6514,7 +6514,7 @@ mod tests {
         );
         assert_eq!(add_call_sig(&mut p, &[ValueType::I64], &[]), 0);
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::CallArityMismatch {
                 func: FuncId(0),
                 pc: Pc(0)
@@ -6539,7 +6539,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let mut p = Program::new(
+        let mut p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6554,7 +6554,7 @@ mod tests {
         );
         assert_eq!(add_call_sig(&mut p, &[ValueType::I64], &[]), 0);
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(
             err,
             VerifyError::RegisterTypeMismatch {
@@ -6569,7 +6569,7 @@ mod tests {
 
     #[test]
     fn verifier_rejects_duplicate_function_output_names() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::I64]);
@@ -6599,7 +6599,7 @@ mod tests {
 
     #[test]
     fn verifier_rejects_duplicate_function_input_names() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::I64]);
@@ -6627,7 +6627,7 @@ mod tests {
 
     #[test]
     fn verifier_rejects_missing_terminator() {
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6642,7 +6642,7 @@ mod tests {
             }],
         );
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::MissingTerminator {
                 func: FuncId(0),
                 pc: Pc(0)
@@ -6669,7 +6669,7 @@ mod tests {
         a.place(l2).unwrap();
         a.ret(Reg::EFFECT, &[]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -6681,7 +6681,7 @@ mod tests {
         let p = pb.build();
 
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::MissingTerminator {
                 func: FuncId(0),
                 pc: pc_l1_last
@@ -6723,7 +6723,7 @@ mod tests {
         a.place(l_ret).unwrap();
         a.ret(Reg::EFFECT, &[]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -6734,7 +6734,7 @@ mod tests {
         .unwrap();
         let p = pb.build();
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::MissingTerminator {
                 func: FuncId(0),
                 pc: pc_bad_last
@@ -6744,7 +6744,7 @@ mod tests {
 
     #[test]
     fn verifier_rejects_span_pc_past_end() {
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![Const::Unit],
             vec![],
@@ -6761,7 +6761,7 @@ mod tests {
             }],
         );
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::BadSpanDeltas { func: FuncId(0) })
         );
     }
@@ -6771,7 +6771,7 @@ mod tests {
         let cfg = VerifyConfig {
             max_regs_per_function: 8,
         };
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6795,7 +6795,7 @@ mod tests {
             }],
         );
         assert_eq!(
-            verify_program(&p, &cfg),
+            verify_module(&p, &cfg),
             Err(VerifyError::RegCountTooLarge {
                 func: FuncId(0),
                 reg_count: 9
@@ -6812,7 +6812,7 @@ mod tests {
         a.place(l0).unwrap();
         a.br(Reg(1), l0, l0);
         let bytecode = a.finish().unwrap();
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6826,7 +6826,7 @@ mod tests {
             }],
         );
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::UninitializedRead {
                 func: FuncId(0),
                 pc: Pc(0),
@@ -6846,7 +6846,7 @@ mod tests {
         // We build the bytes manually here to keep the test focused on boundary rejection.
         let mut bytecode = a.finish().unwrap();
         bytecode.extend_from_slice(&[0x41, 0x01]);
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6860,7 +6860,7 @@ mod tests {
             }],
         );
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::InvalidJumpTarget {
                 func: FuncId(0),
                 pc: Pc(2),
@@ -6879,7 +6879,7 @@ mod tests {
         let mut bytecode = a.finish().unwrap();
         bytecode.extend_from_slice(&[0x41, 0xFF, 0x01]); // jmp 255 (uleb128)
 
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![],
             vec![],
@@ -6894,7 +6894,7 @@ mod tests {
         );
 
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::InvalidJumpTarget {
                 func: FuncId(0),
                 pc: Pc(2),
@@ -6907,7 +6907,7 @@ mod tests {
     #[test]
     fn verifier_rejects_call_with_nonzero_effect_reg() {
         // Enforce the v1 convention: effect token must be `r0`.
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             {
                 let mut callee = Asm::new();
@@ -6940,7 +6940,7 @@ mod tests {
         let p = pb.build();
 
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::EffectInNotR0 {
                 func: FuncId(1),
                 pc: Pc(0),
@@ -6972,7 +6972,7 @@ mod tests {
             bytecode: vec![],
             spans: vec![],
         };
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![Const::Unit],
             vec![],
@@ -6980,7 +6980,7 @@ mod tests {
             vec![caller, callee],
         );
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::CallArityMismatch {
                 func: FuncId(0),
                 pc: Pc(0)
@@ -7010,7 +7010,7 @@ mod tests {
             bytecode: vec![],
             spans: vec![],
         };
-        let p = Program::new(
+        let p = Module::new(
             vec![],
             vec![Const::Unit],
             vec![],
@@ -7018,7 +7018,7 @@ mod tests {
             vec![caller, callee0],
         );
         assert_eq!(
-            verify_program(&p, &VerifyConfig::default()),
+            verify_module(&p, &VerifyConfig::default()),
             Err(VerifyError::FuncIdOutOfBounds {
                 func: FuncId(0),
                 pc: Pc(0),
@@ -7041,7 +7041,7 @@ mod tests {
         a.i64_add(Reg(3), Reg(1), Reg(2));
         a.ret(Reg::EFFECT, &[Reg(3)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -7052,7 +7052,7 @@ mod tests {
         .unwrap();
         let p = pb.build();
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         match err {
             VerifyError::RegisterTypeMismatch {
                 required: expected,
@@ -7068,7 +7068,7 @@ mod tests {
 
     #[test]
     fn verifier_rejects_array_new_wrong_elem_type() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let elem = pb.array_elem(ValueType::U64);
 
         let mut a = Asm::new();
@@ -7087,7 +7087,7 @@ mod tests {
         .unwrap();
         let p = pb.build();
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         match err {
             VerifyError::RegisterTypeMismatch {
                 required: expected,
@@ -7103,7 +7103,7 @@ mod tests {
 
     #[test]
     fn verifier_rejects_struct_new_wrong_arity() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let st = pb.struct_type(StructTypeDef {
             field_names: vec!["a".into(), "b".into()],
             field_types: vec![ValueType::I64, ValueType::I64],
@@ -7125,7 +7125,7 @@ mod tests {
         .unwrap();
         let p = pb.build();
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(err, VerifyError::StructArityMismatch { .. }));
     }
 
@@ -7148,7 +7148,7 @@ mod tests {
         a.i64_add(Reg(5), Reg(4), Reg(2));
         a.ret(Reg::EFFECT, &[Reg(5)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -7162,7 +7162,7 @@ mod tests {
 
     #[test]
     fn verifier_types_tuple_get_from_argument_contract() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let tuple = tuple_contract(&mut pb, &[Some(ValueType::I64)]);
         let mut a = Asm::new();
         a.set_register_types(vec![
@@ -7203,7 +7203,7 @@ mod tests {
             (Some(vec![None]), vec![Some(ValueType::I64)], true),
             (None, vec![Some(ValueType::I64)], true),
         ] {
-            let mut pb = ProgramBuilder::new();
+            let mut pb = ModuleBuilder::new();
             let required = tuple_contract(&mut pb, &expected);
             let mut callee = Asm::new();
             callee.set_register_types(vec![ValueType::Unit, ValueType::Agg]);
@@ -7235,7 +7235,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let result = verify_program_owned(pb.build(), &VerifyConfig::default())
+            let result = verify_module_owned(pb.build(), &VerifyConfig::default())
                 .map_err(|rejected| rejected.error);
             if accepted {
                 result.unwrap();
@@ -7257,7 +7257,7 @@ mod tests {
 
     #[test]
     fn verifier_rejects_contract_kind_disagreeing_with_argument_ledger() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let tuple = tuple_contract(&mut pb, &[]);
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
@@ -7298,7 +7298,7 @@ mod tests {
         a.tuple_get(Reg(3), Reg(2), 9);
         a.ret(Reg::EFFECT, &[Reg(3)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -7309,13 +7309,13 @@ mod tests {
         .unwrap();
         let p = pb.build();
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(err, VerifyError::TupleIndexOutOfBounds { .. }));
     }
 
     #[test]
     fn verifier_types_struct_get_field() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let st = pb.struct_type(StructTypeDef {
             field_names: vec!["cond".into(), "x".into()],
             field_types: vec![ValueType::Bool, ValueType::I64],
@@ -7356,7 +7356,7 @@ mod tests {
 
     #[test]
     fn verifier_rejects_struct_get_oob_field() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let st = pb.struct_type(StructTypeDef {
             field_names: vec!["x".into()],
             field_types: vec![ValueType::I64],
@@ -7384,7 +7384,7 @@ mod tests {
         .unwrap();
         let p = pb.build();
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(
             err,
             VerifyError::StructFieldIndexOutOfBounds { .. }
@@ -7405,7 +7405,7 @@ mod tests {
         a.struct_get(Reg(3), Reg(2), 0);
         a.ret(Reg::EFFECT, &[Reg(3)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -7416,7 +7416,7 @@ mod tests {
         .unwrap();
         let p = pb.build();
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(err, VerifyError::AggKindMismatch { .. }));
     }
 
@@ -7440,7 +7440,7 @@ mod tests {
             asm.const_i64(Reg(2), 7);
             asm.i64_add(Reg(3), Reg(1), Reg(2));
             asm.ret(Reg::EFFECT, &[Reg(3)]);
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             builder
                 .push_function_checked(
                     asm,
@@ -7452,24 +7452,24 @@ mod tests {
                 .unwrap();
             let program = builder.build();
             let cfg = VerifyConfig::default();
-            let expected = verify_program(&program, &cfg).unwrap_err();
+            let expected = verify_module(&program, &cfg).unwrap_err();
             if initialized {
                 assert!(matches!(expected, VerifyError::RegisterTypeMismatch { .. }));
             } else {
                 assert!(matches!(expected, VerifyError::UninitializedRead { .. }));
             }
             assert_eq!(
-                verify_program_with_lints(&program, &cfg).unwrap_err(),
+                verify_module_with_lints(&program, &cfg).unwrap_err(),
                 expected
             );
             assert_eq!(
-                verify_program_owned(program.clone(), &cfg)
+                verify_module_owned(program.clone(), &cfg)
                     .unwrap_err()
                     .error,
                 expected
             );
             assert_eq!(
-                verify_program_owned_with_lints(program, &cfg)
+                verify_module_owned_with_lints(program, &cfg)
                     .unwrap_err()
                     .error,
                 expected
@@ -7479,7 +7479,7 @@ mod tests {
 
     #[test]
     fn verifier_lints_unreachable_dead_store_redundant_mov_and_unused_call_ret() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         // f0: returns i64
         pb.push_function_checked(
@@ -7535,10 +7535,10 @@ mod tests {
 
         let p = pb.build();
         let cfg = VerifyConfig::default();
-        verify_program(&p, &cfg).unwrap();
-        let lints = verify_program_with_lints(&p, &cfg).unwrap();
-        let verified = verify_program_owned(p.clone(), &cfg).unwrap();
-        let (verified_with_lints, owned_lints) = verify_program_owned_with_lints(p, &cfg).unwrap();
+        verify_module(&p, &cfg).unwrap();
+        let lints = verify_module_with_lints(&p, &cfg).unwrap();
+        let verified = verify_module_owned(p.clone(), &cfg).unwrap();
+        let (verified_with_lints, owned_lints) = verify_module_owned_with_lints(p, &cfg).unwrap();
         assert_eq!(verified, verified_with_lints);
         assert_eq!(lints, owned_lints);
 

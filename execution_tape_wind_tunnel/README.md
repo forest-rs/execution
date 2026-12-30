@@ -165,7 +165,7 @@ cargo bench -p execution_tape_wind_tunnel --bench math_intrinsics
 The `callables` suite includes `retained_callable` cases that separate capturing an environment,
 cloning its retained owner, and importing/executing it in another VM. The fixture returns a scalar
 and captures a tuple of 0, 8 or 1,024 sixteen-byte strings. Each completed invocation discards its
-unused imported captures, so the timed loop does not grow retained storage. Program preparation
+unused imported captures, so the timed loop does not grow retained storage. Module preparation
 and source-heap construction are outside timing; capture/import timings include destruction.
 Cloning shares the immutable snapshot instead of recopying its payloads.
 

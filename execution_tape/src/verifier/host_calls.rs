@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Host call sites of a verified program, with the arguments known before it runs.
+//! Host call sites of a verified module, with the arguments known before it runs.
 //!
 //! A forward must-analysis over the same CFG and dataflow solver as the other verifier facts:
 //! a register holds a known constant at a call only when every path from the function entry
@@ -13,14 +13,14 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
 
-use super::{VerifiedProgram, blocks};
+use super::{VerifiedModule, blocks};
 use crate::analysis::cfg::{self, BasicBlock};
 use crate::analysis::dataflow;
 use crate::analysis::protection::Protection;
 use crate::bytecode::{DecodedInstr, Instr, decode_instructions};
 use crate::host::ValueRef;
 use crate::host_binding::HostImport;
-use crate::program::{ConstEntry, ConstId, HostSigId, Pc, Program, SpanId};
+use crate::module::{ConstEntry, ConstId, HostSigId, Module, Pc, SpanId};
 use crate::value::{Decimal, FuncId};
 
 /// A constant a register is known to hold. Strings and bytes stay in the program's pool.
@@ -39,7 +39,7 @@ enum Known {
 }
 
 impl Known {
-    fn of(program: &Program, instr: &Instr) -> Option<Self> {
+    fn of(program: &Module, instr: &Instr) -> Option<Self> {
         Some(match *instr {
             Instr::ConstUnit { .. } => Self::Unit,
             Instr::ConstBool { imm, .. } => Self::Bool(imm),
@@ -64,7 +64,7 @@ impl Known {
         })
     }
 
-    fn value<'a>(&'a self, program: &'a Program) -> ValueRef<'a> {
+    fn value<'a>(&'a self, program: &'a Module) -> ValueRef<'a> {
         match self {
             Self::Unit => ValueRef::Unit,
             Self::Bool(v) => ValueRef::Bool(*v),
@@ -117,7 +117,7 @@ impl Constants {
         }
     }
 
-    fn transfer(&mut self, program: &Program, instr: &Instr) {
+    fn transfer(&mut self, program: &Module, instr: &Instr) {
         match instr {
             // Parameters are bound on incoming edges.
             Instr::Block { .. } => {}
@@ -140,9 +140,9 @@ struct Site {
     args: Range<usize>,
 }
 
-/// Every reachable host call of a [`VerifiedProgram`], with the arguments known before it runs.
+/// Every reachable host call of a [`VerifiedModule`], with the arguments known before it runs.
 ///
-/// Returned by [`VerifiedProgram::host_call_sites`]. An argument is known only when every path
+/// Returned by [`VerifiedModule::host_call_sites`]. An argument is known only when every path
 /// from the function entry to the call loads the same constant into its register, so a link
 /// check can trust it: no fact is a guess. Sites are in function order, then bytecode order.
 /// Calls in unreachable code are omitted, since they can never run.
@@ -152,11 +152,11 @@ struct Site {
 /// A schema check that rejects an unknown setting name before anything runs:
 ///
 /// ```
-/// use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+/// use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 /// use execution_tape::host::{HostSig, ValueRef};
-/// use execution_tape::program::ValueType;
+/// use execution_tape::module::ValueType;
 ///
-/// let mut pb = ProgramBuilder::new();
+/// let mut pb = ModuleBuilder::new();
 /// let set = pb.host_sig_for(
 ///     "settings.set",
 ///     HostSig { args: vec![ValueType::Str, ValueType::F32], rets: vec![] },
@@ -189,7 +189,7 @@ struct Site {
 /// [`HostFunctions::bind_checked`](crate::host_binding::HostFunctions::bind_checked) runs the
 /// same kind of check as part of binding and reports each rejection with its location.
 pub struct HostCallSites<'a> {
-    program: &'a Program,
+    program: &'a Module,
     sites: Vec<Site>,
     args: Vec<Option<Known>>,
 }
@@ -226,7 +226,7 @@ impl<'a> HostCallSites<'a> {
 /// One reachable `host_call` instruction and its statically known arguments.
 #[derive(Clone, Copy)]
 pub struct HostCallSite<'s> {
-    program: &'s Program,
+    program: &'s Module,
     site: &'s Site,
     args: &'s [Option<Known>],
 }
@@ -313,14 +313,14 @@ impl<'s> HostCallSite<'s> {
     }
 }
 
-impl VerifiedProgram {
+impl VerifiedModule {
     /// Finds every reachable host call and the arguments known on all paths to it.
     ///
     /// This runs a small dataflow analysis per function that calls the host; nothing is cached
     /// and verification itself does not pay for it. See [`HostCallSites`].
     #[must_use]
     pub fn host_call_sites(&self) -> HostCallSites<'_> {
-        let program = self.program();
+        let program = self.module();
         let mut sites = HostCallSites {
             program,
             sites: Vec::new(),
@@ -377,7 +377,7 @@ impl VerifiedProgram {
 }
 
 fn solve(
-    program: &Program,
+    program: &Module,
     blocks: &[BasicBlock],
     reachable: &[bool],
     decoded: &[DecodedInstr],
@@ -451,14 +451,14 @@ fn solve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use crate::host::HostSig;
-    use crate::program::{Const, ValueType};
+    use crate::module::{Const, ValueType};
     use alloc::vec;
 
     /// Builds `f(flag: bool, n: i64)` whose body `emit` writes, importing `h(str, i64)`.
-    fn program(emit: impl FnOnce(&mut ProgramBuilder, &mut Asm, HostSigId)) -> VerifiedProgram {
-        let mut pb = ProgramBuilder::new();
+    fn program(emit: impl FnOnce(&mut ModuleBuilder, &mut Asm, HostSigId)) -> VerifiedModule {
+        let mut pb = ModuleBuilder::new();
         let h = pb.host_sig_for(
             "h",
             HostSig {
@@ -479,13 +479,13 @@ mod tests {
         pb.build_verified().unwrap()
     }
 
-    fn args(program: &VerifiedProgram) -> Vec<Vec<Option<ValueRef<'_>>>> {
+    fn args(program: &VerifiedModule) -> Vec<Vec<Option<ValueRef<'_>>>> {
         // Leaks one small analysis per test so facts can borrow it for the assertion.
         let sites = alloc::boxed::Box::leak(alloc::boxed::Box::new(program.host_call_sites()));
         sites.iter().map(|site| site.args().collect()).collect()
     }
 
-    fn text(pb: &mut ProgramBuilder, a: &mut Asm, s: &str) -> Reg {
+    fn text(pb: &mut ModuleBuilder, a: &mut Asm, s: &str) -> Reg {
         let r = a.alloc_register(ValueType::Str);
         a.const_pool(r, pb.const_str(s));
         r

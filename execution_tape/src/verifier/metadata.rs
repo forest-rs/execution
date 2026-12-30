@@ -5,9 +5,9 @@
 
 use super::VerifyError;
 use crate::format::DecodeError;
-use crate::program::{ConstEntry, ConstId, FieldNameId, Pc, Program, SymbolId};
+use crate::module::{ConstEntry, ConstId, FieldNameId, Module, Pc, SymbolId};
 
-/// Program metadata table containing an invalid entry.
+/// Module metadata table containing an invalid entry.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MetadataTable {
@@ -28,7 +28,7 @@ pub enum MetadataTable {
     /// Packed optional function value names.
     ValueNames,
     /// Optional program name (entry zero).
-    ProgramName,
+    ModuleName,
     /// Function name entries.
     FunctionNames,
     /// Label name entries.
@@ -55,7 +55,7 @@ fn invalid(table: MetadataTable, entry: usize, error: DecodeError) -> VerifyErro
     }
 }
 
-pub(super) fn verify(program: &Program) -> Result<(), VerifyError> {
+pub(super) fn verify(program: &Module) -> Result<(), VerifyError> {
     use MetadataTable as T;
     for (index, constant) in program.const_pool.iter().enumerate() {
         let id = ConstId(
@@ -144,10 +144,10 @@ pub(super) fn verify(program: &Program) -> Result<(), VerifyError> {
             return Err(invalid(T::ValueNames, index, DecodeError::OutOfBounds));
         }
     }
-    if let Some(name) = program.program_name
+    if let Some(name) = program.module_name
         && !valid_name(name.index())
     {
-        return Err(invalid(T::ProgramName, 0, DecodeError::OutOfBounds));
+        return Err(invalid(T::ModuleName, 0, DecodeError::OutOfBounds));
     }
     for (index, name) in program.function_names.iter().enumerate() {
         if name.func.0 as usize >= program.functions.len() || !valid_name(name.name.index()) {
@@ -188,28 +188,28 @@ pub(super) fn verify(program: &Program) -> Result<(), VerifyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
-    use crate::program::{
+    use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
+    use crate::module::{
         ByteRange, Const, FunctionNameEntry, HostSymbol, LabelNameEntry, StructTypeDef,
         TypeTableDef, ValueType,
     };
     use crate::value::FuncId;
     use crate::verifier::{
-        VerifyConfig, verify_program, verify_program_owned, verify_program_owned_with_lints,
-        verify_program_with_lints,
+        VerifyConfig, verify_module, verify_module_owned, verify_module_owned_with_lints,
+        verify_module_with_lints,
     };
     use alloc::vec;
     use core::num::NonZeroU32;
 
-    fn assert_invalid(p: Program, table: MetadataTable) {
+    fn assert_invalid(p: Module, table: MetadataTable) {
         let cfg = VerifyConfig::default();
         for result in [
-            verify_program(&p, &cfg),
-            verify_program_with_lints(&p, &cfg).map(|_| ()),
-            verify_program_owned(p.clone(), &cfg)
+            verify_module(&p, &cfg),
+            verify_module_with_lints(&p, &cfg).map(|_| ()),
+            verify_module_owned(p.clone(), &cfg)
                 .map(|_| ())
                 .map_err(VerifyError::from),
-            verify_program_owned_with_lints(p.clone(), &cfg)
+            verify_module_owned_with_lints(p.clone(), &cfg)
                 .map(|_| ())
                 .map_err(VerifyError::from),
         ] {
@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn rejects_unused_invalid_constant_ranges_and_utf8_boundaries() {
         for text in [false, true] {
-            let base = Program::new(
+            let base = Module::new(
                 vec![],
                 vec![if text {
                     Const::Str("é".into())
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn rejects_malformed_symbols_structs_and_names_without_executing_functions() {
-        let mut base = Program::new(
+        let mut base = Module::new(
             vec![HostSymbol {
                 symbol: "é".into()
             }],
@@ -293,8 +293,8 @@ mod tests {
         assert_invalid(p, MetadataTable::Structs);
         let invalid_symbol = SymbolId(NonZeroU32::new(9).unwrap());
         let mut p = base.clone();
-        p.program_name = Some(invalid_symbol);
-        assert_invalid(p, MetadataTable::ProgramName);
+        p.module_name = Some(invalid_symbol);
+        assert_invalid(p, MetadataTable::ModuleName);
         let mut p = base.clone();
         p.function_names.push(FunctionNameEntry {
             func: FuncId(0),
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn function_name_ranges_have_signature_arity() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -334,6 +334,6 @@ mod tests {
         let mut p = base.clone();
         p.functions[0].ret_name_ids.offset = 9;
         assert_invalid(p, MetadataTable::ReturnNames);
-        verify_program(&base, &VerifyConfig::default()).unwrap();
+        verify_module(&base, &VerifyConfig::default()).unwrap();
     }
 }

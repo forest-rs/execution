@@ -81,14 +81,14 @@ pub(super) fn context_lines(
 mod tests {
     use super::*;
     use execution_tape::{
-        asm::{FunctionSig, ProgramBuilder, Reg},
-        program::{Pc, ValueType},
+        asm::{FunctionSig, ModuleBuilder, Reg},
+        module::{Pc, ValueType},
         source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping},
     };
 
     #[test]
     fn terminal_source_context_escapes_labels_and_uses_display_cell_widths() {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let function = builder
             .declare_function(FunctionSig {
                 arg_types: vec![],
@@ -105,7 +105,7 @@ mod tests {
             pc: Pc(0),
         };
         let map = SourceMap::new(
-            program.program(),
+            program.module(),
             vec![SourceDocument {
                 name: "name\u{1b}\t\u{202e}".into(),
                 text: "界éX".into(),
@@ -118,7 +118,7 @@ mod tests {
             SourceLimits::default(),
         )
         .unwrap();
-        let bound = map.bind(program.program()).unwrap();
+        let bound = map.bind(program.module()).unwrap();
         let shown = context_lines(bound, location, 1, 80);
         assert_eq!(shown[1], "   1 | 界éX");
         assert_eq!(shown[2], "     |   ^");

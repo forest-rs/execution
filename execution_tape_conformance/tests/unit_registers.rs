@@ -7,14 +7,14 @@ use execution_tape::value::FuncRef;
 use std::sync::Arc;
 
 use execution_tape::{
-    asm::{BuildError, FunctionSig, ProgramBuilder, Reg},
+    asm::{BuildError, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
+    module::{Const, Module, Pc, SpanId, ValueType},
     opcode::Opcode,
-    program::{Const, Pc, Program, SpanId, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{RegisterEvent, RegisterPhase, TraceMask, TraceSink},
     value::{FuncId, Value},
-    verifier::{VerifiedProgram, VerifyError},
+    verifier::{VerifiedModule, VerifyError},
     vm::{Limits, Trap, Vm},
 };
 
@@ -55,7 +55,7 @@ struct Observe {
 impl TraceSink for Observe {
     fn instr(
         &mut self,
-        _: &Program,
+        _: &Module,
         location: execution_tape::trace::TraceLocation,
         _: Pc,
         _: Option<SpanId>,
@@ -64,7 +64,7 @@ impl TraceSink for Observe {
         let (_, pc) = (location.func, location.pc);
         self.instructions.push((pc, opcode));
     }
-    fn registers(&mut self, _: &Program, event: RegisterEvent<'_>) {
+    fn registers(&mut self, _: &Module, event: RegisterEvent<'_>) {
         if event.phase == RegisterPhase::Outputs {
             self.writes.extend(
                 event
@@ -76,8 +76,8 @@ impl TraceSink for Observe {
     }
 }
 
-fn operations() -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+fn operations() -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let pool = builder.constant(Const::Unit);
     let entry = builder
         .declare_function(FunctionSig {
@@ -183,7 +183,7 @@ fn unit_operations_preserve_source_instructions_registers_and_fuel() {
 #[test]
 fn unit_declarations_and_unselected_operands_still_require_initialization() {
     for select in [false, true] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let entry = builder
             .declare_function(FunctionSig {
                 arg_types: vec![ValueType::Bool],
@@ -212,7 +212,7 @@ fn unit_declarations_and_unselected_operands_still_require_initialization() {
 
 #[test]
 fn repeated_guest_host_unit_boundaries_validate_kinds_and_replay() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let sig = FunctionSig {
         arg_types: vec![ValueType::Unit; 10],
         ret_types: vec![ValueType::Unit; 10],

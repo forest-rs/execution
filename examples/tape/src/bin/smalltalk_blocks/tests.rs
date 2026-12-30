@@ -68,7 +68,7 @@ fn assert_session(session: &Session, fixture: &program::Fixture, expected: [i64;
     );
     let sources = fixture
         .sources
-        .bind(session.recording.program().program())
+        .bind(session.recording.module().module())
         .unwrap();
     let check = |location| {
         assert!(
@@ -138,7 +138,7 @@ fn cleanup_waits_after_the_return_has_unwound_the_block() {
         "wait precedes inner cleanup effect"
     );
     let frames = runtime.paused_frames();
-    let sources = fixture.sources.bind(fixture.program.program()).unwrap();
+    let sources = fixture.sources.bind(fixture.program.module()).unwrap();
     assert_eq!(
         sources.lookup(frames[0].location).unwrap().text(),
         "Demo wait"
@@ -146,7 +146,7 @@ fn cleanup_waits_after_the_return_has_unwound_the_block() {
     let name = |frame: &execution_tape::vm::PausedFrame| {
         fixture
             .program
-            .program()
+            .module()
             .function_name(frame.location.func)
             .unwrap_or_default()
     };
@@ -180,7 +180,7 @@ fn expired_home_is_a_recoverable_language_condition_with_both_source_locations()
     assert_eq!(error.home_name, "makeEscaped:");
     assert_eq!(error.attempted_value, 42);
     assert_ne!(error.home, error.block);
-    let sources = fixture.sources.bind(fixture.program.program()).unwrap();
+    let sources = fixture.sources.bind(fixture.program.module()).unwrap();
     assert_eq!(
         sources.lookup(error.block).unwrap().text(),
         "[ ^ counter value ]"
@@ -281,7 +281,7 @@ fn changing_block_return_semantics_invalidates_the_old_source_sidecar() {
     let lexical = program::compile(true).unwrap();
     let normal = program::compile(false).unwrap();
     assert!(matches!(
-        lexical.sources.bind(normal.program.program()),
+        lexical.sources.bind(normal.program.module()),
         Err(SourceError::ProgramMismatch)
     ));
 }
@@ -289,12 +289,12 @@ fn changing_block_return_semantics_invalidates_the_old_source_sidecar() {
 #[test]
 fn requiring_a_block_checks_a_dynamic_payload_before_typed_invocation() {
     use execution_tape::{
-        asm::{FunctionSig, ProgramBuilder, Reg},
+        asm::{FunctionSig, ModuleBuilder, Reg},
         host::HostSig,
-        program::ValueType,
+        module::ValueType,
         trace::TraceMask,
     };
-    let mut program = ProgramBuilder::new();
+    let mut program = ModuleBuilder::new();
     let entry = program
         .declare_function(FunctionSig {
             arg_types: vec![],

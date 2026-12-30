@@ -22,7 +22,7 @@ mod tests {
 
     use crate::bytecode::Instr;
     use crate::instr_operands;
-    use crate::program::{ConstId, ElemTypeId, HostSigId, TypeId};
+    use crate::module::{ConstId, ElemTypeId, HostSigId, TypeId};
     use crate::value::FuncId;
 
     #[test]

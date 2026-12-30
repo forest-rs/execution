@@ -6,16 +6,16 @@
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     contract::Contract,
     host::{AccessSink, Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash, ValueRef},
-    program::{HostTypeId, Pc, Program, SpanId, ValueType},
+    module::{HostTypeId, Module, Pc, SpanId, ValueType},
     recording::{
         ControlAction, InstructionCapture, InstructionStatus, RecordLimits, Recorder, ReplayOutcome,
     },
     trace::{ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent},
     value::{AggHandle, Closure, FuncId, Obj, ObjHandle, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, ObjectRootOrigin, RunStatus, Trap, TurnOptions, Vm},
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -40,7 +40,7 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
     }
 }
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     entry: FuncId,
     signal: FuncId,
     handler: FuncId,
@@ -52,7 +52,7 @@ struct Fixture {
     closure: FuncId,
 }
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let outer = b.host_sig_for(
         "signal",
         HostSig {
@@ -575,12 +575,12 @@ struct Trace {
     panic_callback_scope: bool,
 }
 impl TraceSink for Trace {
-    fn instr(&mut self, _: &Program, _location: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
+    fn instr(&mut self, _: &Module, _location: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
         self.instr += 1;
     }
     fn instr_end(
         &mut self,
-        _: &Program,
+        _: &Module,
         _: TraceLocation,
         _: Option<TraceLocation>,
         _: TraceOutcome<'_>,
@@ -589,7 +589,7 @@ impl TraceSink for Trace {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         _location: TraceLocation,
@@ -605,7 +605,7 @@ impl TraceSink for Trace {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         _: ScopeKind,
         _: usize,
         _location: TraceLocation,
@@ -614,7 +614,7 @@ impl TraceSink for Trace {
     ) {
         self.exit += 1;
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         match event {
             ValueEvent::CallbackEnter { .. } => self.callback_enter += 1,
             ValueEvent::CallbackReturn { .. } => self.callback_return += 1,
@@ -915,7 +915,7 @@ fn callback_result_signature_is_independent_of_the_pending_host_signature() {
 
 #[test]
 fn callback_results_must_satisfy_their_own_rich_contract_before_returning_to_host() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let i64_contract = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let result = b.contract(Contract::Tuple(&[Some(i64_contract)])).unwrap();
     let callback = b

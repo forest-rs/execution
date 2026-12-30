@@ -6,16 +6,16 @@
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::ValueType,
+    module::ValueType,
     recording::{
         CaptureFault, CaptureResource, ControlAction, InstructionCapture, InstructionStatus,
         RecordLimits, Recorder, Recording, RegisterWatch, ReplayError, ReplayOutcome,
     },
     trace::{TraceLocation, TraceSink},
     value::{Closure, FuncId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, RunStatus, Trap, TurnOptions, Vm},
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -34,7 +34,7 @@ impl Host for NoHost {
     }
 }
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     root: FuncId,
     nested: FuncId,
     closure: FuncId,
@@ -42,7 +42,7 @@ struct Fixture {
     host_result: Reg,
 }
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let abi = FunctionSig {
         arg_types: vec![ValueType::Agg],
         ret_types: vec![ValueType::Agg],

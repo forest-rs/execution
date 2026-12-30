@@ -17,13 +17,13 @@ use std::sync::Arc;
 
 use std::error::Error;
 
-use execution_tape::asm::{BuildError, CallArg, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{BuildError, CallArg, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{HostContext, HostError, ValueRef};
 use execution_tape::host_binding::{HostBindings, HostFunctions, HostImport};
-use execution_tape::program::{HostTypeId, Program, ValueType};
+use execution_tape::module::{HostTypeId, Module, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncRef, Obj, ObjHandle, Value};
-use execution_tape::verifier::{HostCallSite, VerifiedProgram, VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{HostCallSite, VerifiedModule, VerifyConfig, verify_module_owned};
 use execution_tape::vm::{Limits, Vm};
 
 use ValueType::{Bool, F32, Obj as O, Str, U32, U64};
@@ -86,10 +86,10 @@ fn weathered(chipping: f32, fade: f32, age: f32) -> (f32, f32) {
 }
 
 /// The steel plate's body as a tape program, as it would be stored: unverified.
-fn program() -> Result<Program, Box<dyn Error>> {
+fn program() -> Result<Module, Box<dyn Error>> {
     // --- tape source: begin
-    let mut pb = ProgramBuilder::new();
-    pb.set_program_name("example.steel_plate@1");
+    let mut pb = ModuleBuilder::new();
+    pb.set_module_name("example.steel_plate@1");
     let [bind_new, bind_scalar, bind_color, bind_material] =
         [BIND_NEW, BIND_SCALAR, BIND_COLOR, BIND_MATERIAL].map(|i| pb.host_import(i));
     let [instantiate, outputs_material, output_material] =
@@ -325,22 +325,22 @@ fn kernel() -> Result<HostFunctions<Kernel>, Box<dyn Error>> {
 /// A loaded body: the program and its bindings, stored side by side.
 #[derive(Debug)]
 struct Loaded {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     bindings: HostBindings<Kernel>,
 }
 
 /// Decodes, verifies, links and binds a stored body, all before anything runs.
 fn load(functions: &HostFunctions<Kernel>, bytes: &[u8]) -> Result<Loaded, Box<dyn Error>> {
     // A rejected program comes back with the error, which renders in the program's own names.
-    let program = verify_program_owned(Program::decode(bytes)?, &VerifyConfig::default())?;
+    let program = verify_module_owned(Module::decode(bytes)?, &VerifyConfig::default())?;
     let program = Arc::new(program);
     let bindings = functions.bind_checked(&program, check)?;
     Ok(Loaded { program, bindings })
 }
 
 /// A body that adds its `u32` argument as an `f32`.
-fn mistyped() -> Result<Program, BuildError> {
-    let mut pb = ProgramBuilder::new();
+fn mistyped() -> Result<Module, BuildError> {
+    let mut pb = ModuleBuilder::new();
     let entry = pb.declare_function(FunctionSig {
         arg_types: vec![U32],
         ret_types: vec![],
@@ -356,8 +356,8 @@ fn mistyped() -> Result<Program, BuildError> {
 }
 
 /// A body with one misspelt parameter name.
-fn misspelt() -> Result<VerifiedProgram, Box<dyn Error>> {
-    let mut pb = ProgramBuilder::new();
+fn misspelt() -> Result<VerifiedModule, Box<dyn Error>> {
+    let mut pb = ModuleBuilder::new();
     let [bind_new, bind_scalar] = [BIND_NEW, BIND_SCALAR].map(|i| pb.host_import(i));
     let entry = pb.declare_function(FunctionSig {
         arg_types: vec![F32],
@@ -431,7 +431,7 @@ fn main() -> Result<(), Box<dyn Error>> {
          no child module has a parameter \"rustiness\""
     );
     // With the program at hand, the location names the function and shows the instruction.
-    let named = call.display_in(misspelt.program()).to_string();
+    let named = call.display_in(misspelt.module()).to_string();
     println!("  {named}");
     assert!(named.starts_with("function #0 \"rusted_plate\", pc 10 (host_call "));
     assert!(

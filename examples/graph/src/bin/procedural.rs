@@ -14,12 +14,12 @@ use execution_tape::recording::{
 };
 use execution_tape::trace::CodeLocation;
 use execution_tape::{
-    asm::{Asm, FunctionAbi, ProgramBuilder, Reg},
+    asm::{Asm, FunctionAbi, ModuleBuilder, Reg},
     contract::Contract,
     host::{Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash, ValueRef},
-    program::{Pc, ValueType},
+    module::{Pc, ValueType},
     value::{FuncId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::Limits,
 };
 use std::{
@@ -43,7 +43,7 @@ const SOURCE: &str = "segments = density * levels + quality()\ndeformation = (am
 const QUALITY_OP: u64 = 7;
 
 struct Compiled {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     entry: FuncId,
     ranges: Vec<(Pc, Range<usize>)>,
 }
@@ -54,8 +54,8 @@ fn source_range(text: &str) -> Range<usize> {
 }
 
 fn compile() -> Result<Compiled, Box<dyn Error>> {
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("Procedural surface parameters");
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("Procedural surface parameters");
     let quality = builder.host_sig_for(
         "quality",
         HostSig {
@@ -156,7 +156,7 @@ impl TapeObserver for Observe {
         self.probe.recording(invocation.node, invocation.attempt);
         self.started = Some(Instant::now());
         let source = execution_tape::disasm::disassemble_function(
-            invocation.program.program(),
+            invocation.program.module(),
             invocation.entry,
         )
         .expect("verified function");
@@ -790,7 +790,7 @@ fn explore(compiled: &Compiled, capture: &Captured, snapshot: bool) -> Result<()
         })
         .collect();
     let sources = SourceMap::new(
-        compiled.program.program(),
+        compiled.program.module(),
         vec![SourceDocument {
             name: "parameters.expr".into(),
             text: SOURCE.into(),

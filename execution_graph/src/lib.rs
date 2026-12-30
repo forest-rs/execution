@@ -324,9 +324,9 @@
 //! use std::sync::Arc;
 //!
 //! use execution_graph::{ExecutionGraph, TapeExecutor, TapeValue};
-//! use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+//! use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 //! use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-//! use execution_tape::program::ValueType;
+//! use execution_tape::module::ValueType;
 //! use execution_tape::value::Value;
 //! use execution_tape::vm::Limits;
 //!
@@ -351,7 +351,7 @@
 //! asm.i64_add(Reg(3), Reg(1), Reg(2));
 //! asm.ret(Reg::EFFECT, &[Reg(3)]);
 //!
-//! let mut builder = ProgramBuilder::new();
+//! let mut builder = ModuleBuilder::new();
 //! let entry = builder.push_function_checked(
 //!     asm,
 //!     FunctionSig {

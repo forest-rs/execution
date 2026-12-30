@@ -276,15 +276,12 @@ fn cleanup_runs_after_the_exit_unwinds_the_signaling_frames() {
     assert!(
         fixture
             .program
-            .program()
+            .module()
             .function_name(leaf.location.func)
             .unwrap()
             .starts_with("cleanup")
     );
-    let bound = fixture
-        .sources
-        .bind(runtime.run.program().program())
-        .unwrap();
+    let bound = fixture.sources.bind(runtime.run.module().module()).unwrap();
     assert_eq!(
         bound.lookup(leaf.location).unwrap().text(),
         "await host work"
@@ -560,7 +557,7 @@ fn authored_source_covers_policy_and_actual_vm_boundaries_without_invented_locat
         let session = runtime.into_session();
         let sources = fixture
             .sources
-            .bind(session.recording.program().program())
+            .bind(session.recording.module().module())
             .unwrap();
         let check = |location| {
             let range = sources

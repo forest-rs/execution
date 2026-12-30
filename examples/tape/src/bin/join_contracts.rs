@@ -3,13 +3,13 @@
 
 //! Compare different tuple members at one typed join, then browse its shared shape facts.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{Program, ValueType};
+use execution_tape::module::{Module, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::Value;
-use execution_tape::verifier::{VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{VerifyConfig, verify_module_owned};
 use execution_tape::vm::{Limits, Vm};
 use std::{error::Error, io::Write};
 
@@ -39,8 +39,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
         return Ok(());
     }
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("join_contracts");
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("join_contracts");
     let mut body = Asm::new();
     body.set_register_types(vec![
         ValueType::Unit,
@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     builder.set_function_name(entry, "choose_tuple")?;
     let bytes = builder.build_checked()?.encode();
-    let prepared = verify_program_owned(Program::decode(&bytes)?, &VerifyConfig::default())?;
+    let prepared = verify_module_owned(Module::decode(&bytes)?, &VerifyConfig::default())?;
     let mut vm = Vm::new(NoHost, Limits::default());
     for condition in [true, false] {
         let unit = vm.install(prepared.clone()).unwrap();

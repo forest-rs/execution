@@ -3,14 +3,14 @@
 
 //! Verified programs installed in one VM store.
 //!
-//! A [`VerifiedProgram`] is immutable shared code. Installing it gives that code a [`UnitId`] in
+//! A [`VerifiedModule`] is immutable shared code. Installing it gives that code a [`UnitId`] in
 //! one VM. Execution always enters an installed unit, and every frame runs the unit it entered:
 //! installing new code never changes code that is already executing or referenced.
 //!
 //! Installation interns the program's struct and array types as shapes of the VM heap, so
 //! values built by one unit keep their structural meaning in another.
 //!
-//! Units are never removed. The VM keeps each installed program alive until the VM is dropped;
+//! Units are never removed. The VM keeps each installed module alive until the VM is dropped;
 //! [`Units`] reports how many there are and what they retain.
 //!
 //! Each unit also owns the current targets of its program's links. [`Vm::relink`] repoints one
@@ -21,7 +21,7 @@ use super::*;
 use crate::aggregates::AggShape;
 use crate::contract::{ContractId, ContractTableBuilder};
 use crate::host_binding::ImportHint;
-use crate::program::{
+use crate::module::{
     CallSigId, ElemTypeId, HostSigId, LinkId, MAX_GUARD_KEYS, StructTypeDef, TagId, TypeId,
 };
 use crate::value::{ShapeId, TagRef};
@@ -88,9 +88,9 @@ impl Canon {
     }
 }
 
-/// Code and store-local metadata for one installed program.
+/// Code and store-local metadata for one installed module.
 pub(crate) struct Unit {
-    pub(crate) program: Arc<VerifiedProgram>,
+    pub(crate) program: Arc<VerifiedModule>,
     /// Heap shape of each program [`TypeId`].
     structs: Box<[ShapeId]>,
     /// Heap shape of each program [`ElemTypeId`].
@@ -105,7 +105,7 @@ pub(crate) struct Unit {
     call_sigs: Box<[SigId]>,
     /// Argument and result lists of each call signature, which also type continuations.
     call_sig_lists: Box<[(ListId, ListId)]>,
-    /// VM tag of each program [`crate::program::TagId`].
+    /// VM tag of each program [`crate::module::TagId`].
     tags: Box<[TagRef]>,
     /// Kind signature every target of each program [`LinkId`] must have.
     link_sigs: Box<[SigId]>,
@@ -229,11 +229,11 @@ impl Unit {
     /// Interns `program`'s struct and array types in `heap`, and its contracts and signatures
     /// in `canon`.
     fn new(
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
         heap: &mut AggHeap,
         canon: &mut Canon,
     ) -> Result<Self, InstallError> {
-        let source = program.program();
+        let source = program.module();
         let types = &source.types;
         let mut intern = |shape| {
             heap.intern_shape(shape)
@@ -334,7 +334,7 @@ impl Unit {
 
 /// Maps each program contract to its canonical form, child before parent.
 fn canonical_contracts(
-    program: &Program,
+    program: &Module,
     structs: &[ShapeId],
     arrays: &[ShapeId],
     canon: &mut ContractTableBuilder,
@@ -472,7 +472,7 @@ impl UnitTable {
     /// Installs `program`, requiring every imported tag to be defined.
     pub(crate) fn install(
         &mut self,
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
         heap: &mut AggHeap,
     ) -> Result<UnitId, InstallError> {
         let id = u32::try_from(self.units.len())
@@ -484,12 +484,12 @@ impl UnitTable {
         unit.tags = self.bind_tags(id, &unit)?;
         unit.links = unit
             .program
-            .program()
+            .module()
             .links
             .iter()
             .map(|link| FuncRef::new(id, link.target))
             .collect();
-        let links = &unit.program.program().links;
+        let links = &unit.program.module().links;
         unit.guards = links
             .iter()
             .map(|link| link.guard.map(|_| LinkGuard::Unfilled))
@@ -504,7 +504,7 @@ impl UnitTable {
     ///
     /// Imports are resolved before any tag is created, so a rejected install creates no tag.
     fn bind_tags(&mut self, id: UnitId, unit: &Unit) -> Result<Box<[TagRef]>, InstallError> {
-        let program = unit.program.program();
+        let program = unit.program.module();
         let declared = |tag: TagId| {
             let entry = program.tag(tag).expect("verified tag");
             let name = program.tag_name(tag).expect("verified tag name");
@@ -597,7 +597,7 @@ impl UnitTable {
         let Some(previous) = self.guard_of(unit, link)? else {
             return Err(RelinkError::Unguarded { unit, link });
         };
-        let expected = self.units[unit.0 as usize].program.program().links[link.0 as usize]
+        let expected = self.units[unit.0 as usize].program.module().links[link.0 as usize]
             .guard
             .map_or(0, |guard| guard.key_count as usize);
         if let LinkGuard::Keys(keys) = guard
@@ -741,7 +741,7 @@ impl core::error::Error for TagError {}
 
 /// The first place a rejected target's canonical signature differs from its link's.
 fn link_difference(owner: &Unit, link: LinkId, callee: &Unit, func: FuncId) -> LinkMismatch {
-    let program = owner.program.program();
+    let program = owner.program.module();
     let entry = program.link(link).expect("verified link");
     let signature = program.call_sig(entry.call_sig).expect("verified link");
     let canonical = |unit: &Unit, ids: &[ContractId]| -> Vec<ContractId> {
@@ -749,7 +749,7 @@ fn link_difference(owner: &Unit, link: LinkId, callee: &Unit, func: FuncId) -> L
     };
     let expected_args = canonical(owner, program.call_sig_arg_contracts(signature).unwrap());
     let expected_rets = canonical(owner, program.call_sig_ret_contracts(signature).unwrap());
-    let target = callee.program.program();
+    let target = callee.program.module();
     let function = &target.functions[func.0 as usize];
     let actual_args = canonical(callee, target.verified_contracts(function.arg_types));
     let actual_rets = canonical(callee, target.verified_contracts(function.ret_types));
@@ -1064,7 +1064,7 @@ impl<'a> Units<'a> {
 
     /// The program installed as `unit`, or `None` for an ID this VM did not issue.
     #[must_use]
-    pub fn program(&self, unit: UnitId) -> Option<&'a Arc<VerifiedProgram>> {
+    pub fn module(&self, unit: UnitId) -> Option<&'a Arc<VerifiedModule>> {
         self.table.get(unit).map(|unit| &unit.program)
     }
 
@@ -1110,8 +1110,8 @@ impl<'a> Units<'a> {
 
     /// The function each link of `unit`'s program currently names, in [`LinkId`] order.
     ///
-    /// Names and signatures are in the unit's program: see [`crate::program::Program::link`]
-    /// and [`crate::program::Program::link_name`].
+    /// Names and signatures are in the unit's program: see [`crate::module::Module::link`]
+    /// and [`crate::module::Module::link_name`].
     #[must_use]
     pub fn links(&self, unit: UnitId) -> Option<&'a [FuncRef]> {
         self.table.get(unit).map(|unit| &*unit.links)
@@ -1130,7 +1130,7 @@ impl<'a> Units<'a> {
     pub fn guarded_link(&self, unit: UnitId, link: LinkId) -> Option<GuardedLink> {
         let owner = self.table.get(unit)?;
         let guard = (*owner.guards.get(link.0 as usize)?)?;
-        let declared = owner.program.program().link(link)?.guard?;
+        let declared = owner.program.module().link(link)?.guard?;
         Some(GuardedLink {
             link,
             key_count: declared.key_count as usize,
@@ -1167,7 +1167,7 @@ impl<'a> Units<'a> {
     }
 
     /// Installed units in installation order.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = (UnitId, &'a Arc<VerifiedProgram>)> + 'a {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (UnitId, &'a Arc<VerifiedModule>)> + 'a {
         self.table.units.iter().enumerate().map(|(index, unit)| {
             let index = u32::try_from(index).expect("install bounds unit IDs to u32");
             (UnitId(index), &unit.program)
@@ -1190,12 +1190,12 @@ impl<H: Host> Vm<H> {
     /// then creates no unit and no tag. Shapes it interned stay in the heap, as shapes always do.
     pub fn install(
         &mut self,
-        program: impl Into<Arc<VerifiedProgram>>,
+        program: impl Into<Arc<VerifiedModule>>,
     ) -> Result<UnitId, InstallError> {
         self.units.install(program.into(), self.memory.aggs_mut())
     }
 
-    /// Defines a tag that installed programs can import by `name`.
+    /// Defines a tag that installed modules can import by `name`.
     ///
     /// The payload has these storage kinds and no further contracts; a program importing the
     /// tag must declare exactly that payload. Names are unique among defined tags, and tags are
@@ -1251,7 +1251,7 @@ impl<H: Host> Vm<H> {
     /// the guard and target they replace.
     ///
     /// This is [`Self::relink`] for a link declared with
-    /// [`crate::asm::ProgramBuilder::declare_guarded_link`]: `call.link.guard` instructions of
+    /// [`crate::asm::ModuleBuilder::declare_guarded_link`]: `call.link.guard` instructions of
     /// `unit` call `target` from their next execution when their keys match `guard`, and the
     /// link's fallback otherwise. Filling a guard with the keys a missed call passed and the
     /// method they select makes the site an inline cache; [`LinkGuard::Unfilled`] empties it

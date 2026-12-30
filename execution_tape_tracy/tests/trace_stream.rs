@@ -10,15 +10,15 @@ use execution_tape::value::FuncRef;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef, sig_hash};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::{TraceLocation, TraceSink};
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 
-use execution_tape::program::SpanId;
+use execution_tape::module::SpanId;
 use execution_tape_tracy::{LabelResolver, ProfilingTraceSink};
 
 #[derive(Clone)]
@@ -31,7 +31,7 @@ impl LabelResolver for CountingResolver {
     fn call_frame_label(
         &mut self,
         func: FuncId,
-        _program: &execution_tape::program::Program,
+        _program: &execution_tape::module::Module,
     ) -> Option<String> {
         self.call_frames.fetch_add(1, Ordering::Relaxed);
         Some(format!("call_frame:{}", func.0))
@@ -39,8 +39,8 @@ impl LabelResolver for CountingResolver {
 
     fn host_call_label(
         &mut self,
-        host_sig: execution_tape::program::HostSigId,
-        program: &execution_tape::program::Program,
+        host_sig: execution_tape::module::HostSigId,
+        program: &execution_tape::module::Module,
     ) -> Option<String> {
         self.host_calls.fetch_add(1, Ordering::Relaxed);
         let entry = program.host_sig(host_sig)?;
@@ -80,8 +80,8 @@ impl Host for EchoHost {
     }
 }
 
-fn build_program() -> (VerifiedProgram, FuncId, SigHash) {
-    let mut pb = ProgramBuilder::new();
+fn build_program() -> (VerifiedModule, FuncId, SigHash) {
+    let mut pb = ModuleBuilder::new();
     let host_sig = HostSig {
         args: vec![ValueType::I64],
         rets: vec![ValueType::I64],
@@ -159,7 +159,7 @@ fn profiling_sink_handles_real_scope_stream() {
 #[test]
 fn real_guest_and_host_scopes_resolve_the_callback_function_and_pc() {
     use execution_tape::{
-        program::Program,
+        module::Module,
         source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping},
         trace::{CodeLocation, ScopeKind, TraceMask, TraceOutcome},
     };
@@ -173,7 +173,7 @@ fn real_guest_and_host_scopes_resolve_the_callback_function_and_pc() {
         }
         fn scope_enter(
             &mut self,
-            program: &Program,
+            program: &Module,
             kind: ScopeKind,
             depth: usize,
             location: TraceLocation,
@@ -190,7 +190,7 @@ fn real_guest_and_host_scopes_resolve_the_callback_function_and_pc() {
         }
         fn scope_exit(
             &mut self,
-            program: &Program,
+            program: &Module,
             kind: ScopeKind,
             depth: usize,
             location: TraceLocation,
@@ -221,7 +221,7 @@ fn real_guest_and_host_scopes_resolve_the_callback_function_and_pc() {
         );
     }
     let sources = SourceMap::new(
-        program.program(),
+        program.module(),
         vec![
             SourceDocument {
                 name: "helper.expr".into(),
@@ -243,7 +243,7 @@ fn real_guest_and_host_scopes_resolve_the_callback_function_and_pc() {
     let mut vm = Vm::new(host, Limits::default());
     let mut observe = Observe {
         sink: ProfilingTraceSink::new()
-            .sources(program.program(), &sources)
+            .sources(program.module(), &sources)
             .unwrap(),
         locations: Vec::new(),
     };
@@ -310,7 +310,7 @@ fn host_panic_unwinds_active_scopes_and_a_fresh_sink_can_run_again() {
 
 #[test]
 fn attaching_reopens_the_scopes_already_open_and_releasing_closes_them() {
-    use execution_tape::program::Pc;
+    use execution_tape::module::Pc;
     use execution_tape::trace::{Attachment, OpenScope, ScopeKind, TraceOutcome};
     use execution_tape::value::UnitId;
 
@@ -331,15 +331,15 @@ fn attaching_reopens_the_scopes_already_open_and_releasing_closes_them() {
         caller: None,
     };
     let host = ScopeKind::HostCall {
-        host_sig: execution_tape::program::HostSigId(0),
-        symbol: execution_tape::program::SymbolId(core::num::NonZeroU32::MIN),
+        host_sig: execution_tape::module::HostSigId(0),
+        symbol: execution_tape::module::SymbolId(core::num::NonZeroU32::MIN),
         sig_hash: SigHash(0),
     };
     let scopes = [
-        OpenScope::new(program.program(), frame, 1, at(entry, 0), None),
-        OpenScope::new(program.program(), host, 1, at(entry, 9), None),
+        OpenScope::new(program.module(), frame, 1, at(entry, 0), None),
+        OpenScope::new(program.module(), host, 1, at(entry, 9), None),
     ];
-    let program = program.program();
+    let program = program.module();
     sink.attach(
         program,
         Attachment::new(FuncRef::new(UnitId(0), entry), &scopes, None),

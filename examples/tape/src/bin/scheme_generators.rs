@@ -5,12 +5,12 @@
 //! A visitor can escape both generators with two values. See scheme_generators.md.
 
 use execution_tape::{
-    asm::{Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{Catch, FunctionSig, ModuleBuilder, Reg},
     host_binding::HostFunctions,
-    program::ValueType::{Bool, Closure, Exn, U64},
+    module::ValueType::{Bool, Closure, Exn, U64},
     trace::TraceMask,
     value::{FuncId, FuncRef, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, Vm},
 };
 use std::sync::Arc;
@@ -23,7 +23,7 @@ const CURRENT: u32 = 0;
 const LEFT: u32 = 1;
 const RIGHT: u32 = 2;
 
-fn wind(b: &mut ProgramBuilder) -> Result<FuncId> {
+fn wind(b: &mut ModuleBuilder) -> Result<FuncId> {
     let f = b.declare_function(FunctionSig {
         arg_types: vec![Bool],
         ret_types: vec![],
@@ -45,8 +45,8 @@ fn wind(b: &mut ProgramBuilder) -> Result<FuncId> {
     Ok(f)
 }
 
-fn program() -> Result<(VerifiedProgram, FuncId)> {
-    let mut b = ProgramBuilder::new();
+fn program() -> Result<(VerifiedModule, FuncId)> {
+    let mut b = ModuleBuilder::new();
     let swap = wind(&mut b)?;
     let found = b.declare_tag("found", &[Bool.into(), U64.into()])?;
 

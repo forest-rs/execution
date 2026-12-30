@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use execution_tape::program::Program;
+use execution_tape::module::Module;
 use execution_tape::source::{SourceLimits, SourceMap};
 use std::{
     ffi::OsString,
@@ -32,7 +32,7 @@ Browser: Tab focus; [ / ] tables; / search visible labels (case sensitive);
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Demo,
-    Program(PathBuf),
+    Module(PathBuf),
     WriteDemo(PathBuf),
     Help,
 }
@@ -80,7 +80,7 @@ impl Options {
                     .next()
                     .ok_or_else(|| format!("{arg:?} requires a path"))?;
                 action = Some(if arg == "--program" {
-                    Action::Program(path.into())
+                    Action::Module(path.into())
                 } else {
                     Action::WriteDemo(path.into())
                 });
@@ -92,7 +92,7 @@ impl Options {
         if matches!(action, Action::WriteDemo(_)) && (snapshot || force_colors) {
             return Err("--write-demo cannot be combined with display options".into());
         }
-        if sources.is_some() && !matches!(action, Action::Program(_)) {
+        if sources.is_some() && !matches!(action, Action::Module(_)) {
             return Err("--sources requires --program".into());
         }
         Ok(Self {
@@ -118,11 +118,11 @@ fn read_bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) fn load_program(path: &Path) -> Result<Program, Box<dyn std::error::Error>> {
+pub(super) fn load_program(path: &Path) -> Result<Module, Box<dyn std::error::Error>> {
     let bytes = std::fs::File::open(path)
         .and_then(|file| read_bounded(file, MAX_FILE_BYTES))
         .map_err(|error| format!("cannot read compiled tape {path:?}: {error}"))?;
-    Program::decode(&bytes)
+    Module::decode(&bytes)
         .map_err(|error| format!("cannot decode compiled tape {path:?}: {error}").into())
 }
 
@@ -146,7 +146,7 @@ mod tests {
     fn file_and_demo_modes_are_explicit_and_flags_compose() {
         assert_eq!(parse(&[]).unwrap().action, Action::Demo);
         let options = parse(&["--snapshot", "--program", "a tape.bin", "--color=always"]).unwrap();
-        assert_eq!(options.action, Action::Program("a tape.bin".into()));
+        assert_eq!(options.action, Action::Module("a tape.bin".into()));
         assert!(options.snapshot && options.force_colors);
         assert!(parse(&["--program"]).is_err());
         assert!(parse(&["--program", "a", "--write-demo", "b"]).is_err());
@@ -171,7 +171,7 @@ mod tests {
             read_bounded(&b"12345"[..], 4).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
-        let error = Program::decode(&read_bounded(&b"not a tape"[..], 64).unwrap()).unwrap_err();
+        let error = Module::decode(&read_bounded(&b"not a tape"[..], 64).unwrap()).unwrap_err();
         assert!(!error.to_string().is_empty());
     }
 
@@ -181,6 +181,6 @@ mod tests {
         use std::os::unix::ffi::OsStringExt;
         let path = OsString::from_vec(vec![b't', 255]);
         let options = Options::parse([OsString::from("--program"), path.clone()]).unwrap();
-        assert_eq!(options.action, Action::Program(path.into()));
+        assert_eq!(options.action, Action::Module(path.into()));
     }
 }

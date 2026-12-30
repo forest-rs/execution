@@ -10,11 +10,11 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
-use execution_tape::program::{Program, SpanId, ValueType};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
+use execution_tape::module::{Module, SpanId, ValueType};
 
 fn encoded_program(functions: u32, additions: u32) -> Vec<u8> {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     for _ in 0..functions {
         let mut asm = Asm::new();
         asm.set_register_types(vec![ValueType::Unit, ValueType::I64]);
@@ -35,9 +35,9 @@ fn encoded_program(functions: u32, additions: u32) -> Vec<u8> {
             .unwrap();
     }
     let verified = builder.build_verified().unwrap();
-    let program = verified.program();
+    let program = verified.module();
     let encoded = program.encode();
-    assert_eq!(Program::decode(&encoded).unwrap(), *program);
+    assert_eq!(Module::decode(&encoded).unwrap(), *program);
     encoded
 }
 
@@ -49,7 +49,7 @@ fn bench_decoder(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("functions_x_additions", format!("{functions}x{additions}")),
             &encoded,
-            |b, encoded| b.iter(|| Program::decode(black_box(encoded)).unwrap()),
+            |b, encoded| b.iter(|| Module::decode(black_box(encoded)).unwrap()),
         );
     }
     group.finish();

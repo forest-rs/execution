@@ -3,12 +3,12 @@
 
 //! Two frontend workloads: incremental temporary allocation and pre-numbered lowered bodies.
 
-use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
-use execution_tape::program::{Program, SpanId, ValueType};
+use execution_tape::module::{Module, SpanId, ValueType};
 
-pub(super) fn streaming(steps: u32) -> Program {
-    let mut builder = ProgramBuilder::new();
+pub(super) fn streaming(steps: u32) -> Module {
+    let mut builder = ModuleBuilder::new();
     let function = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::I64],
@@ -40,8 +40,8 @@ pub(super) fn streaming(steps: u32) -> Program {
     builder.build()
 }
 
-pub(super) fn lowered(callers: u32) -> Program {
-    let mut builder = ProgramBuilder::new();
+pub(super) fn lowered(callers: u32) -> Module {
+    let mut builder = ModuleBuilder::new();
     let integer = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
     let environment = builder.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let callee = builder

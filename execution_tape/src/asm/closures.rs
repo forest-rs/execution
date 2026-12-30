@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// A program-local closure declaration, retained only while authoring code.
+/// A module-local closure declaration, retained only while authoring code.
 ///
 /// The ordered capture list determines an exact tuple environment. The caller-visible ABI
 /// determines both the indirect-call signature and the body signature with its hidden environment.
@@ -166,7 +166,7 @@ impl ClosureLayout {
     }
 }
 
-impl ProgramBuilder {
+impl ModuleBuilder {
     /// Declares a closure's ordered captures and caller-visible ABI once.
     ///
     /// Captures become exact tuple members; the body receives that environment before its
@@ -174,8 +174,8 @@ impl ProgramBuilder {
     /// values. Keep it alongside the frontend's lexical names; no layout is retained by the VM.
     ///
     /// ```
-    /// use execution_tape::{asm::{FunctionSig, ProgramBuilder, Reg}, program::ValueType};
-    /// let mut program = ProgramBuilder::new();
+    /// use execution_tape::{asm::{FunctionSig, ModuleBuilder, Reg}, module::ValueType};
+    /// let mut program = ModuleBuilder::new();
     /// let increment = program.declare_closure(&[ValueType::I64.into()], FunctionSig {
     ///     arg_types: vec![ValueType::I64], ret_types: vec![ValueType::I64],
     /// })?;
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn one_layout_constructs_loads_and_calls_rich_captures_with_visible_arguments() {
-        let mut program = ProgramBuilder::new();
+        let mut program = ModuleBuilder::new();
         let integer = program.contract(Contract::Kind(ValueType::I64)).unwrap();
         let tuple = program.contract(Contract::Tuple(&[Some(integer)])).unwrap();
         let increment = program
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn capture_errors_do_not_mutate_assembly_and_visible_arguments_exclude_environment() {
-        let mut program = ProgramBuilder::new();
+        let mut program = ModuleBuilder::new();
         let block = program
             .declare_closure(
                 &[ValueType::I64.into()],
@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn rich_capture_mismatch_is_rejected_at_the_ordinary_closure_call_boundary() {
-        let mut program = ProgramBuilder::new();
+        let mut program = ModuleBuilder::new();
         let integer = program.contract(Contract::Kind(ValueType::I64)).unwrap();
         let integer_tuple = program.contract(Contract::Tuple(&[Some(integer)])).unwrap();
         let block = program

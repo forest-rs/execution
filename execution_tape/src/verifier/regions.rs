@@ -8,7 +8,7 @@ use alloc::boxed::Box;
 use super::VerifyError;
 use super::metadata::MetadataTable;
 use crate::bytecode::DecodedInstr;
-use crate::program::{Function, Pc, Program, Reg, RegionId, TagId, ValueType};
+use crate::module::{Function, Module, Pc, Reg, RegionId, TagId, ValueType};
 use crate::value::FuncId;
 
 /// Why a protected region or one of its clauses is invalid.
@@ -171,7 +171,7 @@ fn boundary(decoded: &[DecodedInstr], pc: u32) -> bool {
 
 /// Validates every region, clause and run of one function, including unreachable ones.
 pub(super) fn verify(
-    program: &Program,
+    program: &Module,
     func: FuncId,
     function: &Function,
     decoded: &[DecodedInstr],

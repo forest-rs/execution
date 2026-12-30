@@ -6,11 +6,11 @@
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{Asm, Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, Catch, FunctionSig, ModuleBuilder, Reg},
     contract::{Contract, ContractPosition},
     disasm::disassemble,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{CatchClause, Pc, Program, RegionId, RegionRun, SpanId, TagId, ValueType},
+    module::{CatchClause, Module, Pc, RegionId, RegionRun, SpanId, TagId, ValueType},
     recording::{
         ActivationOutcome, InstructionCapture, InstructionStatus, RecordLimits, Recorder,
         ReplayOutcome,
@@ -18,7 +18,7 @@ use execution_tape::{
     trace::{ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent},
     value::{FuncId, Value},
     verifier::{
-        RegionError, RegionRunError, VerifiedProgram, VerifyConfig, VerifyError, verify_program,
+        RegionError, RegionRunError, VerifiedModule, VerifyConfig, VerifyError, verify_module,
     },
     vm::{Limits, RunStatus, Trap, TurnOptions, Vm},
 };
@@ -45,7 +45,7 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
     }
 }
 
-fn run(program: &VerifiedProgram, entry: FuncId, args: &[Value]) -> Result<Vec<Value>, Trap> {
+fn run(program: &VerifiedModule, entry: FuncId, args: &[Value]) -> Result<Vec<Value>, Trap> {
     {
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(program.clone()).unwrap();
@@ -70,7 +70,7 @@ fn plus(body: &mut Asm, offset: i64) -> execution_tape::asm::Label {
 
 #[test]
 fn a_throw_is_caught_by_the_innermost_matching_clause() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let other = b.declare_tag("other", &[ValueType::I64.into()]).unwrap();
     let function = b
@@ -119,7 +119,7 @@ fn a_throw_is_caught_by_the_innermost_matching_clause() {
 
 #[test]
 fn an_unmatched_inner_region_defers_to_its_parent_and_catch_all() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let other = b.declare_tag("other", &[]).unwrap();
     let function = b
@@ -150,8 +150,8 @@ fn an_unmatched_inner_region_defers_to_its_parent_and_catch_all() {
 
 /// `entry(n)` calls `recurse(n)`, whose every activation protects a call to `recurse(n - 1)` and
 /// adds its own `n` to whatever it catches. `recurse(0)` throws `failed(0)`.
-fn recursion() -> (VerifiedProgram, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn recursion() -> (VerifiedModule, FuncId) {
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let recurse = b
         .declare_function(sig(&[ValueType::I64], &[ValueType::I64]))
@@ -196,7 +196,7 @@ fn recursion_is_caught_by_the_nearest_activation() {
 
 #[test]
 fn caught_exceptions_release_every_abandoned_frame() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[]).unwrap();
     let leaf = b.declare_function(sig(&[], &[])).unwrap();
     let middle = b.declare_function(sig(&[], &[])).unwrap();
@@ -249,7 +249,7 @@ fn caught_exceptions_release_every_abandoned_frame() {
 
 #[test]
 fn exceptions_cross_closures_and_indirect_calls() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let signature = b.call_sig(sig(&[ValueType::I64], &[])).unwrap();
     let body_sig = FunctionSig::closure_body(&[ValueType::I64], &[]);
@@ -296,8 +296,8 @@ fn exceptions_cross_closures_and_indirect_calls() {
 }
 
 /// `outer` protects a yielded host call; the embedding reenters `raise`, which throws.
-fn callback_fixture() -> (VerifiedProgram, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn callback_fixture() -> (VerifiedModule, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let wait = b.host_sig_for(
         "wait",
@@ -326,7 +326,7 @@ fn callback_fixture() -> (VerifiedProgram, FuncId, FuncId) {
 }
 
 fn drive_callback(
-    program: &Arc<VerifiedProgram>,
+    program: &Arc<VerifiedModule>,
     outer: FuncId,
     raise: FuncId,
     recorder: Option<Rc<RefCell<Recorder>>>,
@@ -417,9 +417,9 @@ fn recorded_callback_catches_replay_with_complete_instruction_history() {
     assert_eq!(values.values(), &[Value::I64(42)]);
 }
 
-fn protected(body_trap: bool) -> VerifiedProgram {
+fn protected(body_trap: bool) -> VerifiedModule {
     // A catch-all region around a call whose callee traps or rejects a payload contract.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let pair = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let shaped = b.declare_tag("shaped", &[pair.into()]).unwrap();
@@ -525,7 +525,7 @@ fn traps_and_payload_contract_failures_are_never_caught() {
 #[test]
 fn caught_payload_contracts_type_handler_projections() {
     // The handler projects its Agg parameter; only the tag's tuple contract makes that legal.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let pair = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let shaped = b.declare_tag("shaped", &[pair.into()]).unwrap();
@@ -554,8 +554,8 @@ fn caught_payload_contracts_type_handler_projections() {
 
 /// `caller` protects a call that writes `r_result`, after initializing `r_before` in the same
 /// block. The handler reads one of them.
-fn handler_reads(read_result: bool) -> Result<Program, VerifyError> {
-    let mut b = ProgramBuilder::new();
+fn handler_reads(read_result: bool) -> Result<Module, VerifyError> {
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[]).unwrap();
     let callee = b.declare_function(sig(&[], &[ValueType::I64])).unwrap();
     let caller = b.declare_function(sig(&[], &[ValueType::I64])).unwrap();
@@ -574,14 +574,14 @@ fn handler_reads(read_result: bool) -> Result<Program, VerifyError> {
     body.ret(Reg::EFFECT, &[if read_result { result } else { before }]);
     b.define_function(caller, body).unwrap();
     let program = b.build();
-    verify_program(&program, &VerifyConfig::default()).map(|()| program)
+    verify_module(&program, &VerifyConfig::default()).map(|()| program)
 }
 
 #[test]
 fn handlers_see_writes_before_the_raising_instruction_but_not_its_results() {
     let program = handler_reads(false).unwrap();
     let verified =
-        execution_tape::verifier::verify_program_owned(program, &VerifyConfig::default()).unwrap();
+        execution_tape::verifier::verify_module_owned(program, &VerifyConfig::default()).unwrap();
     assert_eq!(run(&verified, FuncId(1), &[]).unwrap(), [Value::I64(5)]);
     assert!(matches!(
         handler_reads(true),
@@ -600,7 +600,7 @@ impl TraceSink for Observe {
     fn mask(&self) -> TraceMask {
         TraceMask::RUN | TraceMask::CALL | TraceMask::VALUES | TraceMask::INSTR
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         if let ValueEvent::Caught {
             location,
             tag,
@@ -619,7 +619,7 @@ impl TraceSink for Observe {
     }
     fn instr_end(
         &mut self,
-        _: &Program,
+        _: &Module,
         location: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -635,7 +635,7 @@ impl TraceSink for Observe {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         _: usize,
         _location: TraceLocation,
@@ -731,8 +731,8 @@ fn trace_and_recording_explain_and_replay_a_caught_exception() {
 #[test]
 fn regions_round_trip_and_disassemble_with_their_clauses() {
     let (program, _) = recursion();
-    let program = program.program();
-    assert_eq!(&Program::decode(&program.encode()).unwrap(), program);
+    let program = program.module();
+    assert_eq!(&Module::decode(&program.encode()).unwrap(), program);
     let text = disassemble(program).to_string();
     assert!(
         text.contains("region#0 covers [") && text.contains(": catch tag#0(\"failed\") -> @L"),
@@ -740,11 +740,11 @@ fn regions_round_trip_and_disassemble_with_their_clauses() {
     );
 }
 
-fn malformed(edit: impl FnOnce(&mut Program)) -> VerifyError {
+fn malformed(edit: impl FnOnce(&mut Module)) -> VerifyError {
     let (program, _) = recursion();
-    let mut program = program.into_program();
+    let mut program = program.into_module();
     edit(&mut program);
-    verify_program(&program, &VerifyConfig::default()).unwrap_err()
+    verify_module(&program, &VerifyConfig::default()).unwrap_err()
 }
 
 #[test]
@@ -837,7 +837,7 @@ fn verifier_names_the_region_and_clause_it_rejects() {
 
 #[test]
 fn clause_parameters_must_match_the_payload_kinds() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let function = b.declare_function(sig(&[], &[])).unwrap();
     let mut body = b.function_asm(function).unwrap();
@@ -851,7 +851,7 @@ fn clause_parameters_must_match_the_payload_kinds() {
     body.place(handler).unwrap();
     body.ret(Reg::EFFECT, &[]);
     b.define_function(function, body).unwrap();
-    let error = verify_program(&b.build(), &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&b.build(), &VerifyConfig::default()).unwrap_err();
     assert_eq!(
         error,
         VerifyError::InvalidRegion {

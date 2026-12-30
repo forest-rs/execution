@@ -5,12 +5,12 @@
 
 use std::sync::Arc;
 
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Trap, Vm};
 
 struct NoHost;
@@ -28,8 +28,8 @@ impl Host for NoHost {
 }
 
 /// `f(x: i64) -> (x,)`: two instructions and one aggregate node with one field.
-fn program() -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+fn program() -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::I64],

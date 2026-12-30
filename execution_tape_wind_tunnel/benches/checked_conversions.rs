@@ -19,12 +19,12 @@
 //!   `f64.eq`, `br`.
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{Asm, FunctionSig, Label, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, Label, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use std::hint::black_box;
 use std::sync::Arc;
@@ -171,8 +171,8 @@ const CASES: [(&str, Body, ValueType); 14] = [
 ];
 
 /// One function per case, `(iters) -> bool`: true when every conversion passed.
-fn program() -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn program() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     for (_, body, input) in CASES {
         let function = b
             .declare_function(FunctionSig {

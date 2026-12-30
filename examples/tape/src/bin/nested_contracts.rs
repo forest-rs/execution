@@ -7,13 +7,13 @@ use execution_tape::value::FuncRef;
 use std::error::Error;
 use std::io::Write;
 
-use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{Program, ValueType};
+use execution_tape::module::{Module, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::Value;
-use execution_tape::verifier::{VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{VerifyConfig, verify_module_owned};
 use execution_tape::vm::{Limits, Vm};
 
 #[derive(Debug)]
@@ -43,8 +43,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
         return Ok(());
     }
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("nested_results");
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("nested_results");
     let integer = builder.contract(Contract::Kind(ValueType::I64))?;
     let boolean = builder.contract(Contract::Kind(ValueType::Bool))?;
     let inner = builder.contract(Contract::Tuple(&[Some(integer)]))?;
@@ -86,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     builder.set_function_name(entry, "main")?;
     let source = builder.build_checked()?;
     let bytes = source.encode();
-    let program = verify_program_owned(Program::decode(&bytes)?, &VerifyConfig::default())?;
+    let program = verify_module_owned(Module::decode(&bytes)?, &VerifyConfig::default())?;
     let values = {
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(program.clone()).unwrap();
@@ -96,10 +96,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("make_nested() returns ((42), true); main projects the nested integer: {values:?}");
     println!(
         "{} shared contracts, {} encoded bytes",
-        program.program().contracts.len(),
+        program.module().contracts.len(),
         bytes.len()
     );
-    for (id, contract) in program.program().contracts.iter() {
+    for (id, contract) in program.module().contracts.iter() {
         println!("contract #{}: {contract:?}", id.0);
     }
     if let Some(path) = path {

@@ -4,16 +4,16 @@
 //! Borrowed boundary observations through ordinary public execution and retention APIs.
 
 use execution_tape::aggregates::{AggError, ValueSnapshot};
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{HostSigId, Pc, Program, ValueType};
+use execution_tape::module::{HostSigId, Module, Pc, ValueType};
 use execution_tape::trace::{
     HostCallOutcome, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent,
 };
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::value::{AggHandle, FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Trap, TrapInfo, Vm};
 
 type RetainedValues = Result<ValueSnapshot, AggError>;
@@ -34,11 +34,11 @@ impl TraceSink for Observe {
         TraceMask::VALUES | TraceMask::RUN
     }
 
-    fn run_start(&mut self, _: &Program, _: FuncRef, _: usize) {
+    fn run_start(&mut self, _: &Module, _: FuncRef, _: usize) {
         self.order.push("run_start");
     }
 
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         match event {
             ValueEvent::CallbackEnter { .. } | ValueEvent::CallbackReturn { .. } => {
                 panic!("fixture does not request callbacks")
@@ -63,7 +63,7 @@ impl TraceSink for Observe {
                 assert_eq!(resident_frames, 0, "no other computation holds frames");
                 assert!(!yields_suspensions, "an ordinary run yields nothing");
                 assert!(
-                    units.program(entry.unit).is_some(),
+                    units.module(entry.unit).is_some(),
                     "the entry unit is installed"
                 );
                 assert_eq!(
@@ -124,7 +124,7 @@ impl TraceSink for Observe {
         }
     }
 
-    fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
         self.order.push("run_end");
         self.outcome = Some(match outcome {
             TraceOutcome::Ok => Ok(()),
@@ -167,8 +167,8 @@ impl Host for EchoHost {
     }
 }
 
-fn identity() -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+fn identity() -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(vec![ValueType::Unit, ValueType::I64]);
     body.ret(Reg::EFFECT, &[Reg(1)]);
@@ -184,8 +184,8 @@ fn identity() -> VerifiedProgram {
     builder.build_verified().unwrap()
 }
 
-fn host_program(args: &[ValueType], ret: ValueType) -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+fn host_program(args: &[ValueType], ret: ValueType) -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let import = builder.host_sig_for(
         "observe",
         HostSig {
@@ -470,7 +470,7 @@ fn entry_and_host_arguments_are_borrowed_without_materializing_strings() {
         seen: usize,
     }
     impl TraceSink for Borrowed {
-        fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+        fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
             let pointer = match event {
                 ValueEvent::Entry { args, .. } => {
                     let Value::Str(s) = &args[0] else {
@@ -526,7 +526,7 @@ fn entry_and_host_arguments_are_borrowed_without_materializing_strings() {
 
 #[test]
 fn return_candidates_preserve_pre_compaction_identity_and_exclude_output_prefix() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let import = builder.host_sig_for(
         "observe",
         HostSig {
@@ -705,7 +705,7 @@ fn a_retained_host_graph_absent_from_entry_args_can_be_restored_before_replay() 
 
 #[test]
 fn nested_function_returns_do_not_emit_root_candidates() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let mut callee = Asm::new();
     callee.set_register_types(vec![ValueType::Unit, ValueType::I64]);
     callee.ret(Reg::EFFECT, &[Reg(1)]);

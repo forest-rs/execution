@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Validate host imports once, then dispatch through a program-local callback table.
+//! Validate host imports once, then dispatch through a module-local callback table.
 //!
 //! [`HostFunctions`] owns operation definitions. Binding checks every declared import against
 //! full argument/return types and produces immutable [`HostBindings`], with one callback table
@@ -12,9 +12,9 @@
 //!
 //! [`HostFunctions::bind_checked`] also hands every host call's statically known arguments to an
 //! embedder check, so constant arguments such as names are validated before anything runs.
-//! [`VerifiedProgram::check_host_calls`] runs the same checks against a list of [`HostImport`]s,
+//! [`VerifiedModule::check_host_calls`] runs the same checks against a list of [`HostImport`]s,
 //! for a host that dispatches without registered callbacks. For declarations loaded at
-//! runtime use [`VerifiedProgram::check_host_catalog`] with an owned [`HostCatalog`].
+//! runtime use [`VerifiedModule::check_host_catalog`] with an owned [`HostCatalog`].
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -25,15 +25,15 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef, sig_hash};
 use crate::host_catalog::HostCatalog;
-use crate::program::{HostSigId, HostTypeId, Pc, Program, SpanId, ValueType};
+use crate::module::{HostSigId, HostTypeId, Module, Pc, SpanId, ValueType};
 use crate::trace::CodeLocation;
 use crate::value::{FuncId, Obj, Value};
-use crate::verifier::{HostCallSite, VerifiedProgram, write_location};
+use crate::verifier::{HostCallSite, VerifiedModule, write_location};
 
 /// A host operation's symbol and complete signature, declared once and shared by the program
 /// that imports it and the host that implements it, so the two cannot drift.
 ///
-/// A `const` declares it; [`ProgramBuilder::host_import`] adds it to a program's import table,
+/// A `const` declares it; [`ModuleBuilder::host_import`] adds it to a program's import table,
 /// [`HostFunctions::implement`] registers its callback, and [`HostCallSite::calls`] recognizes
 /// its calls in a link check.
 ///
@@ -45,10 +45,10 @@ use crate::verifier::{HostCallSite, VerifiedProgram, write_location};
 /// ```
 /// use std::sync::Arc;
 ///
-/// use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+/// use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 /// use execution_tape::host::{HostContext, HostError, ValueRef};
 /// use execution_tape::host_binding::{HostFunctions, HostImport};
-/// use execution_tape::program::ValueType;
+/// use execution_tape::module::ValueType;
 /// use execution_tape::value::Value;
 ///
 /// const LOG: HostImport = HostImport::new("app.log", &[ValueType::Str], &[]);
@@ -61,7 +61,7 @@ use crate::verifier::{HostCallSite, VerifiedProgram, write_location};
 /// let mut functions = HostFunctions::new();
 /// functions.implement(LOG, log)?;
 ///
-/// let mut pb = ProgramBuilder::new();
+/// let mut pb = ModuleBuilder::new();
 /// let entry = pb.declare_function(FunctionSig { arg_types: vec![], ret_types: vec![] })?;
 /// let mut body = pb.function_asm(entry)?;
 /// let log_import = pb.host_import(LOG);
@@ -73,7 +73,7 @@ use crate::verifier::{HostCallSite, VerifiedProgram, write_location};
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
-/// [`ProgramBuilder::host_import`]: crate::asm::ProgramBuilder::host_import
+/// [`ModuleBuilder::host_import`]: crate::asm::ModuleBuilder::host_import
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HostImport {
     symbol: &'static str,
@@ -112,7 +112,7 @@ impl HostImport {
 
     /// Returns `true` when `program` declares this as its import `id`: the same symbol and
     /// complete signature.
-    pub(crate) fn is_declared_as(&self, program: &Program, id: HostSigId) -> bool {
+    pub(crate) fn is_declared_as(&self, program: &Module, id: HostSigId) -> bool {
         let Some(entry) = program.host_sigs.get(id.0 as usize) else {
             return false;
         };
@@ -122,12 +122,12 @@ impl HostImport {
     }
 
     /// Returns the import in `surface` that `program` declares as its import `id`.
-    pub(crate) fn find(surface: &[Self], program: &Program, id: HostSigId) -> Option<Self> {
+    pub(crate) fn find(surface: &[Self], program: &Module, id: HostSigId) -> Option<Self> {
         Self::position(surface, program, id).map(|index| surface[index])
     }
 
     /// Returns the index in `surface` of the import `program` declares as its import `id`.
-    fn position(surface: &[Self], program: &Program, id: HostSigId) -> Option<usize> {
+    fn position(surface: &[Self], program: &Module, id: HostSigId) -> Option<usize> {
         surface
             .iter()
             .position(|import| import.is_declared_as(program, id))
@@ -149,7 +149,7 @@ impl HostImport {
     }
 
     /// The complete signature, as [`HostFunctions::register`] and
-    /// [`ProgramBuilder::host_sig_for`](crate::asm::ProgramBuilder::host_sig_for) take it.
+    /// [`ModuleBuilder::host_sig_for`](crate::asm::ModuleBuilder::host_sig_for) take it.
     #[must_use]
     pub fn signature(&self) -> HostSig {
         HostSig {
@@ -191,7 +191,7 @@ impl ImportHint {
     pub(crate) fn resolve(
         &self,
         surface: &[HostImport],
-        program: &Program,
+        program: &Module,
         id: HostSigId,
     ) -> Option<HostImport> {
         if let Some(entry) = surface.get(self.index.load(Ordering::Relaxed))
@@ -356,7 +356,7 @@ impl<S> HostFunctions<S> {
     /// Copies the registered symbols and signatures into a callback-free catalog.
     ///
     /// Extend the result with runtime declarations before calling
-    /// [`VerifiedProgram::check_host_catalog`] to check a mixed native and external host.
+    /// [`VerifiedModule::check_host_catalog`] to check a mixed native and external host.
     /// Later registrations do not affect this snapshot.
     #[must_use]
     pub fn catalog(&self) -> HostCatalog {
@@ -379,7 +379,7 @@ impl<S> HostFunctions<S> {
     /// Success owns a callback table and shares `program`; the registry may then be dropped.
     /// Binding performs no host calls and needs no mutable host state. Units installed from this
     /// same allocation dispatch through the table, so install `program` itself.
-    pub fn bind(&self, program: &Arc<VerifiedProgram>) -> Result<HostBindings<S>, BindingError> {
+    pub fn bind(&self, program: &Arc<VerifiedModule>) -> Result<HostBindings<S>, BindingError> {
         Ok(HostBindings {
             tables: Arc::from([self.table(program)?]),
         })
@@ -390,19 +390,19 @@ impl<S> HostFunctions<S> {
     ///
     /// This is where an embedder validates constant arguments, such as names, against its own
     /// schema, so a wrong one is rejected at load rather than when the call executes. Only facts
-    /// true on every path reach `check`; see [`VerifiedProgram::host_call_sites`]. Calls to an
+    /// true on every path reach `check`; see [`VerifiedModule::host_call_sites`]. Calls to an
     /// import that fails to bind are not checked. Failures contain every rejected import and
     /// every rejected call, each call with its location and `check`'s message.
-    /// [`VerifiedProgram::check_host_calls`] runs the same checks against declared imports,
+    /// [`VerifiedModule::check_host_calls`] runs the same checks against declared imports,
     /// without callbacks.
     ///
     /// ```
     /// use std::sync::Arc;
     ///
-    /// use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+    /// use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
     /// use execution_tape::host::{HostContext, HostError, HostSig, ValueRef};
     /// use execution_tape::host_binding::HostFunctions;
-    /// use execution_tape::program::ValueType;
+    /// use execution_tape::module::ValueType;
     /// use execution_tape::value::Value;
     ///
     /// fn set(_: &mut (), _: &[ValueRef<'_>], _: &mut [Value], _: HostContext<'_, '_>) -> Result<u64, HostError> {
@@ -412,7 +412,7 @@ impl<S> HostFunctions<S> {
     /// let mut functions = HostFunctions::new();
     /// functions.register("settings.set", signature.clone(), set)?;
     ///
-    /// let mut pb = ProgramBuilder::new();
+    /// let mut pb = ModuleBuilder::new();
     /// let import = pb.host_sig_for("settings.set", signature);
     /// let entry = pb.declare_function(FunctionSig { arg_types: vec![ValueType::F32], ret_types: vec![] })?;
     /// let mut body = pb.function_asm(entry)?;
@@ -440,7 +440,7 @@ impl<S> HostFunctions<S> {
     /// ```
     pub fn bind_checked<E: fmt::Display>(
         &self,
-        program: &Arc<VerifiedProgram>,
+        program: &Arc<VerifiedModule>,
         check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
     ) -> Result<HostBindings<S>, BindingError> {
         let (table, mut error) = match self.table(program) {
@@ -456,8 +456,8 @@ impl<S> HostFunctions<S> {
         }
     }
 
-    fn table(&self, program: &Arc<VerifiedProgram>) -> Result<Table<S>, BindingError> {
-        let callbacks = resolve_imports(program.program(), |symbol, hash, args, rets| {
+    fn table(&self, program: &Arc<VerifiedModule>) -> Result<Table<S>, BindingError> {
+        let callbacks = resolve_imports(program.module(), |symbol, hash, args, rets| {
             let overloads = self.operations.get(symbol);
             match overloads.and_then(|s| s.get(&hash)) {
                 Some(op) if op.signature.args == args && op.signature.rets == rets => {
@@ -485,7 +485,7 @@ impl<S> HostFunctions<S> {
     }
 }
 
-impl VerifiedProgram {
+impl VerifiedModule {
     /// Checks every import against `imports` and passes every reachable host call to `check`,
     /// as [`HostFunctions::bind_checked`] does, without registering callbacks.
     ///
@@ -496,15 +496,15 @@ impl VerifiedProgram {
     /// do; calls to a rejected import are not checked.
     ///
     /// ```
-    /// use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+    /// use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
     /// use execution_tape::host::ValueRef;
     /// use execution_tape::host_binding::HostImport;
-    /// use execution_tape::program::ValueType;
+    /// use execution_tape::module::ValueType;
     ///
     /// const SET: HostImport = HostImport::new("settings.set", &[ValueType::Str], &[]);
     /// const SURFACE: [HostImport; 1] = [SET];
     ///
-    /// let mut pb = ProgramBuilder::new();
+    /// let mut pb = ModuleBuilder::new();
     /// let set = pb.host_import(SET);
     /// let entry = pb.declare_function(FunctionSig { arg_types: vec![], ret_types: vec![] })?;
     /// let mut body = pb.function_asm(entry)?;
@@ -543,9 +543,9 @@ impl VerifiedProgram {
     /// with the supplied declarations, not the behavior of an external implementation.
     ///
     /// ```
-    /// use execution_tape::{host_catalog::{HostCatalog, HostSpec}, program::ValueType::I64};
-    /// # use execution_tape::verifier::VerifiedProgram;
-    /// # fn validate(program: &VerifiedProgram, name: String) -> Result<(), Box<dyn std::error::Error>> {
+    /// use execution_tape::{host_catalog::{HostCatalog, HostSpec}, module::ValueType::I64};
+    /// # use execution_tape::verifier::VerifiedModule;
+    /// # fn validate(program: &VerifiedModule, name: String) -> Result<(), Box<dyn std::error::Error>> {
     /// let mut catalog = HostCatalog::new();
     /// catalog.push(HostSpec::new(name, &[I64], &[I64]));
     /// program.check_host_catalog(&catalog, |_| Ok::<(), &str>(()))?;
@@ -571,7 +571,7 @@ impl VerifiedProgram {
         declarations: impl Fn() -> I,
         check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
     ) -> Result<(), BindingError> {
-        let mut error = match resolve_imports(self.program(), |symbol, _, args, rets| {
+        let mut error = match resolve_imports(self.module(), |symbol, _, args, rets| {
             if declarations().any(|entry| entry == (symbol, args, rets)) {
                 return Ok(());
             }
@@ -601,7 +601,7 @@ impl VerifiedProgram {
 /// `find` receives the symbol, signature hash, arguments and returns, and on failure the
 /// signatures available for the symbol, or `None` when the symbol is unknown.
 fn resolve_imports<T>(
-    program: &Program,
+    program: &Module,
     mut find: impl FnMut(&str, SigHash, &[ValueType], &[ValueType]) -> Result<T, Option<Vec<HostSig>>>,
 ) -> Result<Vec<T>, BindingError> {
     let mut found = Vec::with_capacity(program.host_sigs.len());
@@ -647,7 +647,7 @@ fn resolve_imports<T>(
 
 /// Passes every reachable host call of `program` to `check`, except calls to a rejected import.
 fn check_calls<E: fmt::Display>(
-    program: &VerifiedProgram,
+    program: &VerifiedModule,
     rejected: &mut [ImportError],
     mut check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
 ) -> Vec<CallError> {
@@ -676,7 +676,7 @@ fn check_calls<E: fmt::Display>(
 
 /// The validated callbacks of one program, indexed by its import IDs.
 struct Table<S> {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     callbacks: Box<[HostCallback<S>]>,
     /// Operations marked synchronous when this table was bound, ordered.
     synchronous: Box<[(Box<str>, SigHash)]>,
@@ -692,7 +692,7 @@ impl<S> Clone for Table<S> {
     }
 }
 
-/// Immutable callback choices validated for one or more verified programs.
+/// Immutable callback choices validated for one or more verified modules.
 ///
 /// The bindings share each bound program, so they need no lifetime and can be stored beside it.
 /// Each instance shares the same tables without copying callbacks or signatures. Bindings refer
@@ -730,7 +730,7 @@ impl<S> HostBindings<S> {
     pub fn bind(
         &mut self,
         functions: &HostFunctions<S>,
-        program: &Arc<VerifiedProgram>,
+        program: &Arc<VerifiedModule>,
     ) -> Result<(), BindingError> {
         let table = functions.table(program)?;
         let mut tables = self.tables.to_vec();
@@ -856,11 +856,11 @@ impl<S> Host for BoundHost<S> {
         rets: &mut [Value],
         ctx: HostContext<'_, '_>,
     ) -> Result<u64, HostError> {
-        let program = ctx.program();
+        let program = ctx.module();
         let table = self
             .tables
             .iter()
-            .find(|table| core::ptr::eq(table.program.program(), program))
+            .find(|table| core::ptr::eq(table.program.module(), program))
             .ok_or(HostError::ProgramMismatch)?;
         let callback = table
             .callbacks
@@ -961,7 +961,7 @@ pub enum ImportErrorKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ImportError {
-    /// Program-local import index.
+    /// Module-local import index.
     pub import: HostSigId,
     /// Requested host symbol.
     pub symbol: Box<str>,
@@ -985,7 +985,7 @@ pub struct ImportError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CallError {
-    /// Program-local import index of the called operation.
+    /// Module-local import index of the called operation.
     pub import: HostSigId,
     /// The called symbol.
     pub symbol: Box<str>,
@@ -1020,7 +1020,7 @@ impl CallError {
     ///
     /// `program` must be the program that was checked; metadata it lacks is left out.
     #[must_use]
-    pub fn display_in<'a>(&'a self, program: &'a Program) -> impl fmt::Display + 'a {
+    pub fn display_in<'a>(&'a self, program: &'a Module) -> impl fmt::Display + 'a {
         CallInProgram {
             error: self,
             program,
@@ -1036,7 +1036,7 @@ impl CallError {
 /// A [`CallError`] rendered with names from the checked program.
 struct CallInProgram<'a> {
     error: &'a CallError,
-    program: &'a Program,
+    program: &'a Module,
 }
 
 impl fmt::Display for CallInProgram<'_> {
@@ -1088,9 +1088,9 @@ impl core::error::Error for BindingError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use crate::host::{AccessSink, ResourceKeyRef};
-    use crate::program::ValueType;
+    use crate::module::ValueType;
     use crate::trace::TraceMask;
     use crate::value::FuncId;
     use crate::value::FuncRef;
@@ -1119,8 +1119,8 @@ mod tests {
         Ok(0)
     }
 
-    fn program(symbol: &str) -> Arc<VerifiedProgram> {
-        let mut pb = ProgramBuilder::new();
+    fn program(symbol: &str) -> Arc<VerifiedModule> {
+        let mut pb = ModuleBuilder::new();
         let sig = pb.host_sig_for(symbol, signature());
         let mut body = Asm::new();
         body.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::I64]);
@@ -1139,7 +1139,7 @@ mod tests {
 
     #[test]
     fn binding_reports_all_imports_with_full_expected_and_available_signatures() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let missing = pb.host_sig_for("missing", signature());
         let mismatch = pb.host_sig_for("overloaded", signature());
         pb.host_sig_for("present", signature());
@@ -1180,7 +1180,7 @@ mod tests {
             args: vec![ValueType::Str],
             rets: vec![],
         };
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let named = pb.host_sig_for("named", str_sig.clone());
         let missing = pb.host_sig_for("missing", str_sig.clone());
         let f = pb
@@ -1258,7 +1258,7 @@ mod tests {
     #[test]
     fn rejected_calls_read_like_verifier_diagnostics() {
         const SET: HostImport = HostImport::new("settings.set", &[ValueType::Str], &[]);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let set = pb.host_import(SET);
         let f = pb
             .declare_function(FunctionSig {
@@ -1295,7 +1295,7 @@ mod tests {
             )
         );
         assert_eq!(
-            alloc::format!("{}", call.display_in(p.program())),
+            alloc::format!("{}", call.display_in(p.module())),
             alloc::format!(
                 "function #0 \"paint\", pc {pc} (label \"weathered\" + {pc}, span 7, host_call eff_out=r0, \
                  host_sig#0(\"settings.set\"), eff_in=r0, args=[r1], rets=[]), \
@@ -1309,7 +1309,7 @@ mod tests {
         const NAMED: HostImport = HostImport::new("named", &[ValueType::Str], &[]);
         const MISSING: HostImport = HostImport::new("missing", &[ValueType::Str], &[]);
         const NAMED_I64: HostImport = HostImport::new("named", &[ValueType::I64], &[]);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let [named, missing] = [NAMED, MISSING].map(|i| pb.host_import(i));
         let f = pb
             .declare_function(FunctionSig {
@@ -1390,7 +1390,7 @@ mod tests {
     fn bindings_and_hosts_own_what_they_dispatch_through() {
         // Bindings stored beside the program they bind, with no borrow between them.
         struct Loaded {
-            program: Arc<VerifiedProgram>,
+            program: Arc<VerifiedModule>,
             bindings: HostBindings<i64>,
         }
         let mut functions = HostFunctions::new();
@@ -1421,7 +1421,7 @@ mod tests {
             HostImport::new("increment", &[ValueType::Bool], &[ValueType::I64]);
         assert_eq!(INCREMENT.signature(), signature());
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let import = pb.host_import(INCREMENT);
         assert_eq!(pb.host_import(INCREMENT), import);
         assert_eq!(pb.host_sig_for("increment", signature()), import);
@@ -1568,8 +1568,8 @@ mod tests {
     }
 
     /// Declares `imports` in order and calls each once, in order, from `(i64) -> i64`.
-    fn calling(imports: &[HostImport]) -> Arc<VerifiedProgram> {
-        let mut pb = ProgramBuilder::new();
+    fn calling(imports: &[HostImport]) -> Arc<VerifiedModule> {
+        let mut pb = ModuleBuilder::new();
         let ids: Vec<HostSigId> = imports.iter().map(|&i| pb.host_import(i)).collect();
         let f = pb
             .declare_function(FunctionSig {
@@ -1692,7 +1692,7 @@ mod tests {
     fn program_identity_is_checked_before_a_callback_can_run() {
         let p = program("increment");
         // An equal copy is still different code identity.
-        let clone = Arc::new(VerifiedProgram::clone(&p));
+        let clone = Arc::new(VerifiedModule::clone(&p));
         let other = program("different");
         let mut functions = HostFunctions::new();
         functions

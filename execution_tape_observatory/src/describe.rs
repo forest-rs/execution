@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use execution_tape::disasm::{CallTarget, ConstValue, InstrView, Operands, RegList};
 use execution_tape::host::HostError;
-use execution_tape::program::{HostSigId, Program, Reg, TagId, ValueType};
+use execution_tape::module::{HostSigId, Module, Reg, TagId, ValueType};
 use execution_tape::recording::{AggregateId, RecordedValue, Recording};
 use execution_tape::value::{AggType, FuncId, FuncRef, TagRef, UnitId};
 
@@ -18,7 +18,7 @@ pub(super) struct VerificationDiagnostic {
 }
 
 pub(super) fn verification(
-    program: &Program,
+    program: &Module,
     error: &execution_tape::verifier::VerifyError,
 ) -> VerificationDiagnostic {
     use execution_tape::contract::{Contract, ContractPath, ContractPosition};
@@ -184,13 +184,13 @@ pub(super) fn preview(text: &str, limit: usize) -> String {
     output
 }
 
-pub(super) fn function(program: &Program, id: FuncId) -> String {
+pub(super) fn function(program: &Module, id: FuncId) -> String {
     program
         .function_name(id)
         .map_or_else(|| format!("function #{}", id.0), |name| preview(name, 28))
 }
 
-pub(super) fn host(program: &Program, id: HostSigId) -> String {
+pub(super) fn host(program: &Module, id: HostSigId) -> String {
     program
         .host_sig(id)
         .and_then(|entry| program.symbol_str(entry.symbol).ok())
@@ -198,10 +198,10 @@ pub(super) fn host(program: &Program, id: HostSigId) -> String {
 }
 
 /// The program a recorded unit runs, or the entry program for a unit the recording lacks.
-pub(super) fn code(record: &Recording, unit: UnitId) -> &Program {
+pub(super) fn code(record: &Recording, unit: UnitId) -> &Module {
     record
         .unit(unit)
-        .map_or_else(|| record.program().program(), |unit| unit.program.program())
+        .map_or_else(|| record.module().module(), |unit| unit.program.module())
 }
 
 /// A function of any recorded unit, prefixed by its unit when that is not the entry unit.
@@ -220,7 +220,7 @@ pub(super) fn vm_tag(record: &Recording, tag: TagRef) -> String {
         .map_or_else(|| format!("tag #{}", tag.0), |name| preview(name, 28))
 }
 
-pub(super) fn exception_tag(program: &Program, id: TagId) -> String {
+pub(super) fn exception_tag(program: &Module, id: TagId) -> String {
     program
         .tag_name(id)
         .map_or_else(|| format!("tag #{}", id.0), |name| preview(name, 28))
@@ -344,7 +344,7 @@ pub(super) fn contract(
     summary(table, id, 2)
 }
 
-pub(super) fn contracts(program: &Program, ids: &[execution_tape::contract::ContractId]) -> String {
+pub(super) fn contracts(program: &Module, ids: &[execution_tape::contract::ContractId]) -> String {
     let mut values = ids
         .iter()
         .take(4)
@@ -357,7 +357,7 @@ pub(super) fn contracts(program: &Program, ids: &[execution_tape::contract::Cont
     format!("({values})")
 }
 
-pub(super) fn signature(program: &Program, id: HostSigId) -> String {
+pub(super) fn signature(program: &Module, id: HostSigId) -> String {
     let Some(entry) = program.host_sig(id) else {
         return "signature unavailable".into();
     };
@@ -554,7 +554,7 @@ fn assignment(registers: RegList<'_>, expression: String) -> String {
     }
 }
 
-pub(super) fn instruction(program: &Program, instruction: InstrView<'_>) -> String {
+pub(super) fn instruction(program: &Module, instruction: InstrView<'_>) -> String {
     match instruction.operands() {
         Operands::Call(execution_tape::disasm::CallOperands { callee, args, .. })
         | Operands::TailCall { callee, args, .. } => {

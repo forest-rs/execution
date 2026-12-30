@@ -8,11 +8,11 @@ use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
     aggregates::AggHeap,
-    asm::{FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     callable::Callable,
     contract::Contract,
     host::{AccessSink, Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash, ValueRef},
-    program::{Pc, SpanId, ValueType},
+    module::{Pc, SpanId, ValueType},
     recording::{CaptureFault, RecordLimits, Recorder, ReplayOutcome},
     trace::TraceSink,
     value::{Closure, Value},
@@ -70,7 +70,7 @@ impl AccessSink for Reads {
     }
 }
 fn echo() -> Callable {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Str],
@@ -94,7 +94,7 @@ fn echo() -> Callable {
     Callable::function(Arc::new(builder.build_verified().unwrap()), entry).unwrap()
 }
 fn retained_closure() -> Callable {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let integer = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
     let environment = builder.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let body = builder
@@ -134,7 +134,7 @@ struct Task {
 #[test]
 fn a_task_moves_between_containers_with_its_saved_request_and_input_payload() {
     let callable = echo();
-    let code = Arc::downgrade(callable.program());
+    let code = Arc::downgrade(callable.module());
     let effects = Rc::new(Effects::default());
     let input = String::from("owned input payload");
     let pointer = input.as_ptr();
@@ -145,7 +145,7 @@ fn a_task_moves_between_containers_with_its_saved_request_and_input_payload() {
             ..Limits::default()
         },
     );
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut call = vm
         .start(
             callable.at(unit),
@@ -197,7 +197,7 @@ fn saved_and_unsaved_runs_share_results_resource_observations_and_replay() {
     for saved in [false, true] {
         let effects = Rc::new(Effects::default());
         let recorder = Rc::new(RefCell::new(Recorder::new(
-            Arc::clone(callable.program()),
+            Arc::clone(callable.module()),
             RecordLimits::default(),
         )));
         let reads = Rc::new(RefCell::new(Reads::default()));
@@ -222,7 +222,7 @@ fn saved_and_unsaved_runs_share_results_resource_observations_and_replay() {
                 ..Limits::default()
             },
         );
-        let unit = vm.install(Arc::clone(callable.program())).unwrap();
+        let unit = vm.install(Arc::clone(callable.module())).unwrap();
         let mut call = vm
             .start(
                 callable.at(unit),
@@ -265,12 +265,12 @@ fn dropping_a_task_cancels_its_saved_computation_and_leaves_incomplete_evidence(
     let callable = echo();
     let effects = Rc::new(Effects::default());
     let recorder = Rc::new(RefCell::new(Recorder::new(
-        Arc::clone(callable.program()),
+        Arc::clone(callable.module()),
         RecordLimits::default(),
     )));
     let mask = recorder.borrow().mask();
     let mut vm = Vm::new(Echo(Rc::clone(&effects)), Limits::default());
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut sink_276 = Rc::clone(&recorder);
     let mut call = vm
         .start(
@@ -305,7 +305,7 @@ fn failed_entry_and_failed_capture_admission_have_no_host_effects() {
     let effects = Rc::new(Effects::default());
     let mut vm = Vm::new(Echo(Rc::clone(&effects)), Limits::default());
     let echo = echo();
-    let unit = vm.install(Arc::clone(echo.program())).unwrap();
+    let unit = vm.install(Arc::clone(echo.module())).unwrap();
     assert!(matches!(
         vm.start(echo.at(unit), vec![Value::I64(7)], TurnOptions::default())
             .unwrap_err()
@@ -320,7 +320,7 @@ fn failed_entry_and_failed_capture_admission_have_no_host_effects() {
             ..Limits::default()
         },
     );
-    let unit = vm.install(Arc::clone(closure.program())).unwrap();
+    let unit = vm.install(Arc::clone(closure.module())).unwrap();
     assert!(matches!(
         vm.start(
             closure.at(unit),
@@ -340,7 +340,7 @@ fn closure_entry_uses_the_same_capture_import_work_and_recording_contract() {
     let callable = retained_closure();
     let effects = Rc::new(Effects::default());
     let recorder = Rc::new(RefCell::new(Recorder::new(
-        Arc::clone(callable.program()),
+        Arc::clone(callable.module()),
         RecordLimits::default(),
     )));
     let mask = recorder.borrow().mask();
@@ -351,7 +351,7 @@ fn closure_entry_uses_the_same_capture_import_work_and_recording_contract() {
             ..Limits::default()
         },
     );
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut sink_353 = Rc::clone(&recorder);
     let mut call = vm
         .start(
@@ -436,7 +436,7 @@ fn graph_tasks_own_their_vm_and_cancelled_ones_ignore_late_replies() {
                     let reply = Rc::new(RefCell::new(None));
                     replies.borrow_mut().push(Rc::clone(&reply));
                     let mut vm = Vm::new(Echo(Rc::clone(&effects)), Limits::default());
-                    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+                    let unit = vm.install(Arc::clone(callable.module())).unwrap();
                     let call = vm.start(
                         callable.at(unit),
                         vec![Value::Str(inputs[0].clone())],
@@ -478,7 +478,7 @@ fn graph_tasks_own_their_vm_and_cancelled_ones_ignore_late_replies() {
 #[test]
 fn shared_owned_trace_observers_forward_subscription_filtering_and_every_event_family() {
     use execution_tape::{
-        program::Program,
+        module::Module,
         trace::{
             RegisterEvent, RegisterPhase, ScopeKind, TraceLocation, TraceMask, TraceOutcome,
             ValueEvent,
@@ -508,29 +508,29 @@ fn shared_owned_trace_observers_forward_subscription_filtering_and_every_event_f
         fn mask(&self) -> TraceMask {
             mask()
         }
-        fn run_mask(&mut self, _: &Program, mask: TraceMask) {
+        fn run_mask(&mut self, _: &Module, mask: TraceMask) {
             self.subscribed = Some(mask);
         }
         fn wants_registers(&self, _: TraceLocation, _: RegisterPhase) -> bool {
             self.filters.set(self.filters.get() + 1);
             false
         }
-        fn registers(&mut self, _: &Program, _: RegisterEvent<'_>) {
+        fn registers(&mut self, _: &Module, _: RegisterEvent<'_>) {
             panic!("register filtering was not forwarded");
         }
-        fn run_start(&mut self, _: &Program, _: FuncRef, _: usize) {
+        fn run_start(&mut self, _: &Module, _: FuncRef, _: usize) {
             self.starts += 1;
         }
-        fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+        fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
             assert!(matches!(outcome, TraceOutcome::Ok));
             self.ends += 1;
         }
-        fn values(&mut self, _: &Program, _: ValueEvent<'_>) {
+        fn values(&mut self, _: &Module, _: ValueEvent<'_>) {
             self.values += 1;
         }
         fn instr(
             &mut self,
-            _: &Program,
+            _: &Module,
             _location: TraceLocation,
             _: Pc,
             _: Option<SpanId>,
@@ -540,7 +540,7 @@ fn shared_owned_trace_observers_forward_subscription_filtering_and_every_event_f
         }
         fn instr_end(
             &mut self,
-            _: &Program,
+            _: &Module,
             _: TraceLocation,
             _: Option<TraceLocation>,
             _: TraceOutcome<'_>,
@@ -549,7 +549,7 @@ fn shared_owned_trace_observers_forward_subscription_filtering_and_every_event_f
         }
         fn scope_enter(
             &mut self,
-            _: &Program,
+            _: &Module,
             _: ScopeKind,
             _: usize,
             _location: TraceLocation,
@@ -559,7 +559,7 @@ fn shared_owned_trace_observers_forward_subscription_filtering_and_every_event_f
         }
         fn scope_exit(
             &mut self,
-            _: &Program,
+            _: &Module,
             _: ScopeKind,
             _: usize,
             _location: TraceLocation,
@@ -573,7 +573,7 @@ fn shared_owned_trace_observers_forward_subscription_filtering_and_every_event_f
     assert_eq!(observer.mask(), mask());
     let callable = echo();
     let mut vm = Vm::new(Echo(Rc::new(Effects::default())), Limits::default());
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut sink_573 = Rc::clone(&observer);
     let mut call = vm
         .start(
@@ -594,7 +594,7 @@ fn shared_owned_trace_observers_forward_subscription_filtering_and_every_event_f
 }
 
 fn pack_text() -> Callable {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Str],
@@ -612,10 +612,10 @@ fn pack_text() -> Callable {
 #[test]
 fn retiring_a_vm_moves_its_results_without_copying_their_nested_payloads() {
     let target = pack_text();
-    let code = Arc::downgrade(target.program());
+    let code = Arc::downgrade(target.module());
     let effects = Rc::new(Effects::default());
     let mut vm = Vm::new(Echo(effects.clone()), Limits::default());
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut call = vm
         .start(
             target.at(unit),
@@ -625,7 +625,7 @@ fn retiring_a_vm_moves_its_results_without_copying_their_nested_payloads() {
         .unwrap();
     drop(target);
     call.drive(u64::MAX).unwrap();
-    let owner = Arc::clone(call.program());
+    let owner = Arc::clone(call.module());
     assert!(Arc::ptr_eq(&owner, &code.upgrade().unwrap()));
     let outputs = returned_values(call);
     let Value::Agg(root) = outputs[0] else {
@@ -665,7 +665,7 @@ fn snapshotting_returned_values_copies_them_and_dropping_an_unfinished_turn_canc
     let effects = Rc::new(Effects::default());
     let mut vm = Vm::new(Echo(effects.clone()), Limits::default());
     let args = [Value::Str("borrowed".into())];
-    let unit = vm.install(target.program().clone()).unwrap();
+    let unit = vm.install(target.module().clone()).unwrap();
     let mut call = vm
         .start(
             FuncRef::new(unit, target.function_id()),
@@ -674,7 +674,7 @@ fn snapshotting_returned_values_copies_them_and_dropping_an_unfinished_turn_canc
         )
         .unwrap();
     assert!(
-        Arc::ptr_eq(call.program(), target.program()),
+        Arc::ptr_eq(call.module(), target.module()),
         "every entry retains its installed code"
     );
     call.drive(u64::MAX).unwrap();
@@ -710,7 +710,7 @@ fn a_vm_retired_with_saved_computations_leaves_its_snapshot_unpinned() {
     let target = pack_text();
     let effects = Rc::new(Effects::default());
     let mut vm = Vm::new(Echo(effects), Limits::default());
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut call = vm
         .start(
             target.at(unit),
@@ -722,7 +722,7 @@ fn a_vm_retired_with_saved_computations_leaves_its_snapshot_unpinned() {
     let outputs = returned_values(call);
     // A computation waiting at its host request pins the VM's heap.
     let echo = echo();
-    let echoes = vm.install(Arc::clone(echo.program())).unwrap();
+    let echoes = vm.install(Arc::clone(echo.module())).unwrap();
     let mut waiting = vm
         .start(
             echo.at(echoes),

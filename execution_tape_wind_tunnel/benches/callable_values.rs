@@ -26,12 +26,12 @@
 //! an embedding that handles control requests itself does.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{HostTypeId, ValueType};
+use execution_tape::module::{HostTypeId, ValueType};
 use execution_tape::value::{FuncId, FuncRef, Obj, ObjHandle, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, RunStatus, TurnOptions, TurnOutcome, Vm};
 use std::{hint::black_box, sync::Arc, time::Duration};
 
@@ -76,8 +76,8 @@ enum Case {
 }
 
 /// Builds the program for `case` and returns its entry, `entry(depth) -> i64`.
-fn program(case: Case) -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn program(case: Case) -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let entry_kind = b.contract(Contract::Kind(ValueType::Closure)).unwrap();
     let shape_kind = b.contract(Contract::Kind(ValueType::U64)).unwrap();

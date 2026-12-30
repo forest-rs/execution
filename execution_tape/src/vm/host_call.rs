@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::host::SigHash;
-use crate::program::{HostSigId, SymbolId};
+use crate::module::{HostSigId, SymbolId};
 use crate::typed::VRegSlice;
 
 /// An admitted host instruction waiting for the embedding, decoded once at admission.

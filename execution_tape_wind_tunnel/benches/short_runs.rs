@@ -10,18 +10,18 @@
 //! isolates per-run overhead from per-instruction cost. `parked` reuses the argument and result
 //! buffers through `Vm::run_into`; `run` calls `Vm::run`, which returns a fresh result vector.
 //! `native` is the same arithmetic in Rust.
-//! Program construction and installation are outside timing.
+//! Module construction and installation are outside timing.
 
 use std::hint::black_box;
 use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 
 struct NoHost;
@@ -41,8 +41,8 @@ impl Host for NoHost {
 const F32: ValueType = ValueType::F32;
 
 /// `(age, chipping, fade) -> (chip, fade, gloss)`: 14 instructions.
-fn expressions() -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+fn expressions() -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let function = builder
         .declare_function(FunctionSig {
             arg_types: vec![F32, F32, F32],
@@ -70,8 +70,8 @@ fn expressions() -> Arc<VerifiedProgram> {
 }
 
 /// `(a, b, c) -> (a, b, c)`: one instruction.
-fn ret_only() -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+fn ret_only() -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let function = builder
         .declare_function(FunctionSig {
             arg_types: vec![F32, F32, F32],
@@ -91,7 +91,7 @@ fn native(age: f32, chipping: f32, fade: f32) -> [f32; 3] {
     [chip, faded, gloss]
 }
 
-fn parked(program: Arc<VerifiedProgram>, fuel: u64) -> (Vm<NoHost>, FuncRef) {
+fn parked(program: Arc<VerifiedModule>, fuel: u64) -> (Vm<NoHost>, FuncRef) {
     let mut vm = Vm::new(
         NoHost,
         Limits {

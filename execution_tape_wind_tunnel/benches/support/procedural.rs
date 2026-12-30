@@ -10,10 +10,10 @@
 
 use std::sync::Arc;
 
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::math;
-use execution_tape::program::ValueType;
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::module::ValueType;
+use execution_tape::verifier::VerifiedModule;
 
 const F32: ValueType = ValueType::F32;
 const I32: ValueType = ValueType::I32;
@@ -44,8 +44,8 @@ pub(super) fn tile_coordinates() -> (Vec<f32>, Vec<f32>) {
 }
 
 /// `stripes(u, v, freq, base) -> (r, g, b)`: 20 instructions, or 23 where `v > 0.5`.
-pub(super) fn stripes() -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+pub(super) fn stripes() -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let function = builder
         .declare_function(FunctionSig {
             arg_types: vec![F32, F32, F32, F32],
@@ -112,8 +112,8 @@ pub(super) fn stripes_native(u: f32, v: f32, freq: f32, base: f32) -> [f32; 3] {
 
 /// `noise(u, v, octaves, frequency) -> value`: hashed value noise summed over octaves, 29
 /// instructions per octave and 10 more (126 for four octaves).
-pub(super) fn noise() -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+pub(super) fn noise() -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let function = builder
         .declare_function(FunctionSig {
             arg_types: vec![F32, F32, I32, F32],

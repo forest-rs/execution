@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::*;
-use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use crate::host::{Host, HostContext, HostError, SigHash, ValueRef};
 use crate::opcode::Opcode;
 use crate::trace::{TraceLocation, TraceMask, TraceOutcome, TraceSink};
@@ -24,12 +24,12 @@ impl Host for NoHost {
 }
 
 /// Verifies `program`, keeping only the error of a rejection.
-fn verify_owned(program: Program, cfg: &VerifyConfig) -> Result<VerifiedProgram, VerifyError> {
-    verify_program_owned(program, cfg).map_err(VerifyError::from)
+fn verify_owned(program: Module, cfg: &VerifyConfig) -> Result<VerifiedModule, VerifyError> {
+    verify_module_owned(program, cfg).map_err(VerifyError::from)
 }
 
-fn program(asm: Asm, args: &[ValueType], returns: &[ValueType]) -> Program {
-    let mut builder = ProgramBuilder::new();
+fn program(asm: Asm, args: &[ValueType], returns: &[ValueType]) -> Module {
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -40,14 +40,14 @@ fn program(asm: Asm, args: &[ValueType], returns: &[ValueType]) -> Program {
         )
         .unwrap();
     let p = builder.build();
-    Program::decode(&p.encode()).unwrap()
+    Module::decode(&p.encode()).unwrap()
 }
 
-fn verify(asm: Asm, args: &[ValueType], returns: &[ValueType]) -> VerifiedProgram {
+fn verify(asm: Asm, args: &[ValueType], returns: &[ValueType]) -> VerifiedModule {
     verify_owned(program(asm, args, returns), &VerifyConfig::default()).unwrap()
 }
 
-fn run(p: &VerifiedProgram, args: &[Value]) -> Vec<Value> {
+fn run(p: &VerifiedModule, args: &[Value]) -> Vec<Value> {
     {
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(p.clone()).unwrap();
@@ -200,7 +200,7 @@ fn equal_target_arms_keep_distinct_arguments_and_loop_backedges_work() {
 
 #[test]
 fn all_scalar_and_borrowed_payload_classes_transfer_without_changing_bits() {
-    use crate::program::HostTypeId;
+    use crate::module::HostTypeId;
     use crate::value::ObjHandle;
     let types = [
         ValueType::Unit,
@@ -325,7 +325,7 @@ fn aggregate_and_closure_handles_survive_parallel_cycles_and_run_cleanup() {
         .jmp(join.with_args(&[Reg(3), Reg(2), Reg(6), Reg(5)]));
     asm.place(join).unwrap();
     asm.ret(Reg::EFFECT, &[Reg(2), Reg(3), Reg(5), Reg(6)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -593,7 +593,7 @@ fn source_headers_lexical_ends_successors_spans_and_fuel_stay_distinct() {
     impl TraceSink for Events {
         fn instr(
             &mut self,
-            _: &Program,
+            _: &Module,
             location: TraceLocation,
             end: Pc,
             span: Option<SpanId>,
@@ -604,7 +604,7 @@ fn source_headers_lexical_ends_successors_spans_and_fuel_stay_distinct() {
         }
         fn instr_end(
             &mut self,
-            _: &Program,
+            _: &Module,
             location: TraceLocation,
             next: Option<TraceLocation>,
             outcome: TraceOutcome<'_>,
@@ -626,7 +626,7 @@ fn source_headers_lexical_ends_successors_spans_and_fuel_stay_distinct() {
     let body = asm.pc();
     asm.ret(Reg::EFFECT, &[Reg(1), Reg(2)]);
     let p = verify(asm, &[ValueType::I64; 2], &[ValueType::I64; 2]);
-    let source = crate::disasm::disassemble_function(p.program(), FuncId(0)).unwrap();
+    let source = crate::disasm::disassemble_function(p.module(), FuncId(0)).unwrap();
     assert_eq!(source.executable_pc(Pc(0)), Some(branch));
     assert_eq!(source.executable_pc(header), Some(body));
     let prepared = p.function(FuncId(0)).unwrap();
@@ -798,7 +798,7 @@ fn calls_into_entry_declarations_keep_scope_locations_and_spans_together() {
     impl TraceSink for Scopes {
         fn scope_enter(
             &mut self,
-            _: &Program,
+            _: &Module,
             kind: ScopeKind,
             _: usize,
             location: TraceLocation,
@@ -811,7 +811,7 @@ fn calls_into_entry_declarations_keep_scope_locations_and_spans_together() {
         }
     }
     for indirect in [false, true] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         let entry = body.block(&[]);
@@ -961,7 +961,7 @@ fn table_dispatch_preserves_arms_and_defaults_without_truncating_indices() {
             asm.const_i64(Reg(2), n).ret(Reg::EFFECT, &[Reg(2)]);
         }
         let p = verify(asm, &[ty], &[I64]);
-        let source = crate::disasm::disassemble_function(p.program(), FuncId(0)).unwrap();
+        let source = crate::disasm::disassemble_function(p.module(), FuncId(0)).unwrap();
         let table = source.instrs().next().unwrap();
         assert_eq!(table.edge(0).unwrap().target, table.edge(1).unwrap().target);
         assert_ne!(table.edge(2).unwrap().target, table.edge(3).unwrap().target);

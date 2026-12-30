@@ -3,9 +3,9 @@
 
 //! No backend is installed in this separate integration test process.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::{TraceMask, TraceSink};
 use execution_tape::value::FuncRef;
 use execution_tape::value::{FuncId, Value};
@@ -28,7 +28,7 @@ fn runs_and_reuses_sink_without_backend() {
             unreachable!("no host instructions");
         }
     }
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(vec![ValueType::Unit, ValueType::I64]);
     body.const_i64(Reg(1), 42);

@@ -3,9 +3,9 @@
 
 //! Actual guest call-site provenance survives ordinary returns and trap unwinding.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{Program, SpanId, ValueType};
+use execution_tape::module::{Module, SpanId, ValueType};
 use execution_tape::trace::{ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink};
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
@@ -34,7 +34,7 @@ struct Calls {
 impl TraceSink for Calls {
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         _location: TraceLocation,
@@ -44,7 +44,7 @@ impl TraceSink for Calls {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -69,7 +69,7 @@ impl TraceSink for Calls {
 fn direct_function_and_closure_calls_preserve_entry_provenance_on_every_exit() {
     for mode in 0..3 {
         for traps in [false, true] {
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let closure = mode == 2;
             let mut leaf = Asm::new();
             let mut kinds = vec![ValueType::Unit];
@@ -141,7 +141,7 @@ fn direct_function_and_closure_calls_preserve_entry_provenance_on_every_exit() {
                 )
                 .unwrap();
             let program = builder.build_verified().unwrap();
-            let call_pc = execution_tape::disasm::disassemble_function(program.program(), caller)
+            let call_pc = execution_tape::disasm::disassemble_function(program.module(), caller)
                 .unwrap()
                 .instrs()
                 .find(|instruction| {

@@ -7,16 +7,16 @@ use execution_tape::trace::CodeLocation;
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{AccessSink, Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash, ValueRef},
-    program::{Pc, Program, SpanId, ValueType},
+    module::{Module, Pc, SpanId, ValueType},
     recording::{CaptureFault, RecordLimits, Recorder, ReplayOutcome},
     source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping},
     trace::{
         RegisterEvent, ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent,
     },
     value::{FuncId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, RunStatus, Trap, TurnOptions, Vm},
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -43,7 +43,7 @@ impl Host for Echo {
     }
 }
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     entry: FuncId,
     child: FuncId,
     pc: Pc,
@@ -51,7 +51,7 @@ struct Fixture {
     sources: SourceMap,
 }
 fn fixture(calls: usize, nested: bool) -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let import = b.host_sig_for(
         "echo",
         HostSig {
@@ -87,7 +87,7 @@ fn fixture(calls: usize, nested: bool) -> Fixture {
     };
     let program = Arc::new(b.build_verified().unwrap());
     let sources = SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: "message.expr".into(),
             text: "echo(message)".into(),
@@ -188,7 +188,7 @@ fn pending_request_borrows_inputs_keeps_source_and_hides_unreturned_destinations
         );
         assert_eq!(
             f.sources
-                .bind(request.program().program())
+                .bind(request.module().module())
                 .unwrap()
                 .lookup(request.location())
                 .unwrap()
@@ -693,7 +693,7 @@ fn empty_and_wide_host_boundaries_use_the_same_request_and_completion_contract()
         }
     }
     for count in [0_u32, 9, 32] {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let types = vec![ValueType::I64; count as usize];
         let import = b.host_sig_for(
             "fill",
@@ -773,11 +773,11 @@ fn cancellation_of_a_pending_host_call_is_incomplete_and_releases_only_new_aggre
 #[derive(Clone, Default)]
 struct Log(Rc<RefCell<Vec<String>>>);
 impl TraceSink for Log {
-    fn run_start(&mut self, _: &Program, entry: FuncRef, count: usize) {
+    fn run_start(&mut self, _: &Module, entry: FuncRef, count: usize) {
         let entry = entry.func;
         self.0.borrow_mut().push(format!("start {entry:?} {count}"));
     }
-    fn instr(&mut self, _: &Program, location: TraceLocation, next: Pc, _: Option<SpanId>, _: u16) {
+    fn instr(&mut self, _: &Module, location: TraceLocation, next: Pc, _: Option<SpanId>, _: u16) {
         let (func, pc) = (location.func, location.pc);
         self.0
             .borrow_mut()
@@ -785,7 +785,7 @@ impl TraceSink for Log {
     }
     fn instr_end(
         &mut self,
-        _: &Program,
+        _: &Module,
         location: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -796,7 +796,7 @@ impl TraceSink for Log {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -809,7 +809,7 @@ impl TraceSink for Log {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -821,10 +821,10 @@ impl TraceSink for Log {
             .borrow_mut()
             .push(format!("exit {kind:?} {depth} {func:?} {pc} {outcome:?}"));
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         self.0.borrow_mut().push(format!("value {event:?}"));
     }
-    fn registers(&mut self, _: &Program, event: RegisterEvent<'_>) {
+    fn registers(&mut self, _: &Module, event: RegisterEvent<'_>) {
         self.0.borrow_mut().push(format!(
             "registers {:?} {:?} {:?}",
             event.location,
@@ -832,7 +832,7 @@ impl TraceSink for Log {
             event.values.iter().collect::<Vec<_>>()
         ));
     }
-    fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
         self.0.borrow_mut().push(format!("run end {outcome:?}"));
     }
 }
@@ -960,7 +960,7 @@ fn abandonment_is_terminal_even_when_a_cancellation_observer_panics() {
     impl TraceSink for PanicOnCancellation {
         fn instr_end(
             &mut self,
-            _: &Program,
+            _: &Module,
             _: TraceLocation,
             _: Option<TraceLocation>,
             outcome: TraceOutcome<'_>,

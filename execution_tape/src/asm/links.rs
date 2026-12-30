@@ -41,7 +41,7 @@ impl fmt::Display for LinkBuildError {
 
 impl core::error::Error for LinkBuildError {}
 
-impl ProgramBuilder {
+impl ModuleBuilder {
     /// Declares a link: a call target each installed unit owns and the embedding can repoint.
     ///
     /// The link's signature is `target`'s declared signature, interned as a call signature, and
@@ -54,8 +54,8 @@ impl ProgramBuilder {
     /// disassembly and tooling, and an embedding can use them to find the link to repoint.
     ///
     /// ```
-    /// use execution_tape::{asm::{FunctionSig, ProgramBuilder, Reg}, program::ValueType};
-    /// let mut program = ProgramBuilder::new();
+    /// use execution_tape::{asm::{FunctionSig, ModuleBuilder, Reg}, module::ValueType};
+    /// let mut program = ModuleBuilder::new();
     /// let signature = FunctionSig { arg_types: vec![ValueType::I64], ret_types: vec![ValueType::I64] };
     /// let area = program.declare_function(&signature)?;
     /// let mut body = program.function_asm(area)?;

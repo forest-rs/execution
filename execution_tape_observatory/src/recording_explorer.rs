@@ -47,7 +47,7 @@ impl<'a> RecordingExplorer<'a> {
     /// Attaches explicit frontend source snapshots after exact compiled-program identity checks.
     /// A stale map is rejected before entering terminal modes.
     pub fn sources(mut self, map: &'a source::SourceMap) -> Result<Self, source::SourceError> {
-        self.sources = Some(map.bind(self.record.program().program())?);
+        self.sources = Some(map.bind(self.record.module().module())?);
         Ok(self)
     }
 

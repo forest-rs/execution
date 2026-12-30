@@ -6,12 +6,12 @@
 //! an ordinary reusable guest closure. There is no VM stack capture here.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::ValueType::{Bool, Closure, U64},
+    module::ValueType::{Bool, Closure, U64},
     trace::TraceMask,
     value::{FuncId, FuncRef, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, Vm},
 };
 
@@ -38,7 +38,7 @@ impl Host for NoHost {
     }
 }
 
-fn wind_thunk(b: &mut ProgramBuilder, name: &str, counter: u32) -> Result<FuncId> {
+fn wind_thunk(b: &mut ModuleBuilder, name: &str, counter: u32) -> Result<FuncId> {
     let f = b.declare_function(FunctionSig {
         arg_types: vec![],
         ret_types: vec![],
@@ -62,8 +62,8 @@ fn wind_thunk(b: &mut ProgramBuilder, name: &str, counter: u32) -> Result<FuncId
     Ok(f)
 }
 
-fn program() -> Result<(VerifiedProgram, FuncId)> {
-    let mut b = ProgramBuilder::new();
+fn program() -> Result<(VerifiedModule, FuncId)> {
+    let mut b = ModuleBuilder::new();
     let before = wind_thunk(&mut b, "before", ENTRIES)?;
     let after = wind_thunk(&mut b, "after", EXITS)?;
     // Final answer, parameter inside and outside, number of entries and exits.

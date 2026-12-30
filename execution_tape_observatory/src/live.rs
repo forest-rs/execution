@@ -4,7 +4,7 @@
 //! Live UI policy over the VM's borrow-scoped scheduling and inspection contract.
 
 use super::{Screen, describe, flow::Flow, palette::*, render, source_context, syntax};
-use execution_tape::program::Pc;
+use execution_tape::module::Pc;
 use execution_tape::{
     disasm::disassemble_function,
     host::{Host, ValueRef},
@@ -158,7 +158,7 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
 
     /// Attaches exact frontend source snapshots, rejecting stale maps before terminal entry.
     pub fn sources(mut self, map: &'view SourceMap) -> Result<Self, SourceError> {
-        self.sources = Some(map.bind(self.turn.program().program())?);
+        self.sources = Some(map.bind(self.turn.module().module())?);
         self.refresh_source();
         Ok(self)
     }
@@ -288,7 +288,7 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
         self.showing_origin = origin;
         if changed {
             let (flow, code) = {
-                let program = self.code_program(location.unit).program();
+                let program = self.code_program(location.unit).module();
                 match disassemble_function(program, location.func) {
                     Ok(source) => (
                         Flow::new(&source),

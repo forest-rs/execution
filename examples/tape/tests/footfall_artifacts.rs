@@ -3,12 +3,12 @@
 
 //! Read the tool's persisted artifacts as an independent consumer.
 
-use execution_tape::program::Program;
+use execution_tape::module::Module;
 use execution_tape::source::{SourceLimits, SourceMap};
 use execution_tape::trace::TraceLocation;
 use execution_tape::value::FuncId;
 use execution_tape::value::UnitId;
-use execution_tape::verifier::{VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{VerifyConfig, verify_module_owned};
 use footfall::session::capture::CaptureReader;
 use footfall::session::{OwnedLabelValue, OwnedObservation};
 use std::fs::{self, File};
@@ -21,8 +21,8 @@ fn saved_capture_resolves_instruction_locations_against_saved_program() {
         .output()
         .expect("capture tool starts");
     assert!(result.status.success(), "{result:?}");
-    let program = verify_program_owned(
-        Program::decode(&fs::read(directory.join("program.extape")).unwrap()).unwrap(),
+    let program = verify_module_owned(
+        Module::decode(&fs::read(directory.join("program.extape")).unwrap()).unwrap(),
         &VerifyConfig::default(),
     )
     .unwrap();
@@ -31,7 +31,7 @@ fn saved_capture_resolves_instruction_locations_against_saved_program() {
         SourceLimits::default(),
     )
     .unwrap();
-    let bound = sources.bind(program.program()).unwrap();
+    let bound = sources.bind(program.module()).unwrap();
     let mut reader =
         CaptureReader::new(File::open(directory.join("trace.footfall")).unwrap()).unwrap();
     let capture = reader.read_snapshot().unwrap().expect("one capture window");

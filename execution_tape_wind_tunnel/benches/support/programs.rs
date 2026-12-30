@@ -1,10 +1,10 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
-use execution_tape::program::{Program, ValueType};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
+use execution_tape::module::{Module, ValueType};
 
-pub(super) fn straight_line(instructions: u32) -> Program {
+pub(super) fn straight_line(instructions: u32) -> Module {
     let mut asm = Asm::new();
     asm.const_i64(Reg(1), 1);
     for dst in 2..instructions + 2 {
@@ -17,7 +17,7 @@ pub(super) fn straight_line(instructions: u32) -> Program {
     program(asm)
 }
 
-pub(super) fn diamonds(count: u32, registers: u32) -> Program {
+pub(super) fn diamonds(count: u32, registers: u32) -> Module {
     let mut asm = Asm::new();
     asm.const_bool(Reg(1), true);
     for reg in 2..registers {
@@ -47,7 +47,7 @@ pub(super) fn diamonds(count: u32, registers: u32) -> Program {
     program(asm)
 }
 
-pub(super) fn tuples(count: u32) -> Program {
+pub(super) fn tuples(count: u32) -> Module {
     let mut asm = Asm::new();
     asm.const_i64(Reg(1), 1);
     asm.const_bool(Reg(2), true);
@@ -67,8 +67,8 @@ pub(super) fn tuples(count: u32) -> Program {
     program(asm)
 }
 
-fn program(asm: Asm) -> Program {
-    let mut builder = ProgramBuilder::new();
+fn program(asm: Asm) -> Module {
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,

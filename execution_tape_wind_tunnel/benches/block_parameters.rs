@@ -11,7 +11,7 @@ use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_ma
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::{VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{VerifyConfig, verify_module_owned};
 use execution_tape::vm::{Limits, Vm};
 use std::hint::black_box;
 
@@ -21,7 +21,7 @@ fn benchmarks(c: &mut Criterion) {
         for typed in [false, true] {
             let mode = if typed { "arguments" } else { "moves" };
             let source = workload::rotation(width, 64, typed);
-            let verified = verify_program_owned(source.clone(), &config).unwrap();
+            let verified = verify_module_owned(source.clone(), &config).unwrap();
             let stats = verified.function(FuncId(0)).unwrap().stats();
             eprintln!(
                 "{mode}/{width}: instructions={} operands={} register_bytes={} prepared_used_bytes={} prepared_capacity_bytes={}",
@@ -56,7 +56,7 @@ fn benchmarks(c: &mut Criterion) {
                 |b, p| {
                     b.iter_batched(
                         || p.clone(),
-                        |owned| verify_program_owned(black_box(owned), black_box(&config)).unwrap(),
+                        |owned| verify_module_owned(black_box(owned), black_box(&config)).unwrap(),
                         BatchSize::SmallInput,
                     );
                 },

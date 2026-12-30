@@ -5,10 +5,10 @@
 //!
 //! `cargo run -p execution_tape_examples --bin bound_host`
 
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{HostContext, HostError, ValueRef};
 use execution_tape::host_binding::{HostFunctions, HostImport};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::Value;
@@ -54,7 +54,7 @@ fn add(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut functions = HostFunctions::new();
     functions.implement(ADD, add)?;
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let import = builder.host_import(ADD);
     let entry = builder.declare_function(FunctionSig {
         arg_types: vec![ValueType::I64],

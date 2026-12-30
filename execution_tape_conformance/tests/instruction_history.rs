@@ -3,10 +3,10 @@
 
 //! Observed paths, independently bounded from boundary recording and checked by replay.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
+use execution_tape::module::{Pc, ValueType};
 use execution_tape::opcode::Opcode;
-use execution_tape::program::{Pc, ValueType};
 use execution_tape::recording::{
     InstructionCapture, InstructionOutcome, InstructionStatus, RecordLimits, Recorder,
     ReplayOutcome,
@@ -15,7 +15,7 @@ use execution_tape::trace::{TraceMask, TraceSink};
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use std::sync::Arc;
 
@@ -32,8 +32,8 @@ impl Host for NoHost {
         Err(HostError::UnknownSymbol)
     }
 }
-fn fixture() -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn fixture() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let child = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::I64],
@@ -201,12 +201,12 @@ fn normal_recorders_have_no_instruction_history() {
     assert_eq!(record.stats().instructions, 0);
 }
 
-fn watches(program: &VerifiedProgram) -> Vec<execution_tape::recording::RegisterWatch> {
-    (0..program.program().functions.len())
+fn watches(program: &VerifiedModule) -> Vec<execution_tape::recording::RegisterWatch> {
+    (0..program.module().functions.len())
         .flat_map(|index| {
             let func = FuncId(u32::try_from(index).unwrap());
             let source =
-                execution_tape::disasm::disassemble_function(program.program(), func).unwrap();
+                execution_tape::disasm::disassemble_function(program.module(), func).unwrap();
             source
                 .instrs()
                 .map(|i| execution_tape::recording::RegisterWatch {
@@ -283,7 +283,7 @@ fn watched_inputs_local_writes_and_call_dispatch_have_honest_boundaries() {
 }
 #[test]
 fn trapping_instruction_has_inputs_but_never_successful_writes() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut a = Asm::new();
     a.set_register_types(vec![
         ValueType::Unit,
@@ -337,7 +337,7 @@ fn trapping_instruction_has_inputs_but_never_successful_writes() {
 }
 #[test]
 fn aliased_aggregate_watches_preserve_before_after_graph_identity() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut a = Asm::new();
     a.set_register_types(vec![
         ValueType::Unit,
@@ -429,7 +429,7 @@ fn replay_rejects_a_retained_successor_that_was_not_executed() {
     use execution_tape::aggregates::AggHeap;
     use execution_tape::recording::{Divergence, ReplayBoundary, ReplayError};
     use execution_tape::trace::{TraceLocation, TraceOutcome, ValueEvent};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut a = Asm::new();
     a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
     a.const_i64(Reg(1), 42);
@@ -455,9 +455,9 @@ fn replay_rejects_a_retained_successor_that_was_not_executed() {
         func: FuncId(0),
         pc: Pc(0),
     };
-    recorder.run_start(p.program(), FuncRef::new(UnitId(0), FuncId(0)), 0);
+    recorder.run_start(p.module(), FuncRef::new(UnitId(0), FuncId(0)), 0);
     recorder.values(
-        p.program(),
+        p.module(),
         ValueEvent::Entry {
             entry: FuncRef::new(UnitId(0), FuncId(0)),
             args: &[],
@@ -469,10 +469,10 @@ fn replay_rejects_a_retained_successor_that_was_not_executed() {
             units: vm.units(),
         },
     );
-    recorder.instr(p.program(), location, ret, None, Opcode::ConstI64.code());
-    recorder.instr_end(p.program(), location, Some(location), TraceOutcome::Ok); // false self-loop
+    recorder.instr(p.module(), location, ret, None, Opcode::ConstI64.code());
+    recorder.instr_end(p.module(), location, Some(location), TraceOutcome::Ok); // false self-loop
     recorder.values(
-        p.program(),
+        p.module(),
         ValueEvent::ReturnCandidate {
             location: TraceLocation {
                 unit: UnitId(0),
@@ -483,7 +483,7 @@ fn replay_rejects_a_retained_successor_that_was_not_executed() {
             aggregates: &heap,
         },
     );
-    recorder.run_end(p.program(), TraceOutcome::Ok);
+    recorder.run_end(p.module(), TraceOutcome::Ok);
     let record = recorder.finish();
     assert_eq!(record.status(), Ok(()));
     assert!(matches!(
@@ -498,7 +498,7 @@ fn replay_rejects_a_retained_successor_that_was_not_executed() {
 
 #[test]
 fn zero_budget_does_not_hide_disabled_instruction_callbacks_on_a_trap() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut a = Asm::new();
     a.set_register_types(vec![ValueType::Unit]);
     a.trap(7);

@@ -2076,13 +2076,13 @@ mod tape_tests {
     use alloc::string::ToString;
     use alloc::sync::Arc;
     use alloc::vec;
-    use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use execution_tape::host::Host;
     use execution_tape::host::{HostContext, HostError, SigHash, ValueRef};
     use execution_tape::host::{HostSig, ResourceKeyRef, sig_hash};
-    use execution_tape::program::ValueType;
+    use execution_tape::module::ValueType;
     use execution_tape::value::{FuncId, Value};
-    use execution_tape::verifier::VerifiedProgram;
+    use execution_tape::verifier::VerifiedModule;
     use execution_tape::vm::Limits;
     use execution_tape::vm::Trap;
     use std::cell::RefCell;
@@ -2106,8 +2106,8 @@ mod tape_tests {
     }
 
     /// A no-input program that traps at runtime (divide-by-zero).
-    fn trap_program() -> (Arc<VerifiedProgram>, FuncId) {
-        let mut pb = ProgramBuilder::new();
+    fn trap_program() -> (Arc<VerifiedModule>, FuncId) {
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![
             ValueType::Unit,
@@ -2133,8 +2133,8 @@ mod tape_tests {
     }
 
     /// A no-input program returning the constant `v` as output "value".
-    fn const_program(v: i64) -> (Arc<VerifiedProgram>, FuncId) {
-        let mut pb = ProgramBuilder::new();
+    fn const_program(v: i64) -> (Arc<VerifiedModule>, FuncId) {
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         a.const_i64(Reg(1), v);
@@ -2270,7 +2270,7 @@ mod tape_tests {
     #[test]
     fn rerun_without_invalidation_does_not_reexecute() {
         // Node A: returns constant 7 (named output "value").
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         a.const_i64(Reg(1), 7);
@@ -2300,8 +2300,8 @@ mod tape_tests {
 
     #[test]
     fn run_node_leaves_unrelated_dirty_work_dirty() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -2382,8 +2382,8 @@ mod tape_tests {
 
     #[test]
     fn run_node_with_report_includes_cause_paths() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -2458,8 +2458,8 @@ mod tape_tests {
 
     #[test]
     fn run_all_counts_executed_nodes() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -2494,8 +2494,8 @@ mod tape_tests {
 
     #[test]
     fn run_node_with_report_can_skip_why_paths() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -2578,8 +2578,8 @@ mod tape_tests {
 
     #[test]
     fn run_node_with_report_includes_node_labels_when_requested() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -2666,7 +2666,7 @@ mod tape_tests {
             }
         }
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for(
             "no_access",
             HostSig {
@@ -2747,7 +2747,7 @@ mod tape_tests {
             }
         }
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let host_sig = pb.host_sig_for(
             "write_input",
             HostSig {
@@ -2803,7 +2803,7 @@ mod tape_tests {
 
     #[test]
     fn run_all_errors_on_missing_input_binding() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -2914,8 +2914,8 @@ mod tape_tests {
     fn run_node_trap_keeps_closure_sibling_recoverable() {
         // target depends on node0 (traps) and node_sib (independent constant). Running target's
         // closure traps on node0; node_sib must remain recoverable rather than being dropped.
-        fn passthrough2_program() -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn passthrough2_program() -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![
                 ValueType::Unit,
@@ -2971,7 +2971,7 @@ mod tape_tests {
 
     #[test]
     fn graph_builder_errors_on_bad_entry_func() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit]);
         a.ret(Reg::EFFECT, &[]);
@@ -2996,7 +2996,7 @@ mod tape_tests {
 
     #[test]
     fn graph_builder_errors_on_input_arity_mismatch() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -3019,7 +3019,7 @@ mod tape_tests {
 
     #[test]
     fn set_input_value_errors_on_unknown_input() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -3044,8 +3044,8 @@ mod tape_tests {
 
     #[test]
     fn connect_errors_on_unknown_names() {
-        fn make_const_program(output_name: &str, v: i64) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_const_program(output_name: &str, v: i64) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.const_i64(Reg(1), v);
@@ -3063,8 +3063,8 @@ mod tape_tests {
             (Arc::new(pb.build_verified().unwrap()), f)
         }
 
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -3133,14 +3133,14 @@ mod tape_tests {
             }
         }
 
-        // Program: return kv.get(1)
+        // Module: return kv.get(1)
         let get_sig = HostSig {
             args: vec![ValueType::U64],
             rets: vec![ValueType::I64],
         };
         let get_hash = sig_hash(&get_sig);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let get_host = pb.host_sig_for("kv.get", get_sig);
 
         let mut a = Asm::new();
@@ -3266,7 +3266,7 @@ mod tape_tests {
         let get_hash = sig_hash(&get_sig);
         let set_hash = sig_hash(&set_sig);
 
-        let mut get_builder = ProgramBuilder::new();
+        let mut get_builder = ModuleBuilder::new();
         let get_host = get_builder.host_sig_for("kv.get", get_sig);
         let mut get_asm = Asm::new();
         get_asm.set_register_types(vec![ValueType::Unit, ValueType::U64, ValueType::I64]);
@@ -3287,7 +3287,7 @@ mod tape_tests {
             .unwrap();
         let get_prog = Arc::new(get_builder.build_verified().unwrap());
 
-        let mut set_builder = ProgramBuilder::new();
+        let mut set_builder = ModuleBuilder::new();
         let set_host = set_builder.host_sig_for("kv.set", set_sig);
         let mut set_asm = Asm::new();
         set_asm.set_register_types(vec![
@@ -3410,7 +3410,7 @@ mod tape_tests {
         };
         let bump_hash = sig_hash(&bump_sig);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let bump_host = pb.host_sig_for("kv.bump", bump_sig);
         let mut asm = Asm::new();
         asm.set_register_types(vec![ValueType::Unit, ValueType::U64, ValueType::I64]);
@@ -3498,7 +3498,7 @@ mod tape_tests {
             rets: vec![ValueType::I64],
         };
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let publish = pb.host_sig_for("publish", publish_sig);
         let mut asm = Asm::new();
         asm.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::I64]);
@@ -3600,7 +3600,7 @@ mod tape_tests {
         };
         let op_hash = sig_hash(&host_sig);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let op = pb.host_sig_for("flip.reads", host_sig);
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
@@ -3674,14 +3674,14 @@ mod tape_tests {
             }
         }
 
-        // Program: return kv.get(1)
+        // Module: return kv.get(1)
         let get_sig = HostSig {
             args: vec![ValueType::U64],
             rets: vec![ValueType::I64],
         };
         let get_hash = sig_hash(&get_sig);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let get_host = pb.host_sig_for("kv.get", get_sig);
 
         let mut a = Asm::new();
@@ -3739,8 +3739,8 @@ mod tape_tests {
 
     #[test]
     fn invalidating_an_input_reruns_transitive_dependents_only_when_needed() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -3807,8 +3807,8 @@ mod tape_tests {
 
     #[test]
     fn first_run_sync_clears_conservative_deps_for_zero_read_node() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -3825,8 +3825,8 @@ mod tape_tests {
             (Arc::new(pb.build_verified().unwrap()), f)
         }
 
-        fn make_const_program(output_name: &str, v: i64) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_const_program(output_name: &str, v: i64) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.const_i64(Reg(1), v);
@@ -3885,7 +3885,7 @@ mod tape_tests {
 
     #[test]
     fn duplicate_input_names_alias_same_binding() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::I64]);
         // Return arg1 where both args are named "x". If aliasing is broken, run fails with
@@ -3924,7 +3924,7 @@ mod tape_tests {
         // A constant node with no inputs (zero reads, output writes only).
         // Nodes with zero outputs cannot be tested here because they have no dirty keys
         // and are never scheduled by plan_all.
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         a.const_i64(Reg(1), 42);
@@ -3955,8 +3955,8 @@ mod tape_tests {
 
     #[test]
     fn node_last_access_returns_none_after_collection_disabled_rerun() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -3996,8 +3996,8 @@ mod tape_tests {
 
     #[test]
     fn in_place_output_update_preserves_values_across_reruns() {
-        fn make_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-            let mut pb = ProgramBuilder::new();
+        fn make_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+            let mut pb = ModuleBuilder::new();
             let mut a = Asm::new();
             a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
             a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -4551,9 +4551,9 @@ mod mixed_tests {
     use alloc::sync::Arc;
     use alloc::vec;
 
-    use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-    use execution_tape::program::ValueType;
+    use execution_tape::module::ValueType;
     use execution_tape::value::Value;
     use execution_tape::vm::Limits;
 
@@ -4620,7 +4620,7 @@ mod mixed_tests {
 
     #[test]
     fn dynamic_reads_compose_with_bound_native_and_tape_inputs() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut asm = Asm::new();
         asm.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::I64]);
         asm.i64_add(Reg(2), Reg(1), Reg(1));
@@ -4714,7 +4714,7 @@ mod mixed_tests {
     #[test]
     fn native_and_tape_nodes_share_one_graph() {
         // Tape: fn double(x: i64) -> i64 { x + x }
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::I64]);
         a.i64_add(Reg(2), Reg(1), Reg(1));

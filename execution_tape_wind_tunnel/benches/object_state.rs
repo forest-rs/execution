@@ -21,12 +21,12 @@
 //!   one `global.set` before the loop.
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{HostTypeId, ValueType};
+use execution_tape::module::{HostTypeId, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Obj, ObjHandle, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use std::hint::black_box;
 
@@ -133,9 +133,9 @@ impl Op {
 
 /// One `(iters, obj) -> u64` loop per [`Op`], in [`OPS`] order, each returning `ITERS * VALUE`
 /// when the object's field holds `VALUE`.
-fn program() -> VerifiedProgram {
+fn program() -> VerifiedModule {
     let object = ValueType::Obj(OBJECTS);
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let field = b.host_sig_for(
         "field",
         HostSig {

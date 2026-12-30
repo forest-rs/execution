@@ -5,14 +5,14 @@
 
 use execution_tape::{
     aggregates::{AggError, AggHeap},
-    asm::{Catch, FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{Catch, FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     contract::Contract,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{TagId, ValueType},
+    module::{TagId, ValueType},
     recording::{CaptureFault, RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceMask, TraceSink, ValueEvent},
     value::{AggHandle, Closure, FuncId, FuncRef, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{
         CollectError, CollectionReport, Limits, Retention, RootError, RunStatus, Trap, Turn,
         TurnOptions, Vm,
@@ -121,8 +121,8 @@ fn moving_collection_preserves_sharing_distinct_identity_and_owned_payloads() {
 }
 
 /// `make(n)` returns `(n,)` after allocating a tuple nothing keeps.
-fn revisions() -> (VerifiedProgram, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn revisions() -> (VerifiedModule, FuncId) {
+    let mut b = ModuleBuilder::new();
     let make = b
         .declare_function(sig(&[ValueType::I64], &[ValueType::Agg]))
         .unwrap();
@@ -168,7 +168,7 @@ fn replacement_histories_reclaim_obsolete_results() {
 
 #[test]
 fn failed_execution_rolls_back_its_suffix_without_losing_older_roots() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b.declare_function(sig(&[], &[])).unwrap();
     let mut a = b.function_asm(entry).unwrap();
     let tuple = a.alloc_register(ValueType::Agg);
@@ -189,7 +189,7 @@ fn failed_execution_rolls_back_its_suffix_without_losing_older_roots() {
 }
 
 /// Declares a closure body over an environment `(i64,)`, returning `i64`.
-fn captured_body(b: &mut ProgramBuilder) -> FuncId {
+fn captured_body(b: &mut ModuleBuilder) -> FuncId {
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let captured = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     b.declare_function(FunctionAbi {
@@ -200,8 +200,8 @@ fn captured_body(b: &mut ProgramBuilder) -> FuncId {
 }
 
 /// `body(env)` returns the integer its environment holds, and `apply(f)` calls the closure `f`.
-fn closures() -> (VerifiedProgram, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn closures() -> (VerifiedModule, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let body = captured_body(&mut b);
     let apply = b
         .declare_function(sig(&[ValueType::Closure], &[ValueType::I64]))
@@ -356,7 +356,7 @@ fn roots_are_checked_and_belong_to_their_vm() {
 
 /// A guest that waits at a host request while it holds live and dead values of every kind.
 struct Paused {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     entry: FuncId,
 }
 
@@ -364,7 +364,7 @@ struct Paused {
 /// tuples whose register it overwrites with an empty one, and owned strings it overwrites. It
 /// passes `kept` to `pause`, whose answer it pairs with the borrowed string and `kept`.
 fn paused() -> Paused {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let pause = b.host_sig_for(
         "pause",
         HostSig {
@@ -535,7 +535,7 @@ fn a_trap_after_collection_rolls_back_to_where_the_run_began() {
 
 /// A guest whose host builds an aggregate at one request and returns it after calling back.
 struct Promoting {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     entry: FuncId,
     nested: FuncId,
     echo: FuncId,
@@ -544,7 +544,7 @@ struct Promoting {
 /// `entry()` returns what `outer()` returns. `nested()` builds `(42,)`, passes it to `inner`
 /// and returns what `inner` returns. `echo(x)` returns `x`.
 fn promoting() -> Promoting {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let outer = b.host_sig_for(
         "outer",
         HostSig {
@@ -786,7 +786,7 @@ fn host_staging_refuses_collection_until_the_request_completes() {
 /// A guest that waits at a yielded suspension while it holds a continuation it has not resumed
 /// and an exception reference, each holding aggregates only they reach.
 struct Suspended {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     entry: FuncId,
     boxed: TagId,
 }
@@ -797,7 +797,7 @@ struct Suspended {
 /// handler, which extracts the payload. It returns the continuation's result plus the payload
 /// plus the answer.
 fn suspended() -> Suspended {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b
         .declare_tag_with_results("ask", &[ValueType::Agg.into()], &[ValueType::I64.into()])
         .unwrap();
@@ -933,7 +933,7 @@ impl TraceSink for Collections {
     fn mask(&self) -> TraceMask {
         TraceMask::VALUES
     }
-    fn values(&mut self, _: &execution_tape::program::Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &execution_tape::module::Module, event: ValueEvent<'_>) {
         if let ValueEvent::Collected { report, aggregates } = event {
             assert_eq!(
                 u64::from(aggregates.len_u32()),

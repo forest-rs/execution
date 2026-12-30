@@ -8,11 +8,11 @@
 //! was collected while the guest could still use it.
 
 use execution_tape::{
-    asm::{Asm, Catch, FunctionSig, Label, ProgramBuilder, Reg},
+    asm::{Asm, Catch, FunctionSig, Label, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{CallSigId, HostSigId, HostTypeId, Pc, TagId, ValueType},
+    module::{CallSigId, HostSigId, HostTypeId, Pc, TagId, ValueType},
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{
         ActivationId, ComputationInspection, Limits, ObjectRoot, ObjectRootOrigin, RunStatus,
         TurnOptions, Vm,
@@ -59,7 +59,7 @@ struct Imports {
 }
 
 impl Imports {
-    fn new(b: &mut ProgramBuilder) -> Self {
+    fn new(b: &mut ModuleBuilder) -> Self {
         Self {
             make: b.host_sig_for(
                 "make",
@@ -116,7 +116,7 @@ impl Collector {
 }
 
 /// Runs `entry`, answering host calls and collecting at each `collect` and yielded suspension.
-fn drive(program: &Arc<VerifiedProgram>, entry: FuncId) -> Collector {
+fn drive(program: &Arc<VerifiedModule>, entry: FuncId) -> Collector {
     let mut vm = Vm::new(NoHost, Limits::default());
     let unit = vm.install(Arc::clone(program)).unwrap();
     let mut run = vm
@@ -187,7 +187,7 @@ fn drive(program: &Arc<VerifiedProgram>, entry: FuncId) -> Collector {
 }
 
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     holder: FuncId,
     holder_suspend: Pc,
     taker: FuncId,
@@ -210,7 +210,7 @@ fn resume_handling(asm: &mut Asm, tag: TagId, handler: Label, call_sig: CallSigI
 }
 
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let host = Imports::new(&mut b);
     let pause = b.declare_tag("pause", &[]).unwrap();
     let ask = b
@@ -292,7 +292,7 @@ fn fixture() -> Fixture {
 
     // `run_paused(f)` starts `f`, collects while it is suspended at `pause`, then resumes it.
     let run_paused =
-        |b: &mut ProgramBuilder, target: FuncId, before_resume: &dyn Fn(&mut Asm, Reg) -> bool| {
+        |b: &mut ModuleBuilder, target: FuncId, before_resume: &dyn Fn(&mut Asm, Reg) -> bool| {
             let func = b.declare_function(sig(&[], &[])).unwrap();
             let mut asm = b.function_asm(func).unwrap();
             let (f, cont, rest) = (
@@ -572,7 +572,7 @@ fn returned_values<H: Host>(turn: execution_tape::vm::Turn<'_, H>) -> Vec<Value>
 fn objects_kept_in_globals_are_roots() {
     // `make` an object, keep it in global 0, overwrite the register, collect, read it back and
     // check it: only the global holds it across the collection.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let imports = Imports::new(&mut b);
     let main = b.declare_function(sig(&[], &[])).unwrap();
     let mut a = b.function_asm(main).unwrap();

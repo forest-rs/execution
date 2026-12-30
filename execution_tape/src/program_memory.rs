@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Program-scoped runtime memory.
+//! Module-scoped runtime memory.
 //!
 //! Owns aggregate storage for a VM or scheduler. VM runs append temporary nodes, then retain
 //! only the new graph reachable from returned values: committing a run compacts its suffix,

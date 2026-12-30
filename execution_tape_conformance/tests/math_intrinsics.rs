@@ -12,16 +12,16 @@
 
 use std::sync::Arc;
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::disasm::disassemble_function;
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
 use execution_tape::math;
+use execution_tape::module::ValueType::{self, F32, F64, Unit};
 use execution_tape::opcode::Opcode;
-use execution_tape::program::ValueType::{self, F32, F64, Unit};
 use execution_tape::recording::{RecordLimits, Recorder, ReplayOutcome};
 use execution_tape::trace::{TraceMask, TraceSink};
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Trap, Vm};
 
 struct NoHost;
@@ -99,12 +99,12 @@ impl Op {
 }
 
 /// Builds `f(r1, r2, r3) -> r4` whose body is `emit`.
-fn program(emit: impl FnOnce(&mut Asm), arg: ValueType, ret: ValueType) -> Arc<VerifiedProgram> {
+fn program(emit: impl FnOnce(&mut Asm), arg: ValueType, ret: ValueType) -> Arc<VerifiedModule> {
     let mut asm = Asm::new();
     asm.set_register_types(vec![Unit, arg, arg, arg, ret]);
     emit(&mut asm);
     asm.ret(Reg::EFFECT, &[Reg(4)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -123,7 +123,7 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(program: Arc<VerifiedProgram>) -> Self {
+    fn new(program: Arc<VerifiedModule>) -> Self {
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(program).unwrap();
         Self {
@@ -474,7 +474,7 @@ fn intrinsics_disassemble_with_their_operands() {
         .f32_clamp(Reg(4), Reg(1), Reg(2), Reg(3))
         .f32_round_half_away(Reg(4), Reg(4))
         .ret(Reg::EFFECT, &[Reg(4)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -507,7 +507,7 @@ fn verifier_rejects_f64_operands_to_f32_intrinsics() {
     asm.set_register_types(vec![Unit, F32, F64, F32]);
     asm.f32_pow(Reg(3), Reg(1), Reg(2))
         .ret(Reg::EFFECT, &[Reg(3)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -922,7 +922,7 @@ fn f64_intrinsics_and_clamp_traps_replay_from_a_recording() {
         .f64_cos(Reg(4), Reg(4))
         .f64_clamp(Reg(4), Reg(4), Reg(2), Reg(3))
         .ret(Reg::EFFECT, &[Reg(4)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -982,7 +982,7 @@ fn f64_intrinsics_have_their_opcodes_and_disassemble() {
         .f64_clamp(Reg(4), Reg(1), Reg(2), Reg(3))
         .f64_ln(Reg(4), Reg(4))
         .ret(Reg::EFFECT, &[Reg(4)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -1023,7 +1023,7 @@ fn verifier_rejects_f32_operands_to_f64_intrinsics() {
         asm.set_register_types(vec![Unit, F64, F32, F64]);
         emit(&mut asm);
         asm.ret(Reg::EFFECT, &[Reg(3)]);
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         builder
             .push_function_checked(
                 asm,

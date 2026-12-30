@@ -3,11 +3,11 @@
 
 //! Shared workload for the recording tool and its benchmark.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::value::Value;
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use std::sync::Arc;
 
@@ -32,9 +32,9 @@ impl Host for Echo {
 }
 
 /// A guest loop repeatedly passes the same graph through a host call.
-pub(super) fn program(calls: i64) -> Arc<VerifiedProgram> {
+pub(super) fn program(calls: i64) -> Arc<VerifiedModule> {
     assert!(calls > 0, "calls must be positive");
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let import = builder.host_sig_for(
         "echo",
         HostSig {

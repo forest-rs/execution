@@ -272,9 +272,9 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::{FunctionSig, ProgramBuilder, Reg};
+    use crate::asm::{FunctionSig, ModuleBuilder, Reg};
     use crate::host::{HostContext, HostError, SigHash, ValueRef};
-    use crate::program::ValueType;
+    use crate::module::ValueType;
     use alloc::vec;
 
     struct NoHost;
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn a_collection_names_the_saved_computation_whose_root_dangles() {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let entry = b
             .declare_function(FunctionSig {
                 arg_types: vec![ValueType::Agg],

@@ -233,7 +233,7 @@ impl<H: Host> Vm<H> {
                     unit: function.unit,
                 });
             };
-            if unit.program.program().function(function.func).is_none() {
+            if unit.program.module().function(function.func).is_none() {
                 return Err(RootError::UnknownFunction { index, function });
             }
         }

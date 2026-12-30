@@ -8,12 +8,12 @@ use execution_tape::source::{SourceDocument, SourceId, SourceLimits, SourceMap, 
 use execution_tape::trace::CodeLocation;
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{Asm, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::{Pc, Program, ValueType},
+    module::{Module, Pc, ValueType},
     trace::{TraceMask, TraceSink},
     value::Value,
-    verifier::{VerifyConfig, verify_program_owned},
+    verifier::{VerifyConfig, verify_module_owned},
     vm::{Limits, Vm},
 };
 use execution_tape_observatory::{ProgramBrowser, RecordingExplorer};
@@ -126,7 +126,7 @@ impl Parser<'_> {
         Ok(lhs)
     }
 }
-fn compile(name: String, source: String) -> Result<(Program, SourceMap), Box<dyn Error>> {
+fn compile(name: String, source: String) -> Result<(Module, SourceMap), Box<dyn Error>> {
     let mut parser = Parser {
         source: &source,
         at: 0,
@@ -178,8 +178,8 @@ fn compile(name: String, source: String) -> Result<(Program, SourceMap), Box<dyn
     ranges.push((body.pc(), expression.range.clone()));
     body.ret(Reg::EFFECT, &[result]);
     body.set_register_types(kinds);
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("Arithmetic source frontend");
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("Arithmetic source frontend");
     let entry = builder.push_function_checked(
         body,
         FunctionSig {
@@ -281,10 +281,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("example.expr".into(), EXAMPLE.into())
     };
     let (program, sources) = compile(name, source)?;
-    let prepared = std::sync::Arc::new(verify_program_owned(program, &VerifyConfig::default())?);
+    let prepared = std::sync::Arc::new(verify_module_owned(program, &VerifyConfig::default())?);
     let mut recorder = if record {
         let source = execution_tape::disasm::disassemble_function(
-            prepared.program(),
+            prepared.module(),
             execution_tape::value::FuncId(0),
         )
         .map_err(|error| format!("cannot inspect emitted function: {error:?}"))?;
@@ -325,7 +325,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(prefix) = write {
         let tape = prefix.with_extension("tape");
         let sidecar = prefix.with_extension("sources");
-        write_new(&tape, &prepared.program().encode())?;
+        write_new(&tape, &prepared.module().encode())?;
         write_new(&sidecar, &sources.encode())?;
         println!("Wrote {tape:?} and {sidecar:?}; source snapshots are included explicitly.");
         if !record {
@@ -339,7 +339,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let record = recorder.finish();
         record.status().map_err(Clone::clone)?;
         if explain {
-            let bound = sources.bind(record.program().program())?;
+            let bound = sources.bind(record.module().module())?;
             for (index, step) in record.instructions().enumerate() {
                 let source = bound
                     .lookup(step.location)
@@ -374,7 +374,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             explorer.run()?;
         }
     } else {
-        let browser = ProgramBrowser::new(prepared.program()).sources(&sources)?;
+        let browser = ProgramBrowser::new(prepared.module()).sources(&sources)?;
         if snapshot {
             print!("{}", browser.render_text(120, 36)?);
         } else {
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn parsed_operations_own_exact_source_ranges_and_execute_normally() {
         let (program, sources) = compile("example.expr".into(), EXAMPLE.into()).unwrap();
-        let prepared = verify_program_owned(program.clone(), &Default::default()).unwrap();
+        let prepared = verify_module_owned(program.clone(), &Default::default()).unwrap();
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(prepared.clone()).unwrap();
         assert_eq!(

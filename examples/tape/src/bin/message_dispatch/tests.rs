@@ -23,7 +23,7 @@ fn guest_sends_select_old_then_new_method_and_charge_callback_work() {
     let bound = report
         .caller
         .sources
-        .bind(report.caller.program.program())
+        .bind(report.caller.program.module())
         .unwrap();
     assert_eq!(
         bound.lookup(report.links[0].location).unwrap().start().line,
@@ -35,7 +35,7 @@ fn guest_sends_select_old_then_new_method_and_charge_callback_work() {
     );
     assert_ne!(report.links[0].location, report.links[1].location);
     assert!(matches!(
-        report.old.sources.bind(report.new.program.program()),
+        report.old.sources.bind(report.new.program.module()),
         Err(SourceError::ProgramMismatch)
     ));
 }
@@ -98,7 +98,7 @@ fn missing_method_reports_owned_domain_error_at_the_real_guest_send() {
     let source = report
         .caller
         .sources
-        .bind(report.caller.program.program())
+        .bind(report.caller.program.module())
         .unwrap()
         .lookup(report.links[0].location)
         .unwrap();

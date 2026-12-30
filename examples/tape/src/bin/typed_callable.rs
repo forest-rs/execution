@@ -4,10 +4,10 @@
 //! A first-class function returning a nested tuple through an exact indirect signature.
 //! Pass an optional output filename to save the program for browsing.
 
-use execution_tape::asm::{CallTarget, FunctionAbi, ProgramBuilder, Reg};
+use execution_tape::asm::{CallTarget, FunctionAbi, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::Value;
@@ -27,8 +27,8 @@ impl Host for NoHost {
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("typed_callable");
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("typed_callable");
     let integer = builder.contract(Contract::Kind(ValueType::I64))?;
     let inner = builder.contract(Contract::Tuple(&[Some(integer)]))?;
     let outer = builder.contract(Contract::Tuple(&[Some(inner)]))?;
@@ -79,7 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     builder.set_function_name(entry, "invoke_nested")?;
     let program = builder.build_verified()?;
     if let Some(path) = std::env::args_os().nth(1) {
-        std::fs::write(path, program.program().encode())?;
+        std::fs::write(path, program.module().encode())?;
     }
     let result = {
         let mut vm = Vm::new(NoHost, Limits::default());

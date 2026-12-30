@@ -10,11 +10,11 @@ use execution_tape::value::UnitId;
 use execution_tape::{
     callable::Callable,
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::{TagId, ValueType},
+    module::{TagId, ValueType},
     recording::{InstructionCapture, RecordLimits, Recorder, Recording},
     trace::{TraceLocation, TraceSink},
     value::{FuncId, Obj, ObjHandle, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{ActivationId, Limits, RunStatus, TrapInfo, Turn, TurnOptions, Vm},
 };
 use std::{
@@ -298,10 +298,10 @@ impl<'vm> Runtime<'vm> {
 
     pub(super) fn new(
         runtime_vm: &'vm mut RuntimeVm,
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
         entry: FuncId,
     ) -> Result<Self, Error> {
-        let code = program.program();
+        let code = program.module();
         let exit = (0..code.tags.len())
             .map(|index| TagId(u32::try_from(index).expect("bounded tag table")))
             .find(|&tag| code.tag_name(tag) == Some(super::program::EXIT_TAG))
@@ -314,7 +314,7 @@ impl<'vm> Runtime<'vm> {
             Callable::function(program, entry).map_err(|_| Error::Abi("missing entry"))?;
         let RuntimeVm { vm, sink } = runtime_vm;
         let sink = sink.insert(Rc::clone(&recorder));
-        let unit = vm.install(Arc::clone(callable.program())).unwrap();
+        let unit = vm.install(Arc::clone(callable.module())).unwrap();
         let run = vm.start(
             callable.at(unit),
             vec![],
@@ -362,8 +362,8 @@ impl<'vm> Runtime<'vm> {
         for frame in self.run.inspect().frames() {
             let name = self
                 .run
-                .program()
-                .program()
+                .module()
+                .module()
                 .function_name(frame.location.func)
                 .unwrap_or("unnamed");
             text.push_str(&format!(
@@ -398,7 +398,7 @@ impl<'vm> Runtime<'vm> {
             Some(Err(_)) => PolicyEnd::Trapped,
             None => PolicyEnd::Cancelled,
         };
-        let program = Arc::clone(run.program());
+        let program = Arc::clone(run.module());
         drop(run);
         // The turn has released the recorder; take it from the slot it shares with the VM's.
         let recording = recorder
@@ -442,7 +442,7 @@ impl<'vm> Runtime<'vm> {
         };
         let function = self
             .run
-            .program()
+            .module()
             .function(closure.func.func)
             .ok_or(Error::Abi("unknown closure body"))?;
         let expected = std::iter::once(ValueType::Agg).chain(args.iter().copied());

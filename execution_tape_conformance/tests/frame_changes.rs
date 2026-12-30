@@ -10,9 +10,9 @@
 //! kept frame against the frame stack on every instruction.
 
 use execution_tape::{
-    asm::{Asm, Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, Catch, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{LinkId, SpanId, ValueType},
+    module::{LinkId, SpanId, ValueType},
     trace::TraceMask,
     value::{FuncId, FuncRef, UnitId, Value},
     vm::{Limits, RunStatus, Trap, TrapInfo, TurnOptions, Vm},
@@ -63,7 +63,7 @@ fn trapped_at(error: &TrapInfo, unit: UnitId, func: FuncId, span: u64) {
 
 #[test]
 fn calls_and_returns_switch_the_running_function() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b.declare_function(sig(&[U32, U32], &[])).unwrap();
     let callee = b.declare_function(sig(&[U32], &[])).unwrap();
     let mut body = b.function_asm(callee).unwrap();
@@ -94,7 +94,7 @@ fn calls_and_returns_switch_the_running_function() {
 
 #[test]
 fn an_exception_unwinding_frames_resumes_in_its_handler() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let entry = b.declare_function(sig(&[U32], &[])).unwrap();
     let middle = b.declare_function(sig(&[], &[])).unwrap();
@@ -140,7 +140,7 @@ fn an_exception_unwinding_frames_resumes_in_its_handler() {
 
 #[test]
 fn resuming_and_suspending_a_continuation_switch_the_running_function() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let tag = b.declare_tag("yield", &[]).unwrap();
     let start_sig = b.call_sig(sig(&[U32], &[])).unwrap();
     let next_sig = b.call_sig(sig(&[], &[])).unwrap();
@@ -200,11 +200,11 @@ fn resuming_and_suspending_a_continuation_switch_the_running_function() {
 
 /// `entry(z)` asks the host and then divides by `z`; `callback(z)` divides by `z`.
 fn asks_and_calls_back() -> (
-    Arc<execution_tape::verifier::VerifiedProgram>,
+    Arc<execution_tape::verifier::VerifiedModule>,
     FuncId,
     FuncId,
 ) {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -274,8 +274,8 @@ fn a_guest_callback_and_its_return_switch_the_running_function() {
 }
 
 /// A unit whose `FuncId(1)` divides by its argument under `span`; `FuncId(0)` links to it.
-fn linked(span: u64) -> execution_tape::verifier::VerifiedProgram {
-    let mut b = ProgramBuilder::new();
+fn linked(span: u64) -> execution_tape::verifier::VerifiedModule {
+    let mut b = ModuleBuilder::new();
     let entry = b.declare_function(sig(&[U32], &[])).unwrap();
     let target = b.declare_function(sig(&[U32], &[])).unwrap();
     let mut body = b.function_asm(target).unwrap();
@@ -352,7 +352,7 @@ fn saved_id<H: Host>(turn: execution_tape::vm::Turn<'_, H>) -> execution_tape::v
 #[test]
 fn debugger_motion_tracks_identity_and_breakpoints_across_slices() {
     use execution_tape::vm::{DebugStop, StepMode};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b.declare_function(sig(&[], &[])).unwrap();
     let child = b.declare_function(sig(&[], &[])).unwrap();
     let leaf = b.declare_function(sig(&[], &[])).unwrap();
@@ -406,7 +406,7 @@ fn debugger_motion_tracks_identity_and_breakpoints_across_slices() {
 #[test]
 fn debugger_waits_for_the_host_and_reports_traps_without_reexecuting() {
     use execution_tape::vm::{DebugStop, StepMode};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let f = b.declare_function(sig(&[], &[])).unwrap();
     let host = b.host_sig_for(
         "wait",

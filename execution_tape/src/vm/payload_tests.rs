@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::*;
-use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use crate::host::{HostError, HostSig, SigHash, ValueRef};
-use crate::program::StructTypeDef;
+use crate::module::StructTypeDef;
 use alloc::vec;
 
 struct NoHost;
@@ -25,9 +25,9 @@ fn program(
     args: &[ValueType],
     rets: &[ValueType],
     kinds: Vec<ValueType>,
-    emit: impl FnOnce(&mut Asm, &mut ProgramBuilder),
-) -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+    emit: impl FnOnce(&mut Asm, &mut ModuleBuilder),
+) -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(kinds);
     emit(&mut body, &mut builder);
@@ -53,7 +53,7 @@ fn vm(limit: u64) -> Vm<NoHost> {
     )
 }
 
-fn exact_work(p: &VerifiedProgram, args: &[Value], required: u64) {
+fn exact_work(p: &VerifiedModule, args: &[Value], required: u64) {
     for limit in [required.saturating_sub(1), required] {
         let mut vm = vm(limit);
         let retained = vm
@@ -385,7 +385,7 @@ fn conversions_charge_copy_and_utf8_work_before_it_occurs() {
 
 #[test]
 fn borrowed_constants_and_guest_transfers_do_not_charge() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(vec![
         ValueType::Unit,
@@ -597,7 +597,7 @@ fn existing_aggregate_storage_is_not_charged_but_projected_root_copies_are() {
         }
     }
     let projected = |return_payload| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let bytes = b.contract(Contract::Kind(ValueType::Bytes)).unwrap();
         let tuple = b.contract(Contract::Tuple(&[Some(bytes)])).unwrap();
         let mut a = Asm::new();

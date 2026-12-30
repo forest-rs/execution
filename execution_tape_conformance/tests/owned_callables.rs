@@ -7,15 +7,15 @@ use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
     aggregates::AggHeap,
-    asm::{FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     callable::{Callable, CallableError},
     contract::Contract,
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::ValueType,
+    module::ValueType,
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::TraceSink,
     value::{Closure, FuncId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{DataWork, Limits, RunStatus, Trap, TurnOptions, Vm},
 };
 use std::sync::Arc;
@@ -39,8 +39,8 @@ fn signature(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
         ret_types: rets.to_vec(),
     }
 }
-fn maker() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn maker() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let env = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let closure = b
@@ -84,7 +84,7 @@ fn escaped() -> Callable {
     let factory = Callable::function(program, factory).unwrap();
     let mut vm = Vm::new(NoHost, Limits::default());
     let args = [Value::I64(40)];
-    let unit = vm.install(Arc::clone(factory.program())).unwrap();
+    let unit = vm.install(Arc::clone(factory.module())).unwrap();
     let mut invocation = vm
         .start(factory.at(unit), args.to_vec(), TurnOptions::default())
         .unwrap();
@@ -95,7 +95,7 @@ fn escaped() -> Callable {
 
 fn finish(callable: &Callable, args: &[Value]) -> Vec<Value> {
     let mut vm = Vm::new(NoHost, Limits::default());
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut invocation = vm
         .start(callable.at(unit), args.to_vec(), TurnOptions::default())
         .unwrap();
@@ -106,7 +106,7 @@ fn finish(callable: &Callable, args: &[Value]) -> Vec<Value> {
 #[test]
 fn escaped_closure_owns_code_and_captures_after_creator_vm_and_frames_disappear() {
     let callable = escaped();
-    let weak = Arc::downgrade(callable.program());
+    let weak = Arc::downgrade(callable.module());
     assert_eq!(
         callable
             .signature()
@@ -144,7 +144,7 @@ fn invocation_imports_are_transactional_and_do_not_accumulate_in_a_long_lived_vm
     let retained = vm.aggregates_mut().tuple_new(vec![Value::I64(99)]).unwrap();
     for cancel in [true, false, false, true] {
         let args = [Value::I64(2)];
-        let unit = vm.install(Arc::clone(callable.program())).unwrap();
+        let unit = vm.install(Arc::clone(callable.module())).unwrap();
         let mut invocation = vm
             .start(callable.at(unit), args.to_vec(), TurnOptions::default())
             .unwrap();
@@ -173,9 +173,9 @@ fn capture_import_work_is_admitted_before_allocation_and_preserved_in_replay() {
                 ..Limits::default()
             },
         );
-        let mut recorder = Recorder::new(Arc::clone(callable.program()), RecordLimits::default());
+        let mut recorder = Recorder::new(Arc::clone(callable.module()), RecordLimits::default());
         let args = [Value::I64(2)];
-        let unit = vm.install(Arc::clone(callable.program())).unwrap();
+        let unit = vm.install(Arc::clone(callable.module())).unwrap();
         let result = vm.start(
             callable.at(unit),
             args.to_vec(),
@@ -218,7 +218,7 @@ fn capture_import_work_is_admitted_before_allocation_and_preserved_in_replay() {
 
 #[test]
 fn imported_capture_work_cannot_be_replenished_by_resume_or_checked_replay() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let body = b
         .declare_function(signature(&[ValueType::Agg], &[ValueType::Agg]))
         .unwrap();
@@ -247,7 +247,7 @@ fn imported_capture_work_cannot_be_replenished_by_resume_or_checked_replay() {
             },
         );
         let mut recorder = Recorder::new(Arc::clone(&program), RecordLimits::default());
-        let unit = vm.install(Arc::clone(callable.program())).unwrap();
+        let unit = vm.install(Arc::clone(callable.module())).unwrap();
         let mut invocation = vm
             .start(
                 callable.at(unit),
@@ -310,7 +310,7 @@ fn invalid_targets_and_environment_contracts_fail_without_retaining_vm_allocatio
     .unwrap();
     let args = [Value::I64(2)];
     let mut vm = Vm::new(NoHost, Limits::default());
-    let unit = vm.install(Arc::clone(bad.program())).unwrap();
+    let unit = vm.install(Arc::clone(bad.module())).unwrap();
     let error = vm
         .start(bad.at(unit), args.to_vec(), TurnOptions::default())
         .unwrap_err();
@@ -320,7 +320,7 @@ fn invalid_targets_and_environment_contracts_fail_without_retaining_vm_allocatio
 
 #[test]
 fn capture_payloads_share_the_guest_budget_without_copying_owned_user_arguments() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let body = b
         .declare_function(signature(
             &[ValueType::Agg, ValueType::Str],
@@ -353,7 +353,7 @@ fn capture_payloads_share_the_guest_budget_without_copying_owned_user_arguments(
             },
         );
         let mut recorder = Recorder::new(Arc::clone(&program), RecordLimits::default());
-        let unit = vm.install(Arc::clone(callable.program())).unwrap();
+        let unit = vm.install(Arc::clone(callable.module())).unwrap();
         let started = vm.start(
             callable.at(unit),
             args.to_vec(),
@@ -408,7 +408,7 @@ fn capture_payloads_share_the_guest_budget_without_copying_owned_user_arguments(
 
 #[test]
 fn aliased_and_equal_but_distinct_captures_remain_distinct_after_import() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let inner = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let env = b.contract(Contract::Tuple(&[Some(inner); 3])).unwrap();
@@ -447,7 +447,7 @@ fn aliased_and_equal_but_distinct_captures_remain_distinct_after_import() {
     .unwrap();
     drop(heap);
     let mut vm = Vm::new(NoHost, Limits::default());
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut run = vm
         .start(callable.at(unit), vec![], TurnOptions::default())
         .unwrap();
@@ -466,7 +466,7 @@ fn aliased_and_equal_but_distinct_captures_remain_distinct_after_import() {
 
 #[test]
 fn a_returned_nested_closure_can_escape_another_vm_and_keep_its_original_code() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let env = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let leaf = b
@@ -509,7 +509,7 @@ fn a_returned_nested_closure_can_escape_another_vm_and_keep_its_original_code() 
     .unwrap();
     drop(heap);
     let mut vm = Vm::new(NoHost, Limits::default());
-    let unit = vm.install(Arc::clone(outer.program())).unwrap();
+    let unit = vm.install(Arc::clone(outer.module())).unwrap();
     let mut run = vm
         .start(outer.at(unit), vec![], TurnOptions::default())
         .unwrap();
@@ -527,7 +527,7 @@ fn retaining_values_requires_a_callable_and_an_exact_code_owner() {
     let bound = Callable::function(Arc::clone(&program), factory).unwrap();
     let args = [Value::I64(40)];
     let mut vm = Vm::new(NoHost, Limits::default());
-    let unit = vm.install(Arc::clone(bound.program())).unwrap();
+    let unit = vm.install(Arc::clone(bound.module())).unwrap();
     let mut run = vm
         .start(bound.at(unit), args.to_vec(), TurnOptions::default())
         .unwrap();
@@ -535,7 +535,7 @@ fn retaining_values_requires_a_callable_and_an_exact_code_owner() {
     let returned = returned_values(run);
     let closure = vm.retain_callable(&returned[0]).unwrap();
     let args = [Value::I64(2)];
-    let unit = vm.install(Arc::clone(closure.program())).unwrap();
+    let unit = vm.install(Arc::clone(closure.module())).unwrap();
     let mut run = vm
         .start(closure.at(unit), args.to_vec(), TurnOptions::default())
         .unwrap();
@@ -555,7 +555,7 @@ fn retaining_values_requires_a_callable_and_an_exact_code_owner() {
     let returned = returned_values(run);
     let retained = vm.retain_callable(&returned[0]).unwrap();
     assert!(
-        Arc::ptr_eq(retained.program(), &program),
+        Arc::ptr_eq(retained.module(), &program),
         "a retained function keeps its unit's code owner"
     );
 }
@@ -596,8 +596,8 @@ fn snapshot_adoption_rejects_ambiguous_roots_and_non_environment_bodies() {
 fn an_owned_invocation_outlives_a_discarded_or_temporary_lookup_handle() {
     let mut vm = Vm::new(NoHost, Limits::default());
     let lookup = escaped();
-    let weak = Arc::downgrade(lookup.program());
-    let unit = vm.install(Arc::clone(lookup.program())).unwrap();
+    let weak = Arc::downgrade(lookup.module());
+    let unit = vm.install(Arc::clone(lookup.module())).unwrap();
     let mut invocation = vm
         .start(lookup.at(unit), vec![Value::I64(2)], TurnOptions::default())
         .unwrap();
@@ -614,7 +614,7 @@ fn an_owned_invocation_outlives_a_discarded_or_temporary_lookup_handle() {
         "the VM explicitly retains every installed unit"
     );
     let temporary = escaped();
-    let unit = vm.install(Arc::clone(temporary.program())).unwrap();
+    let unit = vm.install(Arc::clone(temporary.module())).unwrap();
     let mut invocation = vm
         .start(
             temporary.at(unit),
@@ -636,7 +636,7 @@ fn owned_input_payloads_move_without_cloning_and_usage_includes_capture_and_gues
     impl TraceSink for InputProbe {
         fn values(
             &mut self,
-            _: &execution_tape::program::Program,
+            _: &execution_tape::module::Module,
             event: execution_tape::trace::ValueEvent<'_>,
         ) {
             if let execution_tape::trace::ValueEvent::Entry { args, work, .. } = event {
@@ -648,7 +648,7 @@ fn owned_input_payloads_move_without_cloning_and_usage_includes_capture_and_gues
             }
         }
     }
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let body = b
         .declare_function(signature(
             &[ValueType::Agg, ValueType::Str],
@@ -680,7 +680,7 @@ fn owned_input_payloads_move_without_cloning_and_usage_includes_capture_and_gues
             ..Limits::default()
         },
     );
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut invocation = vm
         .start(
             callable.at(unit),

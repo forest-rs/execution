@@ -6,15 +6,15 @@
 //! when the host has no such conversion.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
     host_binding::{HostFunctions, HostImport},
+    module::{HostTypeId, Module, Pc, ValueType},
     opcode::{Opcode, OpcodePrefix},
-    program::{HostTypeId, Pc, Program, ValueType},
     recording::{ObjectAnswer, RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceMask, TraceSink, ValueEvent},
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::{VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, RunStatus, Trap, TurnOptions, TurnOutcome, Vm},
 };
 use std::sync::Arc;
@@ -76,8 +76,8 @@ fn object(host_type: HostTypeId, handle: u64) -> Obj {
 
 /// `unbox(boxed) -> object` and `rebox(boxed) -> boxed`, which unboxes, reads the object's key
 /// and boxes it again.
-fn program() -> (Arc<VerifiedProgram>, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn program() -> (Arc<VerifiedModule>, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let unbox = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(BOXED)],
@@ -198,7 +198,7 @@ fn a_missing_or_mistyped_conversion_traps() {
 #[test]
 fn the_verifier_requires_objects_on_both_sides() {
     let build = |dst: ValueType, src: ValueType| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![src],
@@ -211,7 +211,7 @@ fn the_verifier_requires_objects_on_both_sides() {
         b.define_function(f, a).unwrap();
         b.build()
     };
-    let verify = |program: &Program| verify_program(program, &VerifyConfig::default());
+    let verify = |program: &Module| verify_module(program, &VerifyConfig::default());
     assert!(verify(&build(ValueType::Obj(OTHER), ValueType::Obj(BOXED))).is_ok());
     assert_eq!(
         verify(&build(ValueType::U64, ValueType::Obj(BOXED))).unwrap_err(),
@@ -240,7 +240,7 @@ fn obj_convert_is_a_prefixed_opcode_with_a_disassembly() {
     assert_eq!(Opcode::ObjConvert.mnemonic(), "obj.convert");
     let (program, unbox, _) = program();
     let disassembly =
-        execution_tape::disasm::disassemble_function(program.program(), unbox).unwrap();
+        execution_tape::disasm::disassemble_function(program.module(), unbox).unwrap();
     let first = disassembly.instrs().next().unwrap();
     assert!(
         first.to_string().ends_with("obj.convert r2, [r1]"),
@@ -254,7 +254,7 @@ impl TraceSink for Conversions {
     fn mask(&self) -> TraceMask {
         TraceMask::VALUES
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         if let ValueEvent::ObjectConversion {
             object,
             to,

@@ -7,20 +7,20 @@ use crate::contract::{ContractId, ContractKinds};
 use core::fmt;
 use core::mem::size_of;
 
-use super::VerifiedProgram;
+use super::VerifiedModule;
 use crate::arena::{BytesHandle, StrHandle};
+use crate::module::{Function, Pc, RegisterTypes, SpanEntry, SpanId, ValueType};
 use crate::opcode::Opcode;
-use crate::program::{Function, Pc, RegisterTypes, SpanEntry, SpanId, ValueType};
 use crate::typed::{ExecFunc, RegCounts};
 use crate::value::{AggHandle, Closure, Decimal, FuncId, Obj};
 
-/// A borrowed function in a verified program, without decoding or copying its instructions.
+/// A borrowed function in a verified module, without decoding or copying its instructions.
 ///
 /// The view exposes supported execution facts, not the interpreter's internal instruction or
 /// register layout. All counts describe this function, including unreachable instructions.
 #[derive(Clone, Copy)]
 pub struct VerifiedFunction<'a> {
-    pub(super) program: &'a VerifiedProgram,
+    pub(super) program: &'a VerifiedModule,
     pub(super) id: FuncId,
     pub(super) definition: &'a Function,
     pub(super) executable: &'a ExecFunc,
@@ -103,7 +103,7 @@ impl<'a> VerifiedFunction<'a> {
     #[must_use]
     pub fn bytecode(self) -> &'a [u8] {
         self.definition
-            .bytecode(self.program.program())
+            .bytecode(self.program.module())
             .expect("verified bytecode range")
     }
 
@@ -113,7 +113,7 @@ impl<'a> VerifiedFunction<'a> {
     #[must_use]
     pub fn spans(self) -> &'a [SpanEntry] {
         self.definition
-            .spans(self.program.program())
+            .spans(self.program.module())
             .expect("verified span range")
     }
 
@@ -121,14 +121,14 @@ impl<'a> VerifiedFunction<'a> {
     #[must_use]
     pub fn register_types(self) -> RegisterTypes<'a> {
         self.definition
-            .verified_register_types(self.program.program())
+            .verified_register_types(self.program.module())
     }
 
     /// Returns value argument types, excluding the implicit effect token.
     #[must_use]
     pub fn arg_types(self) -> ContractKinds<'a> {
         self.definition
-            .arg_types(self.program.program())
+            .arg_types(self.program.module())
             .expect("verified argument range")
     }
 
@@ -136,7 +136,7 @@ impl<'a> VerifiedFunction<'a> {
     #[must_use]
     pub fn ret_types(self) -> ContractKinds<'a> {
         self.definition
-            .ret_types(self.program.program())
+            .ret_types(self.program.module())
             .expect("verified return range")
     }
 
@@ -144,7 +144,7 @@ impl<'a> VerifiedFunction<'a> {
     #[must_use]
     pub fn arg_contracts(self) -> &'a [ContractId] {
         self.definition
-            .arg_contracts(self.program.program())
+            .arg_contracts(self.program.module())
             .expect("verified contracts")
     }
 
@@ -152,7 +152,7 @@ impl<'a> VerifiedFunction<'a> {
     #[must_use]
     pub fn ret_contracts(self) -> &'a [ContractId] {
         self.definition
-            .ret_contracts(self.program.program())
+            .ret_contracts(self.program.module())
             .expect("verified contracts")
     }
 
@@ -294,9 +294,9 @@ fn register_bytes(counts: RegCounts) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use crate::disasm::disassemble_function;
-    use crate::program::HostTypeId;
+    use crate::module::HostTypeId;
     use alloc::{format, vec, vec::Vec};
 
     #[test]
@@ -305,7 +305,7 @@ mod tests {
         // Effect token, argument, and unused declaration remain visible without a payload bank.
         body.set_register_types(vec![ValueType::Unit; 3]);
         body.ret(Reg::EFFECT, &[Reg(1)]);
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let id = builder
             .push_function_checked(
                 body,
@@ -361,7 +361,7 @@ mod tests {
                 .map(Reg)
                 .collect::<Vec<_>>(),
         );
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let id = pb
             .push_function_checked(
                 body,
@@ -421,7 +421,7 @@ mod tests {
     fn contract_views_borrow_only_the_selected_signature() {
         use crate::asm::{FunctionAbi, Reg};
         use crate::contract::Contract;
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let integer = pb.contract(Contract::Kind(ValueType::I64)).unwrap();
         let opaque = pb.contract(Contract::Kind(ValueType::Agg)).unwrap();
         let first = pb.contract(Contract::Tuple(&[Some(integer)])).unwrap();
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(function.arg_contracts(), &[first, opaque, last]);
         assert_eq!(function.ret_contracts(), &[first]);
         assert_eq!(
-            p.program().contracts.get(first),
+            p.module().contracts.get(first),
             Some(Contract::Tuple(&[Some(integer)]))
         );
     }
@@ -480,7 +480,7 @@ mod tests {
         body.place(no).unwrap();
         body.span(last_span);
         body.ret(Reg::EFFECT, &[]);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let id = pb
             .push_function_checked(
                 body,
@@ -493,7 +493,7 @@ mod tests {
         let p = pb.build_verified().unwrap();
         let f = p.function(id).unwrap();
         let instructions: Vec<_> = f.instructions().collect();
-        let source = disassemble_function(p.program(), id).unwrap();
+        let source = disassemble_function(p.module(), id).unwrap();
         let source: Vec<_> = source.instrs().map(|i| (i.pc(), i.opcode())).collect();
         assert_eq!(
             instructions
@@ -539,7 +539,7 @@ mod tests {
         body.span(span)
             .const_i64(Reg(1), 42)
             .ret(Reg::EFFECT, &[Reg(1)]);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let id = pb
             .push_function_checked(
                 body,
@@ -551,10 +551,10 @@ mod tests {
             .unwrap();
         let p = pb.build_verified().unwrap();
         let f = p.function(id).unwrap();
-        let definition = p.program().function(id).unwrap();
-        assert_eq!(f.bytecode(), definition.bytecode(p.program()).unwrap());
+        let definition = p.module().function(id).unwrap();
+        assert_eq!(f.bytecode(), definition.bytecode(p.module()).unwrap());
         assert!(f.instruction_at(Pc(0)).unwrap().starts_span);
-        assert_eq!(f.spans(), definition.spans(p.program()).unwrap());
+        assert_eq!(f.spans(), definition.spans(p.module()).unwrap());
         assert_eq!(f.bytecode().len(), f.stats().bytecode_bytes as usize);
         assert_eq!(
             f.spans()

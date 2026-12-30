@@ -3,15 +3,15 @@
 
 //! Overflow-reporting integer arithmetic (`i64.*_ovf`, `u64.*_ovf`) through the public API.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
+use execution_tape::module::{Module, ValueType};
 use execution_tape::opcode::Opcode;
-use execution_tape::program::{Program, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::{FuncId, Value};
 use execution_tape::verifier::{
-    VerifiedProgram, VerifyConfig, VerifyError, verify_program, verify_program_owned,
+    VerifiedModule, VerifyConfig, VerifyError, verify_module, verify_module_owned,
 };
 use execution_tape::vm::{Limits, Vm};
 
@@ -31,8 +31,8 @@ impl Host for NoHost {
 
 /// Builds `f(a, b) -> (a + b, ovf, a - b, ovf, a * b, ovf)` for `kind` (`I64` or `U64`),
 /// roundtripped through the wire format.
-fn program(kind: ValueType) -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+fn program(kind: ValueType) -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let rets = [
         kind,
         ValueType::Bool,
@@ -61,10 +61,10 @@ fn program(kind: ValueType) -> VerifiedProgram {
     body.ret(Reg::EFFECT, &regs);
     builder.define_function(id, body).unwrap();
     let bytes = builder.build().encode();
-    verify_program_owned(Program::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
+    verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 
-fn run(vm: &mut Vm<NoHost>, program: &VerifiedProgram, a: Value, b: Value) -> Vec<Value> {
+fn run(vm: &mut Vm<NoHost>, program: &VerifiedModule, a: Value, b: Value) -> Vec<Value> {
     let unit = vm.install(program.clone()).unwrap();
     vm.run(
         FuncRef::new(unit, FuncId(0)),
@@ -227,7 +227,7 @@ fn overflow_opcode_bytes_and_disassembly_are_stable() {
         let program = program(kind);
         let prefix = if kind == ValueType::I64 { "i64" } else { "u64" };
         let disassembly =
-            execution_tape::disasm::disassemble_function(program.program(), FuncId(0)).unwrap();
+            execution_tape::disasm::disassemble_function(program.module(), FuncId(0)).unwrap();
         let lines: Vec<_> = disassembly
             .instrs()
             .map(|instruction| {
@@ -260,7 +260,7 @@ fn verifier_requires_a_bool_flag_and_matching_operands() {
         a.set_register_types(vec![ValueType::Unit, operand, operand, result, flag]);
         a.i64_add_ovf(Reg(3), Reg(4), Reg(1), Reg(2));
         a.ret(Reg::EFFECT, &[]);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -269,7 +269,7 @@ fn verifier_requires_a_bool_flag_and_matching_operands() {
             },
         )
         .unwrap();
-        let error = verify_program(&pb.build(), &VerifyConfig::default()).unwrap_err();
+        let error = verify_module(&pb.build(), &VerifyConfig::default()).unwrap_err();
         assert!(
             matches!(error, VerifyError::RegisterTypeMismatch { .. }),
             "{result:?}/{flag:?}/{operand:?}: {error:?}"

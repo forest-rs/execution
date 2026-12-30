@@ -12,7 +12,7 @@ use execution_tape::trace::{TraceMask, TraceSink};
 use execution_tape::value::FuncId;
 use execution_tape::value::FuncRef;
 use execution_tape::value::Value;
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use execution_tape_footfall::FootfallSink;
 use footfall::runtime::Runtime;
@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let events = snapshot.events().len();
     let missed = snapshot.window().missed();
     fs::create_dir_all(&directory)?;
-    fs::write(directory.join("program.extape"), program.program().encode())?;
+    fs::write(directory.join("program.extape"), program.module().encode())?;
     // Resolve compact capture locations offline against this exact source/program pair.
     fs::write(
         directory.join("program.sources"),
@@ -98,7 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Explicit mappings to this fixture's Rust construction statements, not inferred span IDs.
-fn source_map(program: &VerifiedProgram) -> execution_tape::source::SourceMap {
+fn source_map(program: &VerifiedModule) -> execution_tape::source::SourceMap {
     use execution_tape::source::{
         SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping,
     };
@@ -136,7 +136,7 @@ fn source_map(program: &VerifiedProgram) -> execution_tape::source::SourceMap {
     ];
     let mut mappings = Vec::new();
     for &(func, statements) in statements {
-        let source = execution_tape::disasm::disassemble_function(program.program(), func)
+        let source = execution_tape::disasm::disassemble_function(program.module(), func)
             .expect("fixture decodes");
         assert_eq!(
             source.instrs().count(),
@@ -156,7 +156,7 @@ fn source_map(program: &VerifiedProgram) -> execution_tape::source::SourceMap {
         }
     }
     SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: "footfall_demo.rs".into(),
             text: text.into(),

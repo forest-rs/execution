@@ -5,8 +5,8 @@
 
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
-    program::{ConstEntry, Program, ValueType},
+    asm::{FunctionSig, ModuleBuilder, Reg},
+    module::{ConstEntry, Module, ValueType},
     source::{
         SourceDocument, SourceError, SourceId, SourceLimits, SourceMap, SourceMapping,
         SourcePosition,
@@ -16,7 +16,7 @@ use execution_tape::{
 
 #[test]
 fn headless_source_lookup_borrows_exact_text_and_byte_coordinates() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let function = builder
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -42,7 +42,7 @@ fn headless_source_lookup_borrows_exact_text_and_byte_coordinates() {
     let snapshot = "heading\né界 = 42\n";
     let start = snapshot.find('界').unwrap();
     let map = SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: "logical/source.expr".into(),
             text: snapshot.into(),
@@ -58,7 +58,7 @@ fn headless_source_lookup_borrows_exact_text_and_byte_coordinates() {
     let encoded = map.encode();
     let decoded = SourceMap::decode(&encoded, SourceLimits::default()).unwrap();
     assert_eq!(decoded.encode(), encoded);
-    let same_program = Program::decode(&program.program().encode()).unwrap();
+    let same_program = Module::decode(&program.module().encode()).unwrap();
     let bound = decoded.bind(&same_program).unwrap();
     let source = bound.lookup(mapped).unwrap();
     assert_eq!(source.text(), "界");

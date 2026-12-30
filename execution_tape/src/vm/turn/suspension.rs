@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::host::HostThrow;
-use crate::program::TagId;
+use crate::module::TagId;
 use crate::trace::SuspensionAnswer;
 use crate::typed::VRegSlice;
 use crate::value::TagRef;
@@ -81,7 +81,7 @@ impl<H: Host> fmt::Debug for PendingSuspension<'_, '_, H> {
 }
 
 impl<H: Host> PendingSuspension<'_, '_, H> {
-    fn program(&self) -> &VerifiedProgram {
+    fn module(&self) -> &VerifiedModule {
         &self
             .running
             .vm
@@ -161,7 +161,7 @@ impl<H: Host> PendingSuspension<'_, '_, H> {
     pub fn payload(&self) -> impl ExactSizeIterator<Item = ValueRef<'_>> {
         let continuation = &*self.running.continuation;
         let body = self
-            .program()
+            .module()
             .verified(self.pending.location.func)
             .expect("suspended function");
         read_registers(
@@ -194,7 +194,7 @@ impl<H: Host> PendingSuspension<'_, '_, H> {
     /// pass one later, to run its code in this turn.
     pub fn install(
         &mut self,
-        program: impl Into<Arc<VerifiedProgram>>,
+        program: impl Into<Arc<VerifiedModule>>,
     ) -> Result<UnitId, InstallError> {
         install_observed(self.running.vm, self.running.continuation, program.into())
     }
@@ -368,7 +368,7 @@ impl<H: Host> Running<'_, '_, H> {
         let unit = vm.units.unit(location.unit);
         let tag = unit.tag(pending.tag).expect("verified tag");
         let continuation = &mut *self.continuation;
-        let program = unit.program.program();
+        let program = unit.program.module();
         P::values(&mut continuation.trace, program, || {
             ValueEvent::SuspensionAnswered {
                 location,
@@ -452,7 +452,7 @@ impl<H: Host> Vm<H> {
         for (&destination, value) in destinations.iter().zip(&mut values) {
             ctx.write_owned_value(base, destination, core::mem::replace(value, Value::Unit))?;
         }
-        let program = unit.program.program();
+        let program = unit.program.module();
         let entry = program.tag(pending.tag).expect("verified tag");
         let contracts = program
             .tag_result_contracts(entry)

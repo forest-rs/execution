@@ -6,12 +6,12 @@ use execution_tape::trace::CodeLocation;
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{HostContext, HostError, HostSig, SigHash},
-    program::{Pc, ValueType},
+    module::{Pc, ValueType},
     source::{SourceDocument, SourceId, SourceLimits, SourceMapping},
     value::FuncId,
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, TurnOptions, Vm},
 };
 use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyModifiers};
@@ -35,8 +35,8 @@ impl Host for Counter {
     }
 }
 
-fn program(trap: bool) -> (VerifiedProgram, FuncId, Pc, SourceMap) {
-    let mut b = ProgramBuilder::new();
+fn program(trap: bool) -> (VerifiedModule, FuncId, Pc, SourceMap) {
+    let mut b = ModuleBuilder::new();
     let echo = b.host_sig_for(
         "publish",
         HostSig {
@@ -79,7 +79,7 @@ fn program(trap: bool) -> (VerifiedProgram, FuncId, Pc, SourceMap) {
     b.set_function_name(entry, "main").unwrap();
     let p = b.build_verified().unwrap();
     let sources = SourceMap::new(
-        p.program(),
+        p.module(),
         vec![SourceDocument {
             name: "example.expr".into(),
             text: "double(21)\npublish(answer)".into(),
@@ -111,10 +111,10 @@ fn key<H: Host>(view: &mut LiveExplorer<'_, '_, H>, key: KeyCode) {
     assert!(view.key(KeyEvent::new(key, KeyModifiers::NONE)));
 }
 
-fn object_program() -> (VerifiedProgram, FuncId) {
-    let mut b = ProgramBuilder::new();
-    b.set_program_name("Object inspection boundary");
-    let kind = ValueType::Obj(execution_tape::program::HostTypeId(1));
+fn object_program() -> (VerifiedModule, FuncId) {
+    let mut b = ModuleBuilder::new();
+    b.set_module_name("Object inspection boundary");
+    let kind = ValueType::Obj(execution_tape::module::HostTypeId(1));
     let entry = b
         .declare_function(FunctionSig {
             arg_types: vec![kind],
@@ -128,7 +128,7 @@ fn object_program() -> (VerifiedProgram, FuncId) {
 }
 fn object(handle: u64) -> Obj {
     Obj {
-        host_type: execution_tape::program::HostTypeId(1),
+        host_type: execution_tape::module::HostTypeId(1),
         handle: execution_tape::value::ObjHandle(handle),
     }
 }
@@ -296,7 +296,7 @@ fn live_frames_source_stepping_and_aggregate_contents_are_real() {
     let mut vm = Vm::new(Counter::default(), Limits::default());
     vm.aggregates_mut()
         .tuple_new(vec![Value::Obj(Obj {
-            host_type: execution_tape::program::HostTypeId(1),
+            host_type: execution_tape::module::HostTypeId(1),
             handle: execution_tape::value::ObjHandle(42),
         })])
         .unwrap();
@@ -456,7 +456,7 @@ fn focus_uses_double_borders_and_color_and_small_terminal_reports_current_size()
 
 #[test]
 fn join_declarations_cannot_create_unreachable_breakpoints_and_transfers_are_atomic() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -499,8 +499,8 @@ fn join_declarations_cannot_create_unreachable_breakpoints_and_transfers_are_ato
 }
 
 /// A unit whose `apply(f)` calls the function value `f` with 20.
-fn applies() -> VerifiedProgram {
-    let mut b = ProgramBuilder::new();
+fn applies() -> VerifiedModule {
+    let mut b = ModuleBuilder::new();
     let signature = b
         .call_sig(FunctionSig {
             arg_types: vec![ValueType::I64],

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::callable::{Callable, CallableError};
-use crate::program::LinkId;
+use crate::module::LinkId;
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
 
@@ -597,7 +597,7 @@ impl<H: Host> Turn<'_, H> {
     /// Clone this handle before consuming the turn when a retained aggregate snapshot
     /// contains function, closure or nominal type IDs.
     #[must_use]
-    pub fn program(&self) -> &Arc<VerifiedProgram> {
+    pub fn module(&self) -> &Arc<VerifiedModule> {
         &self.continuation.stack.program
     }
 
@@ -614,7 +614,7 @@ impl<H: Host> Turn<'_, H> {
     /// given, for example by a host call or as a callback.
     pub fn install(
         &mut self,
-        program: impl Into<Arc<VerifiedProgram>>,
+        program: impl Into<Arc<VerifiedModule>>,
     ) -> Result<UnitId, InstallError> {
         install_observed(self.vm, &mut self.continuation, program.into())
     }
@@ -692,7 +692,7 @@ impl<H: Host> Turn<'_, H> {
             let aggregates = vm.memory.aggs();
             running
                 .trace
-                .values(program.program(), || ValueEvent::Collected {
+                .values(program.module(), || ValueEvent::Collected {
                     report: &report,
                     aggregates,
                 });
@@ -762,7 +762,7 @@ impl<H: Host> Running<'_, '_, H> {
         );
         self.continuation
             .trace
-            .run_end(self.continuation.stack.program.program(), outcome);
+            .run_end(self.continuation.stack.program.module(), outcome);
     }
     pub(super) fn cancel(&mut self) {
         if self.continuation.stack.outcome.is_some() {
@@ -815,7 +815,7 @@ impl<H: Host> Running<'_, '_, H> {
                 pc: Pc(0),
             });
         let span = self.continuation.stack.ctx.span_at(
-            self.vm.units.unit(location.unit).program.program(),
+            self.vm.units.unit(location.unit).program.module(),
             location.func,
             location.pc.0,
         );
@@ -833,7 +833,7 @@ impl<H: Host> Running<'_, '_, H> {
             TraceOutcome::Cancelled,
         );
         self.continuation.trace.run_end(
-            self.continuation.stack.program.program(),
+            self.continuation.stack.program.module(),
             TraceOutcome::Cancelled,
         );
     }
@@ -956,13 +956,13 @@ impl<'a, H: Host> Turn<'a, H> {
         let aggregates = self.vm.memory.aggs();
         self.continuation
             .trace
-            .values(program.program(), || ValueEvent::Saved {
+            .values(program.module(), || ValueEvent::Saved {
                 stack,
                 work,
                 turn,
                 aggregates,
             });
-        self.continuation.trace.release(program.program());
+        self.continuation.trace.release(program.module());
         let mut stack = self.continuation.stack.take();
         // Host results not in staging carry only this turn's work usage; the resuming
         // turn starts its own.
@@ -1097,7 +1097,7 @@ impl<H: Host> Vm<H> {
         let stack = StackId::new(vm.number, &stack.control);
         continuation
             .trace
-            .values(program.program(), || ValueEvent::Resumed {
+            .values(program.module(), || ValueEvent::Resumed {
                 stack,
                 turn: turns,
                 limits,
@@ -1130,7 +1130,7 @@ impl Callable {
     ) -> Result<(Checkpoint, Vec<Value>, DataWork), TrapInfo> {
         let entry = self.function_id();
         vm.settle();
-        if !Arc::ptr_eq(vm.entry_program(unit)?, self.program()) {
+        if !Arc::ptr_eq(vm.entry_program(unit)?, self.module()) {
             return Err(TrapInfo {
                 unit,
                 func: entry,
@@ -1224,10 +1224,10 @@ fn report_relink<H: Host>(
     guard: Option<LinkGuard>,
 ) {
     let units = vm.units();
-    let program = units.program(unit).expect("relinked unit");
+    let program = units.module(unit).expect("relinked unit");
     continuation
         .trace
-        .values(program.program(), || ValueEvent::Relinked {
+        .values(program.module(), || ValueEvent::Relinked {
             unit,
             link,
             target,
@@ -1240,16 +1240,13 @@ fn report_relink<H: Host>(
 pub(super) fn install_observed<H: Host>(
     vm: &mut Vm<H>,
     continuation: &mut continuation::Continuation<'_>,
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
 ) -> Result<UnitId, InstallError> {
     let unit = vm.install(program)?;
     let units = vm.units();
-    let installed = units.program(unit).expect("installed unit");
+    let installed = units.module(unit).expect("installed unit");
     continuation
         .trace
-        .values(installed.program(), || ValueEvent::Installed {
-            unit,
-            units,
-        });
+        .values(installed.module(), || ValueEvent::Installed { unit, units });
     Ok(unit)
 }

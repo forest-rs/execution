@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::host::ValueRef;
-use crate::program::{Pc, Program, SpanId};
+use crate::module::{Module, Pc, SpanId};
 use crate::recording::{
     Answer, Call, CallOutcome, CaptureFault, CaptureResource, Caught, End, Entry,
     InstructionCapture, InstructionOutcome, InstructionStatus, ObjectAnswer, Propagation,
@@ -18,7 +18,7 @@ use crate::trace::{
     TraceMask, TraceOutcome, TraceSink, ValueEvent,
 };
 use crate::value::{FuncRef, UnitId};
-use crate::verifier::VerifiedProgram;
+use crate::verifier::VerifiedModule;
 use crate::vm::{LinkGuard, StackId, StoreEvent, Trap, Units};
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -39,7 +39,7 @@ use core::ops::Range;
 /// never changes the VM, host or supplied values.
 pub struct Recorder {
     history: Option<alloc::boxed::Box<History>>,
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     builder: Builder,
     entry: Option<Entry>,
     calls: Vec<Call>,
@@ -98,7 +98,7 @@ impl Recorder {
     /// Creates a recorder for a turn entering a unit of `program`.
     ///
     /// The entry unit must run this same prepared instance; other units may run any program.
-    pub fn new(program: Arc<VerifiedProgram>, limits: RecordLimits) -> Self {
+    pub fn new(program: Arc<VerifiedModule>, limits: RecordLimits) -> Self {
         Self {
             history: None,
             program,
@@ -220,17 +220,17 @@ impl Recorder {
         }
     }
     /// Checks that `program` is the entry program, before the unit table is known.
-    fn check(&mut self, program: &Program) -> bool {
-        if !core::ptr::eq(program, self.program.program()) {
+    fn check(&mut self, program: &Module) -> bool {
+        if !core::ptr::eq(program, self.program.module()) {
             self.fail(CaptureFault::ProgramMismatch);
         }
         self.fault.is_none()
     }
 
     /// Checks that an event's `program` is the program of the recorded `unit`.
-    fn check_at(&mut self, program: &Program, unit: UnitId) -> bool {
+    fn check_at(&mut self, program: &Module, unit: UnitId) -> bool {
         match self.units.get(unit.0 as usize) {
-            Some(record) if core::ptr::eq(program, record.program.program()) => {}
+            Some(record) if core::ptr::eq(program, record.program.module()) => {}
             Some(_) => self.fail(CaptureFault::ProgramMismatch),
             None => self.fail(CaptureFault::ForeignUnit),
         }
@@ -260,9 +260,9 @@ impl Recorder {
                         self.fail(CaptureFault::ForeignUnit);
                         return;
                     }
-                    let program = units.program(unit).expect("logged unit");
+                    let program = units.module(unit).expect("logged unit");
                     let (links, guards) = if installed.is_some() {
-                        let links = &program.program().links;
+                        let links = &program.module().links;
                         (
                             links
                                 .iter()
@@ -332,9 +332,7 @@ impl Recorder {
                 if was != now {
                     self.store.push(Store::Relink(RecordedRelink {
                         unit,
-                        link: crate::program::LinkId(
-                            u32::try_from(link).expect("link ids fit u32"),
-                        ),
+                        link: crate::module::LinkId(u32::try_from(link).expect("link ids fit u32")),
                         target: now.0,
                         guard: now.1,
                         relinked: self.sequence,
@@ -837,7 +835,7 @@ impl core::fmt::Debug for Recorder {
 }
 
 impl TraceSink for Recorder {
-    fn run_mask(&mut self, program: &Program, mask: TraceMask) {
+    fn run_mask(&mut self, program: &Module, mask: TraceMask) {
         if !self.check(program) {
             return;
         }
@@ -855,7 +853,7 @@ impl TraceSink for Recorder {
         let watched = self
             .units
             .get(location.unit.0 as usize)
-            .is_some_and(|unit| core::ptr::eq(unit.program.program(), self.program.program()));
+            .is_some_and(|unit| core::ptr::eq(unit.program.module(), self.program.module()));
         watched
             && self.fault.is_none()
             && self.history.as_ref().is_some_and(|h| {
@@ -866,7 +864,7 @@ impl TraceSink for Recorder {
             })
     }
 
-    fn registers(&mut self, program: &Program, event: RegisterEvent<'_>) {
+    fn registers(&mut self, program: &Module, event: RegisterEvent<'_>) {
         if !self.check_at(program, event.location.unit)
             || !self.wants_registers(event.location, event.phase)
         {
@@ -934,7 +932,7 @@ impl TraceSink for Recorder {
             }
     }
 
-    fn run_start(&mut self, program: &Program, _: FuncRef, _: usize) {
+    fn run_start(&mut self, program: &Module, _: FuncRef, _: usize) {
         if self.started || self.entry.is_some() {
             self.fail(CaptureFault::MultipleRuns);
         }
@@ -950,7 +948,7 @@ impl TraceSink for Recorder {
 
     fn instr(
         &mut self,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         _: Pc,
         _: Option<SpanId>,
@@ -967,7 +965,7 @@ impl TraceSink for Recorder {
 
     fn instr_end(
         &mut self,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -982,7 +980,7 @@ impl TraceSink for Recorder {
         history.complete_instruction(location, next, outcome);
     }
 
-    fn values(&mut self, program: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, program: &Module, event: ValueEvent<'_>) {
         super::expire_object_bytes(&mut self.object_bytes_seen, &event);
         let unit = match event {
             ValueEvent::Entry { entry, units, .. } => {
@@ -1140,7 +1138,7 @@ impl TraceSink for Recorder {
 
     fn scope_enter(
         &mut self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -1207,7 +1205,7 @@ impl TraceSink for Recorder {
 
     fn scope_exit(
         &mut self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -1246,7 +1244,7 @@ impl TraceSink for Recorder {
         self.top = frame.parent;
     }
 
-    fn attach(&mut self, _program: &Program, _attachment: crate::trace::Attachment<'_>) {
+    fn attach(&mut self, _program: &Module, _attachment: crate::trace::Attachment<'_>) {
         // A recording follows one computation from its entry: it rejoins the computation it
         // saw saved, and its open frames are still its own.
         if self.entry.is_none() {
@@ -1256,20 +1254,20 @@ impl TraceSink for Recorder {
         }
     }
 
-    fn release(&mut self, _program: &Program) {
+    fn release(&mut self, _program: &Module) {
         if self.saved.is_none() {
             self.fail(CaptureFault::InvalidSequence);
         }
     }
 
-    fn run_end(&mut self, program: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, program: &Module, outcome: TraceOutcome<'_>) {
         if let Some(history) = &mut self.history {
             history.finished = true;
             if history.has_pending() {
                 history.status = InstructionStatus::Incomplete;
             }
         }
-        if !core::ptr::eq(program, self.program.program()) {
+        if !core::ptr::eq(program, self.program.module()) {
             self.fail(CaptureFault::ProgramMismatch);
             return;
         }

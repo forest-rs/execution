@@ -4,14 +4,14 @@
 #![allow(missing_docs, reason = "integration test crate")]
 
 use execution_tape::aggregates::AggError;
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::opcode::Opcode;
-use execution_tape::program::Pc;
-use execution_tape::program::{
-    ByteRange, CallSigEntry, Const, FunctionDef, HostSymbol, Program, StructTypeDef, TypeTableDef,
+use execution_tape::module::Pc;
+use execution_tape::module::{
+    ByteRange, CallSigEntry, Const, FunctionDef, HostSymbol, Module, StructTypeDef, TypeTableDef,
     ValueType,
 };
+use execution_tape::opcode::Opcode;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::AggType;
 use execution_tape::value::Decimal;
@@ -19,7 +19,7 @@ use execution_tape::value::FuncId;
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::value::Value;
-use execution_tape::verifier::{VerifyConfig, VerifyError, verify_program, verify_program_owned};
+use execution_tape::verifier::{VerifyConfig, VerifyError, verify_module, verify_module_owned};
 use execution_tape::vm::{Limits, Trap, Vm};
 
 struct TestHost;
@@ -69,8 +69,8 @@ impl Host for TestHost {
     }
 }
 
-fn verify_owned(program: Program) -> execution_tape::verifier::VerifiedProgram {
-    verify_program_owned(program, &VerifyConfig::default()).unwrap()
+fn verify_owned(program: Module) -> execution_tape::verifier::VerifiedModule {
+    verify_module_owned(program, &VerifyConfig::default()).unwrap()
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn entry_arity_errors_allow_context_reuse() {
     let mut asm = Asm::new();
     asm.set_register_types(vec![ValueType::Unit, ValueType::I64]);
     asm.ret(Reg::EFFECT, &[Reg(1)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .push_function_checked(
             asm,
@@ -135,7 +135,7 @@ fn entry_arity_errors_allow_context_reuse() {
 fn decoder_rejects_impossible_section_counts() {
     use execution_tape::format::{DecodeError, Writer};
 
-    let encoded = ProgramBuilder::new().build().encode();
+    let encoded = ModuleBuilder::new().build().encode();
     for tag in (1..=12).filter(|&tag| tag != 11) {
         let mut payload = Writer::new();
         if tag == 9 {
@@ -148,7 +148,7 @@ fn decoder_rejects_impossible_section_counts() {
         malformed.write_uleb128_u64(payload.as_slice().len() as u64);
         malformed.write_bytes(payload.as_slice());
         assert!(matches!(
-            Program::decode(malformed.as_slice()),
+            Module::decode(malformed.as_slice()),
             Err(DecodeError::UnexpectedEof | DecodeError::OutOfBounds)
         ));
     }
@@ -158,7 +158,7 @@ fn decoder_rejects_impossible_section_counts() {
 fn decoder_rejects_impossible_nested_counts() {
     use execution_tape::format::{DecodeError, Writer};
 
-    let encoded = ProgramBuilder::new().build().encode();
+    let encoded = ModuleBuilder::new().build().encode();
     // Valid prefixes followed by an impossible field, argument, label, span, or tuple count.
     for (tag, prefix) in [
         (3, &[0, 1][..]),
@@ -178,7 +178,7 @@ fn decoder_rejects_impossible_nested_counts() {
         malformed.write_uleb128_u64(payload.as_slice().len() as u64);
         malformed.write_bytes(payload.as_slice());
         assert!(matches!(
-            Program::decode(malformed.as_slice()),
+            Module::decode(malformed.as_slice()),
             Err(DecodeError::UnexpectedEof | DecodeError::OutOfBounds)
         ));
     }
@@ -198,7 +198,7 @@ fn both_instruction_decoders_reject_impossible_register_lists() {
             DecodeError::UnexpectedEof
         ))
     ));
-    let program = Program::new(
+    let program = Module::new(
         vec![],
         vec![],
         vec![],
@@ -212,7 +212,7 @@ fn both_instruction_decoders_reject_impossible_register_lists() {
         }],
     );
     assert!(matches!(
-        verify_program(&program, &VerifyConfig::default()),
+        verify_module(&program, &VerifyConfig::default()),
         Err(VerifyError::BytecodeDecode { func: FuncId(0) })
     ));
 }
@@ -222,7 +222,7 @@ fn zero_call_depth_rejects_the_entry_frame() {
     let mut asm = Asm::new();
     asm.set_register_types(vec![ValueType::Unit]);
     asm.ret(Reg::EFFECT, &[]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -275,7 +275,7 @@ fn float_to_integer_rejects_rounded_upper_bounds() {
                 asm.f64_to_u64(Reg(2), Reg(1));
             }
             asm.ret(Reg::EFFECT, &[Reg(2)]);
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             builder
                 .push_function_checked(
                     asm,
@@ -323,7 +323,7 @@ fn verifier_preserves_tuple_shape_across_a_jump() {
     asm.place(next).unwrap();
     asm.tuple_get(Reg(3), Reg(2), 0);
     asm.ret(Reg::EFFECT, &[Reg(3)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -368,7 +368,7 @@ fn verifier_meets_tuple_shapes_at_branch_joins() {
         asm.place(join).unwrap();
         asm.tuple_get(Reg(4), Reg(3), 0);
         asm.ret(Reg::EFFECT, &[Reg(4)]);
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         builder
             .push_function_checked(
                 asm,
@@ -378,7 +378,7 @@ fn verifier_meets_tuple_shapes_at_branch_joins() {
                 },
             )
             .unwrap();
-        let result = verify_program_owned(builder.build(), &VerifyConfig::default());
+        let result = verify_module_owned(builder.build(), &VerifyConfig::default());
         if compatible {
             let program = result.unwrap();
             let mut vm = Vm::new(TestHost, Limits::default());
@@ -436,7 +436,7 @@ fn verifier_preserves_tuple_shape_through_a_loop_backedge() {
     asm.place(done).unwrap();
     asm.tuple_get(Reg(7), Reg(2), 0);
     asm.ret(Reg::EFFECT, &[Reg(7)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -458,7 +458,7 @@ fn verifier_preserves_tuple_shape_through_a_loop_backedge() {
 
 #[test]
 fn golden_program_bytes_v0_7() {
-    let mut p = Program::new(
+    let mut p = Module::new(
         vec![],
         vec![],
         vec![],
@@ -582,9 +582,9 @@ fn golden_program_bytes_v0_7() {
     let bytes = p.encode();
     assert_eq!(bytes, expected);
 
-    let back = Program::decode(&bytes).unwrap();
+    let back = Module::decode(&bytes).unwrap();
     assert_eq!(back, p);
-    verify_program(&back, &VerifyConfig::default()).unwrap();
+    verify_module(&back, &VerifyConfig::default()).unwrap();
 }
 
 #[test]
@@ -601,7 +601,7 @@ fn roundtrip_verify_run_pure_ops() {
     a.i64_add(Reg(3), Reg(1), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -611,8 +611,8 @@ fn roundtrip_verify_run_pure_ops() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -650,7 +650,7 @@ fn roundtrip_verify_run_cmp_cast_select() {
     a.i64_add(Reg(9), Reg(7), Reg(8));
     a.ret(Reg::EFFECT, &[Reg(9)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -661,8 +661,8 @@ fn roundtrip_verify_run_cmp_cast_select() {
     .unwrap();
     let p = pb.build_verified().unwrap();
 
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -692,7 +692,7 @@ fn roundtrip_verify_run_u64_ops() {
     a.u64_mul(Reg(5), Reg(4), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(5)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -702,8 +702,8 @@ fn roundtrip_verify_run_u64_ops() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -775,7 +775,7 @@ fn roundtrip_verify_run_f64_ext_ops() {
         ],
     );
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -796,8 +796,8 @@ fn roundtrip_verify_run_f64_ext_ops() {
     .unwrap();
     let p = pb.build_verified().unwrap();
 
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -820,7 +820,7 @@ fn roundtrip_verify_run_f64_ext_ops() {
 
 /// Builds `f(x) -> (floor(x), ceil(x), trunc(x), nearest(x), sqrt(x))`, roundtripped through
 /// the wire encoding and verified.
-fn f64_rounding_and_sqrt_program() -> execution_tape::verifier::VerifiedProgram {
+fn f64_rounding_and_sqrt_program() -> execution_tape::verifier::VerifiedModule {
     let mut a = Asm::new();
     a.set_register_types(vec![
         ValueType::Unit,
@@ -838,7 +838,7 @@ fn f64_rounding_and_sqrt_program() -> execution_tape::verifier::VerifiedProgram 
     a.f64_sqrt(Reg(6), Reg(1));
     a.ret(Reg::EFFECT, &[Reg(2), Reg(3), Reg(4), Reg(5), Reg(6)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -849,13 +849,13 @@ fn f64_rounding_and_sqrt_program() -> execution_tape::verifier::VerifiedProgram 
     .unwrap();
     let p = pb.build_verified().unwrap();
 
-    let bytes = p.program().encode();
-    verify_owned(Program::decode(&bytes).unwrap())
+    let bytes = p.module().encode();
+    verify_owned(Module::decode(&bytes).unwrap())
 }
 
 fn run_f64_rounding_and_sqrt(
     vm: &mut Vm<TestHost>,
-    program: &execution_tape::verifier::VerifiedProgram,
+    program: &execution_tape::verifier::VerifiedModule,
     x: f64,
 ) -> [f64; 5] {
     let unit = vm.install(program.clone()).unwrap();
@@ -999,7 +999,7 @@ fn f64_rounding_and_sqrt_require_f64_operands() {
         emit(&mut a, Reg(2), Reg(1));
         a.ret(Reg::EFFECT, &[Reg(2)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -1010,7 +1010,7 @@ fn f64_rounding_and_sqrt_require_f64_operands() {
         .unwrap();
         let p = pb.build();
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(
             matches!(err, VerifyError::RegisterTypeMismatch { .. }),
             "unexpected verifier error: {err:?}"
@@ -1045,7 +1045,7 @@ fn f64_rounding_and_sqrt_opcodes_and_disassembly() {
 
 /// Builds `f(a, b) -> (copysign(a, b), a != b, to_i64_sat(a), to_u64_sat(a))`, roundtripped
 /// through the wire encoding and verified.
-fn f64_wasm_parity_program() -> execution_tape::verifier::VerifiedProgram {
+fn f64_wasm_parity_program() -> execution_tape::verifier::VerifiedModule {
     let mut a = Asm::new();
     a.set_register_types(vec![
         ValueType::Unit,
@@ -1062,7 +1062,7 @@ fn f64_wasm_parity_program() -> execution_tape::verifier::VerifiedProgram {
     a.f64_to_u64_sat(Reg(6), Reg(1));
     a.ret(Reg::EFFECT, &[Reg(3), Reg(4), Reg(5), Reg(6)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1078,8 +1078,8 @@ fn f64_wasm_parity_program() -> execution_tape::verifier::VerifiedProgram {
     .unwrap();
     let p = pb.build_verified().unwrap();
 
-    let bytes = p.program().encode();
-    verify_owned(Program::decode(&bytes).unwrap())
+    let bytes = p.module().encode();
+    verify_owned(Module::decode(&bytes).unwrap())
 }
 
 #[test]
@@ -1204,7 +1204,7 @@ fn f64_wasm_parity_ops_require_f64_operands() {
         };
         a.ret(Reg::EFFECT, &[Reg(3)]);
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -1215,7 +1215,7 @@ fn f64_wasm_parity_ops_require_f64_operands() {
         .unwrap();
         let p = pb.build();
 
-        let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
         assert!(
             matches!(err, VerifyError::RegisterTypeMismatch { .. }),
             "{mnemonic}: unexpected verifier error: {err:?}"
@@ -1262,7 +1262,7 @@ fn roundtrip_verify_run_u64_ops_wrap() {
     a.u64_add(Reg(3), Reg(1), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1272,8 +1272,8 @@ fn roundtrip_verify_run_u64_ops_wrap() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1315,7 +1315,7 @@ fn roundtrip_verify_run_u64_bitwise_and_shifts() {
     a.u64_shl(Reg(11), Reg(10), Reg(7));
     a.ret(Reg::EFFECT, &[Reg(9), Reg(11)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1325,8 +1325,8 @@ fn roundtrip_verify_run_u64_bitwise_and_shifts() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1356,7 +1356,7 @@ fn roundtrip_verify_run_u64_ordering() {
     a.u64_ge(Reg(5), Reg(2), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3), Reg(4), Reg(5)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1366,8 +1366,8 @@ fn roundtrip_verify_run_u64_ordering() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1399,7 +1399,7 @@ fn roundtrip_verify_run_bool_bitwise() {
     a.bool_xor(Reg(5), Reg(1), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3), Reg(4), Reg(5)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1409,8 +1409,8 @@ fn roundtrip_verify_run_bool_bitwise() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1456,7 +1456,7 @@ fn roundtrip_verify_run_i64_bitwise_and_shifts() {
     a.i64_shl(Reg(11), Reg(10), Reg(7));
     a.ret(Reg::EFFECT, &[Reg(9), Reg(11)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1466,8 +1466,8 @@ fn roundtrip_verify_run_i64_bitwise_and_shifts() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1497,7 +1497,7 @@ fn roundtrip_verify_run_i64_ordering() {
     a.i64_ge(Reg(5), Reg(1), Reg(1));
     a.ret(Reg::EFFECT, &[Reg(3), Reg(4), Reg(5)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1507,8 +1507,8 @@ fn roundtrip_verify_run_i64_ordering() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1545,7 +1545,7 @@ fn roundtrip_verify_run_decimal_ops() {
     a.dec_mul(Reg(7), Reg(5), Reg(6));
     a.ret(Reg::EFFECT, &[Reg(7)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1555,8 +1555,8 @@ fn roundtrip_verify_run_decimal_ops() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1581,7 +1581,7 @@ fn vm_aligns_decimal_scales_for_addition() {
     a.dec_add(Reg(3), Reg(1), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1615,7 +1615,7 @@ fn vm_traps_decimal_overflow_on_scale_add() {
     a.dec_mul(Reg(3), Reg(1), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1657,7 +1657,7 @@ fn roundtrip_verify_run_f64_ops() {
     a.f64_mul(Reg(7), Reg(5), Reg(6));
     a.ret(Reg::EFFECT, &[Reg(7)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1667,8 +1667,8 @@ fn roundtrip_verify_run_f64_ops() {
     )
     .unwrap();
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1687,7 +1687,7 @@ fn vm_traps_on_cast_overflow() {
     a.u64_to_i64(Reg(2), Reg(1));
     a.ret(Reg::EFFECT, &[Reg(2)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -1713,7 +1713,7 @@ fn roundtrip_verify_run_host_call() {
         rets: vec![ValueType::I64],
     };
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let host_sig = pb.host_sig_for("id", sig);
 
     let mut a = Asm::new();
@@ -1731,8 +1731,8 @@ fn roundtrip_verify_run_host_call() {
     .unwrap();
 
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1750,7 +1750,7 @@ fn roundtrip_verify_run_host_call_with_aggregate_arg() {
         rets: vec![ValueType::I64],
     };
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let host_sig = pb.host_sig_for("sum_tuple2", sig);
 
     let mut a = Asm::new();
@@ -1776,8 +1776,8 @@ fn roundtrip_verify_run_host_call_with_aggregate_arg() {
     .unwrap();
 
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1790,7 +1790,7 @@ fn roundtrip_verify_run_host_call_with_aggregate_arg() {
 
 #[test]
 fn roundtrip_verify_run_call_indirect_via_func_value() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let caller = pb
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -1836,8 +1836,8 @@ fn roundtrip_verify_run_call_indirect_via_func_value() {
     pb.define_function(caller, caller_asm).unwrap();
 
     let p = pb.build_verified().unwrap();
-    let bytes = p.program().encode();
-    let back = Program::decode(&bytes).unwrap();
+    let bytes = p.module().encode();
+    let back = Module::decode(&bytes).unwrap();
     let back = verify_owned(back);
 
     let mut vm = Vm::new(TestHost, Limits::default());
@@ -1850,7 +1850,7 @@ fn roundtrip_verify_run_call_indirect_via_func_value() {
 
 #[test]
 fn roundtrip_verify_run_call_indirect_via_closure_with_env_injection() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let caller = pb
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -1920,7 +1920,7 @@ fn roundtrip_verify_run_call_indirect_via_closure_with_env_injection() {
 
 #[test]
 fn vm_traps_call_indirect_on_signature_mismatch() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let caller = pb
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Func],
@@ -1987,7 +1987,7 @@ fn vm_traps_call_indirect_on_signature_mismatch() {
 
 #[test]
 fn verifier_rejects_unknown_opcode() {
-    let p = Program::new(
+    let p = Module::new(
         vec![],
         vec![],
         vec![],
@@ -2000,7 +2000,7 @@ fn verifier_rejects_unknown_opcode() {
             spans: vec![],
         }],
     );
-    let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+    let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
     assert_eq!(
         err,
         VerifyError::UnknownOpcode {
@@ -2014,7 +2014,7 @@ fn verifier_rejects_unknown_opcode() {
 #[test]
 fn vm_traps_call_depth_on_unbounded_recursion() {
     // A function that calls itself unconditionally.
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let f = pb
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -2047,7 +2047,7 @@ fn vm_traps_call_depth_on_unbounded_recursion() {
 fn roundtrip_decode_preserves_symbols_and_consts_shape() {
     // This test exercises the various arenas (symbols, const blobs, type table packing) without
     // asserting exact bytes.
-    let p = Program::new(
+    let p = Module::new(
         vec![HostSymbol {
             symbol: "price.lookup".into(),
         }],
@@ -2058,7 +2058,7 @@ fn roundtrip_decode_preserves_symbols_and_consts_shape() {
     );
 
     let bytes = p.encode();
-    let back = Program::decode(&bytes).unwrap();
+    let back = Module::decode(&bytes).unwrap();
     assert_eq!(back, p);
 }
 
@@ -2103,7 +2103,7 @@ fn vm_loop_sum_0_to_n_minus_1() {
     a.place(l_done).unwrap();
     a.ret(Reg::EFFECT, &[Reg(1)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2130,7 +2130,7 @@ fn vm_traps_fuel_in_tight_loop() {
     a.place(l0).unwrap();
     a.jmp(l0);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2178,7 +2178,7 @@ fn vm_traps_host_call_limit_in_loop() {
         rets: vec![],
     };
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let host_sig = pb.host_sig_for("noop", sig);
 
     let mut a = Asm::new();
@@ -2227,7 +2227,7 @@ fn verifier_rejects_select_type_mismatch() {
     a.select(Reg(4), Reg(1), Reg(2), Reg(3));
     a.ret(Reg::EFFECT, &[Reg(4)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2238,7 +2238,7 @@ fn verifier_rejects_select_type_mismatch() {
     .unwrap();
     let p = pb.build();
 
-    let err = verify_program(&p, &VerifyConfig::default()).unwrap_err();
+    let err = verify_module(&p, &VerifyConfig::default()).unwrap_err();
     assert!(matches!(err, VerifyError::RegisterTypeMismatch { .. }));
 }
 
@@ -2250,7 +2250,7 @@ fn vm_traps_on_negative_i64_to_u64() {
     a.i64_to_u64(Reg(2), Reg(1));
     a.ret(Reg::EFFECT, &[Reg(2)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2287,7 +2287,7 @@ fn roundtrip_verify_run_tuple_len() {
     a.tuple_get(Reg(5), Reg(3), 1);
     a.ret(Reg::EFFECT, &[Reg(4), Reg(5)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2308,7 +2308,7 @@ fn roundtrip_verify_run_tuple_len() {
 
 #[test]
 fn roundtrip_verify_run_struct_field_count() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let type_id = pb.struct_type(StructTypeDef {
         field_names: vec!["a".into(), "b".into(), "c".into()],
         field_types: vec![ValueType::I64, ValueType::U64, ValueType::Bool],
@@ -2352,7 +2352,7 @@ fn roundtrip_verify_run_struct_field_count() {
 
 #[test]
 fn roundtrip_verify_run_array_get_imm() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let elem = pb.array_elem(ValueType::I64);
 
     let mut a = Asm::new();
@@ -2391,7 +2391,7 @@ fn roundtrip_verify_run_array_get_imm() {
 
 #[test]
 fn vm_traps_array_get_imm_oob() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let elem = pb.array_elem(ValueType::U64);
 
     let mut a = Asm::new();
@@ -2426,7 +2426,7 @@ fn vm_traps_array_get_imm_oob() {
 
 #[test]
 fn roundtrip_verify_run_bytes_len_and_str_len() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let bytes = pb.constant(Const::Bytes(vec![1, 2, 3, 4]));
     let s = pb.constant(Const::Str("aé".into())); // 3 bytes in UTF-8
 
@@ -2487,7 +2487,7 @@ fn roundtrip_verify_run_div_rem() {
     a.u64_rem(Reg(8), Reg(5), Reg(6));
     a.ret(Reg::EFFECT, &[Reg(3), Reg(4), Reg(7), Reg(8)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2528,7 +2528,7 @@ fn vm_traps_div_by_zero() {
     a.u64_div(Reg(3), Reg(1), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2561,7 +2561,7 @@ fn vm_traps_i64_div_overflow_min_over_minus_one() {
     a.i64_div(Reg(3), Reg(1), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2604,7 +2604,7 @@ fn roundtrip_verify_run_int_float_conversions() {
     a.f64_to_u64(Reg(8), Reg(7));
     a.ret(Reg::EFFECT, &[Reg(2), Reg(4), Reg(6), Reg(8)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2664,7 +2664,7 @@ fn roundtrip_verify_run_f64_div_and_comparisons() {
         &[Reg(3), Reg(4), Reg(5), Reg(6), Reg(7), Reg(8)],
     );
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2717,7 +2717,7 @@ fn roundtrip_verify_run_f64_comparisons_nan_are_false() {
     a.f64_ge(Reg(7), Reg(1), Reg(2));
     a.ret(Reg::EFFECT, &[Reg(3), Reg(4), Reg(5), Reg(6), Reg(7)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2759,7 +2759,7 @@ fn vm_traps_f64_to_int_on_nan() {
     a.f64_to_i64(Reg(2), Reg(1));
     a.ret(Reg::EFFECT, &[Reg(2)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2786,7 +2786,7 @@ fn vm_traps_f64_to_u64_on_negative() {
     a.f64_to_u64(Reg(2), Reg(1));
     a.ret(Reg::EFFECT, &[Reg(2)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2819,7 +2819,7 @@ fn roundtrip_verify_run_decimal_conversions_scale_0_only() {
     a.i64_to_dec(Reg(3), Reg(2), 2); // 42 -> 42.00 (mantissa=4200, scale=2)
     a.ret(Reg::EFFECT, &[Reg(2), Reg(3)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2847,7 +2847,7 @@ fn vm_traps_dec_to_i64_on_nonzero_scale() {
     a.dec_to_i64(Reg(2), Reg(1));
     a.ret(Reg::EFFECT, &[Reg(2)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -2868,7 +2868,7 @@ fn vm_traps_dec_to_i64_on_nonzero_scale() {
 
 #[test]
 fn roundtrip_verify_run_bytes_and_string_ops() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let a_bytes = pb.constant(Const::Bytes(vec![1, 2, 3]));
     let b_bytes = pb.constant(Const::Bytes(vec![4, 5]));
     let a_str = pb.constant(Const::Str("hi".into()));
@@ -2947,7 +2947,7 @@ fn roundtrip_verify_run_bytes_and_string_ops() {
 
 #[test]
 fn vm_traps_str_slice_on_non_boundary() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let s = pb.constant(Const::Str("é".into())); // 2 bytes
 
     let mut a = Asm::new();
@@ -2984,7 +2984,7 @@ fn vm_traps_str_slice_on_non_boundary() {
 
 #[test]
 fn vm_traps_bytes_to_str_on_invalid_utf8() {
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let b = pb.constant(Const::Bytes(vec![0xFF]));
 
     let mut a = Asm::new();

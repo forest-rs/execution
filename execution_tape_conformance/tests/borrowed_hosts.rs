@@ -5,12 +5,12 @@
 
 use std::sync::Arc;
 
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Trap, Vm};
 
 /// Appends each argument to a log it borrows.
@@ -51,8 +51,8 @@ impl Host for Parked {
 }
 
 /// `f(x: i64) -> (i64, (i64,))`: logs `x` and returns the log length and a tuple holding `x`.
-fn program() -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+fn program() -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::I64],

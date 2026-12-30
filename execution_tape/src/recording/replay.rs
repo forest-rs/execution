@@ -3,7 +3,7 @@
 
 use crate::aggregates::{AggError, AggHeap, ValueSnapshot};
 use crate::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use crate::program::{HostSigId, LinkId, Pc, Program, SpanId};
+use crate::module::{HostSigId, LinkId, Module, Pc, SpanId};
 use crate::recording::control::Action;
 use crate::recording::{
     AggregateId, Answer, CallOutcome, CaptureFault, End, ObjectAnswer, RecordedObjectQuery,
@@ -13,7 +13,7 @@ use crate::trace::{
     ScopeKind, SuspensionAnswer, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent,
 };
 use crate::value::{AggHandle, AggType, Closure, FuncRef, Obj, TagRef, UnitId, Value};
-use crate::verifier::VerifiedProgram;
+use crate::verifier::VerifiedModule;
 use crate::vm::{InstallError, LinkGuard, RelinkError, Trap, TrapInfo, Units, Vm};
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
@@ -32,7 +32,7 @@ pub enum Divergence {
         /// Observed replay instruction, if any.
         actual: Option<TraceLocation>,
     },
-    /// A different program-local import was invoked.
+    /// A different module-local import was invoked.
     Import {
         /// Recorded import.
         expected: HostSigId,
@@ -775,7 +775,7 @@ fn check_sequence(state: &State, expected: usize) -> Result<(), ReplayError> {
 
 /// Where replay repeats installs and relinks: a waiting host request or a waiting suspension.
 trait Installs {
-    fn install(&mut self, program: Arc<VerifiedProgram>) -> Result<UnitId, InstallError>;
+    fn install(&mut self, program: Arc<VerifiedModule>) -> Result<UnitId, InstallError>;
     fn relink(&mut self, relink: &RecordedRelink) -> Result<(), RelinkError>;
     fn units(&self) -> Units<'_>;
     /// Defines a recorded tag; only the VM between turns can.
@@ -784,7 +784,7 @@ trait Installs {
     }
 }
 impl Installs for crate::vm::PendingHostCall<'_, '_, NoReplayEffects<'_>> {
-    fn install(&mut self, program: Arc<VerifiedProgram>) -> Result<UnitId, InstallError> {
+    fn install(&mut self, program: Arc<VerifiedModule>) -> Result<UnitId, InstallError> {
         Self::install(self, program)
     }
     fn relink(&mut self, relink: &RecordedRelink) -> Result<(), RelinkError> {
@@ -801,7 +801,7 @@ impl Installs for crate::vm::PendingHostCall<'_, '_, NoReplayEffects<'_>> {
     }
 }
 impl Installs for crate::vm::PendingSuspension<'_, '_, NoReplayEffects<'_>> {
-    fn install(&mut self, program: Arc<VerifiedProgram>) -> Result<UnitId, InstallError> {
+    fn install(&mut self, program: Arc<VerifiedModule>) -> Result<UnitId, InstallError> {
         Self::install(self, program)
     }
     fn relink(&mut self, relink: &RecordedRelink) -> Result<(), RelinkError> {
@@ -818,7 +818,7 @@ impl Installs for crate::vm::PendingSuspension<'_, '_, NoReplayEffects<'_>> {
     }
 }
 impl<H: Host> Installs for Vm<H> {
-    fn install(&mut self, program: Arc<VerifiedProgram>) -> Result<UnitId, InstallError> {
+    fn install(&mut self, program: Arc<VerifiedModule>) -> Result<UnitId, InstallError> {
         Self::install(self, program)
     }
     fn relink(&mut self, relink: &RecordedRelink) -> Result<(), RelinkError> {
@@ -1121,7 +1121,7 @@ impl Host for NoReplayEffects<'_> {
     }
 
     /// The next recorded conversion, checked like [`Self::object_key`]'s keys.
-    fn convert_object(&self, _: Obj, _: crate::program::HostTypeId) -> Option<Obj> {
+    fn convert_object(&self, _: Obj, _: crate::module::HostTypeId) -> Option<Obj> {
         match self.next_answer()? {
             ObjectAnswer::Converted { converted, .. } => converted,
             ObjectAnswer::Key(_)
@@ -1200,7 +1200,7 @@ impl TraceSink for Check<'_> {
             }
     }
 
-    fn registers(&mut self, _: &Program, event: crate::trace::RegisterEvent<'_>) {
+    fn registers(&mut self, _: &Module, event: crate::trace::RegisterEvent<'_>) {
         let mut state = self.state.borrow_mut();
         if state.error.is_some() {
             return;
@@ -1245,7 +1245,7 @@ impl TraceSink for Check<'_> {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -1278,7 +1278,7 @@ impl TraceSink for Check<'_> {
 
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         _: usize,
         _: TraceLocation,
@@ -1302,7 +1302,7 @@ impl TraceSink for Check<'_> {
 
     fn instr(
         &mut self,
-        _: &Program,
+        _: &Module,
         location: TraceLocation,
         _: Pc,
         _: Option<SpanId>,
@@ -1341,7 +1341,7 @@ impl TraceSink for Check<'_> {
 
     fn instr_end(
         &mut self,
-        _: &Program,
+        _: &Module,
         location: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -1380,7 +1380,7 @@ impl TraceSink for Check<'_> {
             state.error = Some(state.mismatch(Divergence::Instruction));
         }
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         let mut state = self.state.borrow_mut();
         super::expire_object_bytes(&mut state.object_bytes_seen, &event);
         if state.error.is_some() {
@@ -2373,9 +2373,9 @@ fn same_trap(a: &TrapInfo, b: &TrapInfo) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use crate::host::HostSig;
-    use crate::program::ValueType;
+    use crate::module::ValueType;
     use crate::recording::{Call, RecordLimits, Recorder};
     use crate::value::{FuncId, FuncRef};
 
@@ -2403,7 +2403,7 @@ mod tests {
         } else {
             ValueType::I64
         };
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![ValueType::Unit, kind, kind]);
         if host {
@@ -2459,7 +2459,7 @@ mod tests {
         let mut record = record(false, false);
         record.replay().unwrap();
         // A program declaring a tag binds a tag the recorded unit never had.
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         builder.declare_tag("extra", &[]).unwrap();
         record.units[0].program = Arc::new(builder.build_verified().unwrap());
         assert!(matches!(
@@ -2474,7 +2474,7 @@ mod tests {
             })
         ));
         // An import nothing defines cannot be installed at all.
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         builder.import_tag("missing", &[]).unwrap();
         record.units[0].program = Arc::new(builder.build_verified().unwrap());
         assert!(matches!(
@@ -2489,7 +2489,7 @@ mod tests {
     fn callback_recording() -> Recording {
         use crate::trace::TraceSink;
         use crate::vm::{RunStatus, TurnOptions};
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let sig = FunctionSig {
             arg_types: vec![ValueType::I64],
             ret_types: vec![ValueType::I64],
@@ -2627,7 +2627,7 @@ mod tests {
     #[test]
     fn changed_payload_budget_diagnostic_fields_are_rejected() {
         for field in 0..3 {
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let mut body = Asm::new();
             body.set_register_types(vec![ValueType::Unit, ValueType::Bytes]);
             body.ret(Reg::EFFECT, &[Reg(1)]);
@@ -2792,8 +2792,8 @@ mod tests {
 
     /// A recording of `f(obj) = key(obj) + key(obj)`.
     fn keyed_recording() -> Recording {
-        let object = ValueType::Obj(crate::program::HostTypeId(1));
-        let mut builder = ProgramBuilder::new();
+        let object = ValueType::Obj(crate::module::HostTypeId(1));
+        let mut builder = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![
             ValueType::Unit,
@@ -2819,7 +2819,7 @@ mod tests {
         let unit = vm.install(Arc::clone(&program)).unwrap();
         let mut recorder = Recorder::new(program, RecordLimits::default());
         let arg = Value::Obj(Obj {
-            host_type: crate::program::HostTypeId(1),
+            host_type: crate::module::HostTypeId(1),
             handle: crate::value::ObjHandle(4),
         });
         vm.run(
@@ -2863,8 +2863,8 @@ mod tests {
 
     /// A recording of `f(obj) = { obj.0 := obj.0 + obj.0; obj.0 }`.
     fn field_recording() -> Recording {
-        let object = ValueType::Obj(crate::program::HostTypeId(1));
-        let mut builder = ProgramBuilder::new();
+        let object = ValueType::Obj(crate::module::HostTypeId(1));
+        let mut builder = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![ValueType::Unit, object, ValueType::U64]);
         body.obj_field(Reg(2), Reg(1), 0)
@@ -2886,7 +2886,7 @@ mod tests {
         let unit = vm.install(Arc::clone(&program)).unwrap();
         let mut recorder = Recorder::new(program, RecordLimits::default());
         let arg = Value::Obj(Obj {
-            host_type: crate::program::HostTypeId(1),
+            host_type: crate::module::HostTypeId(1),
             handle: crate::value::ObjHandle(4),
         });
         let result = vm
@@ -3008,7 +3008,7 @@ mod tests {
 
     #[test]
     fn repeated_calls_at_one_instruction_report_the_exact_ordinal() {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![
             ValueType::Unit,
@@ -3073,7 +3073,7 @@ mod tests {
     }
 
     fn thrown_record() -> Recording {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let failed = builder
             .declare_tag("failed", &[ValueType::I64.into()])
             .unwrap();
@@ -3106,7 +3106,7 @@ mod tests {
     #[test]
     fn changed_or_missing_catch_is_rejected() {
         let record = || {
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let failed = builder
                 .declare_tag("failed", &[ValueType::I64.into()])
                 .unwrap();
@@ -3167,7 +3167,7 @@ mod tests {
     #[test]
     fn a_rethrow_must_link_to_its_recorded_original() {
         let record = || {
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let failed = builder
                 .declare_tag("failed", &[ValueType::I64.into()])
                 .unwrap();
@@ -3301,7 +3301,7 @@ mod tests {
             }
         }
         for remove_work in [false, true] {
-            let mut b = ProgramBuilder::new();
+            let mut b = ModuleBuilder::new();
             let entry = b
                 .declare_function(FunctionSig {
                     arg_types: vec![],
@@ -3363,7 +3363,7 @@ mod tests {
     /// answers `x + 1`.
     fn yielded_record() -> Recording {
         use crate::vm::{RunStatus, TurnOptions};
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let ask = b
             .declare_tag_with_results("ask", &[ValueType::I64.into()], &[ValueType::I64.into()])
             .unwrap();

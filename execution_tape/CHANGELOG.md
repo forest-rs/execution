@@ -20,7 +20,7 @@ This release has an [MSRV][] of 1.88.
   `VerifiedFunction::instruction_at`. Use `InstructionInfo::starts_span` for
   source breakpoints, including self-loops.
 - Extend `HostFunctions::catalog()` with runtime host declarations and validate
-  them with `VerifiedProgram::check_host_catalog`.
+  them with `VerifiedModule::check_host_catalog`.
   Checked bindings and validation report reachable uses of rejected imports in
   `ImportError::sites`. Existing static declarations still work unchanged.
 - `Turn::drive_until` supports bounded breakpoint checks and activation-aware
@@ -40,6 +40,10 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- Rename `program::Program`, `ProgramBuilder` and `VerifiedProgram` to
+  `module::Module`, `ModuleBuilder` and `VerifiedModule`. Use `verify_module*`,
+  `set_module_name` and `module()` in place of their program counterparts.
+  Installation still returns a VM-local `UnitId`.
 - The tape wire format advances from 0.6 to 0.7. Rebuild serialized programs
   and matching source maps together. Readers require an exact version match.
 

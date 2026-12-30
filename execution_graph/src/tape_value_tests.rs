@@ -4,10 +4,10 @@
 use super::*;
 use crate::{ExecutionGraph, TapeExecutor};
 use execution_tape::aggregates::AggShape;
-use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{StructTypeDef, ValueType};
+use execution_tape::module::{StructTypeDef, ValueType};
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::value::{Closure, FuncId};
@@ -15,7 +15,7 @@ use execution_tape::vm::{Limits, RunStatus, TurnOptions, Vm};
 
 #[test]
 fn exported_graph_closure_survives_output_removal_and_executor_destruction() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let integer = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
     let environment = builder.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let body = builder
@@ -70,7 +70,7 @@ fn exported_graph_closure_survives_output_removal_and_executor_destruction() {
     );
     assert!(weak.upgrade().is_some(), "export owns its code");
     let mut vm = Vm::new(HostProbe::default(), Limits::default());
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut call = vm
         .start(
             callable.at(unit),
@@ -108,7 +108,7 @@ fn exported_function_uses_original_program_and_raw_values_explain_missing_owners
         .unwrap();
     drop(graph);
     let mut vm = Vm::new(HostProbe::default(), Limits::default());
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut call = vm
         .start(callable.at(unit), vec![], TurnOptions::default())
         .unwrap();
@@ -171,8 +171,8 @@ struct Entries {
     discard_wrap: FuncId,
 }
 
-fn program(number: i64) -> (Arc<VerifiedProgram>, Entries) {
-    let mut pb = ProgramBuilder::new();
+fn program(number: i64) -> (Arc<VerifiedModule>, Entries) {
+    let mut pb = ModuleBuilder::new();
     pb.struct_type(StructTypeDef {
         field_names: vec!["value".into()],
         field_types: vec![ValueType::I64],
@@ -845,7 +845,7 @@ fn returned_values<H: Host>(turn: execution_tape::vm::Turn<'_, H>) -> Vec<Value>
     }
 }
 
-const FIELD_TYPE: execution_tape::program::HostTypeId = execution_tape::program::HostTypeId(22);
+const FIELD_TYPE: execution_tape::module::HostTypeId = execution_tape::module::HostTypeId(22);
 
 #[derive(Default)]
 struct FieldHost(Option<Value>);
@@ -870,8 +870,8 @@ impl Host for FieldHost {
     }
 }
 
-fn field_program(number: i64, store: bool, ty: ValueType) -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn field_program(number: i64, store: bool, ty: ValueType) -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let leaf = b
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -907,7 +907,7 @@ fn field_program(number: i64, store: bool, ty: ValueType) -> (Arc<VerifiedProgra
 
 fn field_node(
     graph: &mut ExecutionGraph<TapeExecutor<FieldHost>>,
-    (program, entry): (Arc<VerifiedProgram>, FuncId),
+    (program, entry): (Arc<VerifiedModule>, FuncId),
 ) -> crate::NodeId {
     let node = graph
         .add_tape_node(program, entry, vec!["obj".into()])
@@ -943,13 +943,13 @@ fn field_function_keeps_its_defining_unit_across_graph_nodes() {
         .unwrap();
     drop(graph);
     let mut vm = Vm::new(FieldHost::default(), Limits::default());
-    let unit = vm.install(call.program().clone()).unwrap();
+    let unit = vm.install(call.module().clone()).unwrap();
     let mut turn = vm
         .start(call.at(unit), vec![], TurnOptions::default())
         .unwrap();
     turn.drive(u64::MAX).unwrap();
     assert_eq!(returned_values(turn), vec![Value::I64(11)]);
-    assert!(Arc::ptr_eq(call.program(), &owner));
+    assert!(Arc::ptr_eq(call.module(), &owner));
 }
 
 #[test]
@@ -998,7 +998,7 @@ fn nested_functions_resolve_per_root_and_retarget_on_import() {
     .unwrap();
     drop(vm);
     for (output, owner) in outputs.iter().zip([a, b]) {
-        assert!(Arc::ptr_eq(output.program().unwrap(), &owner));
+        assert!(Arc::ptr_eq(output.module().unwrap(), &owner));
         let mut heap = AggHeap::new();
         let Value::Agg(wrapper) = Importer::default()
             .import(output, UnitId(7), &mut heap)

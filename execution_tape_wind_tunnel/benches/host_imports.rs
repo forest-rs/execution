@@ -10,13 +10,13 @@
 //! `ITERS` for a per-call cost; the difference between the two is the lookup.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
 use execution_tape::host_binding::HostImport;
-use execution_tape::program::{HostSigId, ValueType};
+use execution_tape::module::{HostSigId, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use std::hint::black_box;
 
@@ -72,8 +72,8 @@ impl Host for StepHost {
 }
 
 /// Imports all of `surface` and loops `(iters) -> i64` over calls to its last import.
-fn program(surface: &[HostImport]) -> (VerifiedProgram, HostSigId) {
-    let mut b = ProgramBuilder::new();
+fn program(surface: &[HostImport]) -> (VerifiedModule, HostSigId) {
+    let mut b = ModuleBuilder::new();
     let ids: Vec<HostSigId> = surface.iter().map(|&i| b.host_import(i)).collect();
     let step = *ids.last().unwrap();
     let function = b

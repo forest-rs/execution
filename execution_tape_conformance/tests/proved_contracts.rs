@@ -4,13 +4,13 @@
 //! Boundaries whose contracts the verifier proved are not checked again; every other boundary
 //! still is.
 
-use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::{Contract, ContractId};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
+use execution_tape::module::ValueType;
 use execution_tape::opcode::Opcode;
-use execution_tape::program::ValueType;
 use execution_tape::value::{Closure, FuncId, FuncRef, UnitId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, RunStatus, Trap, TurnOptions, TurnOutcome, Vm};
 use std::sync::Arc;
 
@@ -43,8 +43,8 @@ fn body(types: &[ValueType]) -> Asm {
 
 /// `entry() -> i64` gets a `(i64)` tuple, from the host or made locally, and passes it down a
 /// chain of `depth` functions taking and returning it, then reads its member.
-fn chain(depth: usize, from_host: bool) -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn chain(depth: usize, from_host: bool) -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let pair: ContractId = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let make = b.host_sig_for(
@@ -101,7 +101,7 @@ fn chain(depth: usize, from_host: bool) -> (Arc<VerifiedProgram>, FuncId) {
 }
 
 /// Runs `entry` in one turn and returns its result, or its trap, and the contract work spent.
-fn run(host: Maker, program: Arc<VerifiedProgram>, entry: FuncId) -> (Result<Value, Trap>, u64) {
+fn run(host: Maker, program: Arc<VerifiedModule>, entry: FuncId) -> (Result<Value, Trap>, u64) {
     let mut vm = Vm::new(host, Limits::default());
     let unit = vm.install(program).unwrap();
     let mut turn = vm
@@ -160,7 +160,7 @@ fn an_unproved_value_that_breaks_its_contract_still_traps() {
 
 #[test]
 fn a_closure_environment_is_checked_even_when_the_arguments_are_proved() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let environment = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let make = b.host_sig_for(
@@ -214,7 +214,7 @@ fn a_closure_environment_is_checked_even_when_the_arguments_are_proved() {
 fn a_nested_member_no_fact_knows_is_still_checked() {
     // `entry` wraps the host's tuple in a local one, whose own shape is known but whose member
     // is not, and passes it to a function requiring `((i64))`.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let inner = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let outer = b.contract(Contract::Tuple(&[Some(inner)])).unwrap();
@@ -283,11 +283,11 @@ enum Source {
 struct Parts {
     integer: ContractId,
     single: ContractId,
-    make: execution_tape::program::HostSigId,
+    make: execution_tape::module::HostSigId,
     read: FuncId,
 }
 
-fn parts(b: &mut ProgramBuilder) -> Parts {
+fn parts(b: &mut ModuleBuilder) -> Parts {
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let single = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let make = b.host_sig_for(
@@ -330,7 +330,7 @@ fn tuple_from(asm: &mut Asm, parts: &Parts, source: Source, dst: Reg, scratch: R
 }
 
 /// Whether each instruction of `func` with `opcode` is a proved boundary.
-fn proofs(program: &VerifiedProgram, func: FuncId, opcode: Opcode) -> Vec<bool> {
+fn proofs(program: &VerifiedModule, func: FuncId, opcode: Opcode) -> Vec<bool> {
     program
         .function(func)
         .unwrap()
@@ -342,7 +342,7 @@ fn proofs(program: &VerifiedProgram, func: FuncId, opcode: Opcode) -> Vec<bool> 
 
 /// Runs a program built for each source: a local tuple and a good host tuple read 7, and a host
 /// tuple of the wrong member kind traps on its contract.
-fn check_path(build: impl Fn(Source) -> (Arc<VerifiedProgram>, FuncId, Vec<bool>)) {
+fn check_path(build: impl Fn(Source) -> (Arc<VerifiedModule>, FuncId, Vec<bool>)) {
     for source in [Source::Local, Source::Host] {
         let (program, entry, proved) = build(source);
         assert_eq!(
@@ -372,7 +372,7 @@ fn entry_abi() -> FunctionSig {
 #[test]
 fn an_indirect_call_through_a_function_value_skips_only_proved_arguments() {
     check_path(|source| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let parts = parts(&mut b);
         let sig = b
             .call_sig(FunctionAbi {
@@ -401,7 +401,7 @@ fn an_indirect_call_through_a_function_value_skips_only_proved_arguments() {
 #[test]
 fn a_linked_call_relinked_to_another_unit_skips_only_proved_arguments() {
     for source in [Source::Local, Source::Host] {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let parts = parts(&mut b);
         let link = b.declare_link("read", parts.read).unwrap();
         let mut main = body(&[ValueType::Unit, ValueType::Agg, ValueType::I64]);
@@ -444,7 +444,7 @@ fn a_linked_call_relinked_to_another_unit_skips_only_proved_arguments() {
 #[test]
 fn a_guarded_call_checks_unproved_arguments_at_the_target_and_the_fallback() {
     for source in [Source::Local, Source::Host] {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let parts = parts(&mut b);
         let index = b.contract(Contract::Kind(ValueType::U64)).unwrap();
         // `miss(link, key, t: (i64)) -> i64` reads the member too.
@@ -531,7 +531,7 @@ fn a_guarded_call_checks_unproved_arguments_at_the_target_and_the_fallback() {
 #[test]
 fn a_continuation_root_returns_without_checking_only_proved_results() {
     check_path(|source| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let parts = parts(&mut b);
         // produce() -> (i64) runs as a continuation's root.
         let mut produce = body(&[ValueType::Unit, ValueType::Agg, ValueType::I64]);
@@ -574,7 +574,7 @@ fn a_continuation_root_returns_without_checking_only_proved_results() {
 #[test]
 fn a_callback_return_to_its_host_request_is_always_checked() {
     for source in [Source::Local, Source::Host] {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let parts = parts(&mut b);
         let ask = b.host_sig_for(
             "ask",

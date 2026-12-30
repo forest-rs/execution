@@ -23,12 +23,12 @@
 //!   inline cache; `send_megamorphic` calls a guarded link that calls its target for any key.
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{HostTypeId, LinkId, ValueType};
+use execution_tape::module::{HostTypeId, LinkId, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Obj, ObjHandle, UnitId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{GuardKeys, Limits, LinkGuard, Vm};
 use std::hint::black_box;
 
@@ -157,10 +157,10 @@ impl Read {
 }
 
 /// One `(iters, obj) -> u64` loop per [`Read`], in [`READS`] order.
-fn program() -> VerifiedProgram {
+fn program() -> VerifiedModule {
     let object = ValueType::Obj(OBJECTS);
     let boxed = ValueType::Obj(BOXED);
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let class_of = b.host_sig_for(
         "class_of",
         HostSig {

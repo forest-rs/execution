@@ -6,14 +6,14 @@
 
 use std::sync::OnceLock;
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::disasm::disassemble_verified;
 use execution_tape::kernel::{
     Column, ColumnMut, Kernel, KernelRunError, KernelScratch, Scalar, ScalarType,
 };
-use execution_tape::program::{SpanId, ValueType};
+use execution_tape::module::{SpanId, ValueType};
 use execution_tape::value::FuncId;
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape_jit::{CompileError, CompiledKernel, InputKind, Jit};
 
 const BOOL: ValueType = ValueType::Bool;
@@ -33,8 +33,8 @@ fn function(
     args: &[ValueType],
     rets: &[ValueType],
     emit: impl FnOnce(&mut Asm, &[Reg], &[Reg]),
-) -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+) -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let f = builder
         .declare_function(FunctionSig {
             arg_types: args.to_vec(),
@@ -199,7 +199,7 @@ fn jit() -> &'static Jit {
     JIT.get_or_init(|| Jit::new().unwrap())
 }
 
-fn compile(program: &VerifiedProgram) -> (Kernel, CompiledKernel) {
+fn compile(program: &VerifiedModule) -> (Kernel, CompiledKernel) {
     let kernel = Kernel::new(program, FuncId(0)).unwrap();
     let compiled = jit().compile(kernel.clone()).unwrap();
     (kernel, compiled)
@@ -218,13 +218,13 @@ enum Nans {
 /// Checks that the compiled kernel computes what the batched interpreter computes, at `fuel`:
 /// the same results for every row, as [`Nans::Any`] compares them, or the same first trapping
 /// row and trap.
-fn check(program: &VerifiedProgram, rows: &[Vec<Scalar>], fuel: u64, what: &str) {
+fn check(program: &VerifiedModule, rows: &[Vec<Scalar>], fuel: u64, what: &str) {
     let (kernel, compiled) = compile(program);
     check_compiled(&kernel, &compiled, rows, fuel, Nans::Any, what);
 }
 
 /// As [`check`], comparing every bit of every result.
-fn check_bits(program: &VerifiedProgram, rows: &[Vec<Scalar>], fuel: u64, what: &str) {
+fn check_bits(program: &VerifiedModule, rows: &[Vec<Scalar>], fuel: u64, what: &str) {
     let (kernel, compiled) = compile(program);
     check_compiled(&kernel, &compiled, rows, fuel, Nans::Exact, what);
 }
@@ -706,7 +706,7 @@ fn moves_constants_and_selects_match_the_interpreter() {
 
 /// `count(n, step) -> (sum, steps)`: a loop that runs `n` times, with a block argument, and
 /// divides by `step` on its way out.
-fn counting_loop() -> VerifiedProgram {
+fn counting_loop() -> VerifiedModule {
     function(&[I32, I32], &[I32, I32], |a, x, r| {
         let (n, step) = (x[0], x[1]);
         let i = a.alloc_register(I32);
@@ -872,7 +872,7 @@ fn many_rows_match_the_interpreter() {
 }
 
 /// `f(spin, d) -> 1 / d`, or a loop forever when `spin`. The division comes first.
-fn spin_or_divide() -> VerifiedProgram {
+fn spin_or_divide() -> VerifiedModule {
     function(&[BOOL, I32], &[I32], |a, x, r| {
         let spin = a.label();
         let divide = a.label();

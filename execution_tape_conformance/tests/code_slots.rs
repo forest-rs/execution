@@ -6,13 +6,13 @@
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     callable::{
         Callable, CodeSlot, CodeUpdate, CodeUpdateError, SignatureDifference, SignaturePath,
     },
     contract::Contract,
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::{StructTypeDef, ValueType},
+    module::{StructTypeDef, ValueType},
     value::Value,
     vm::{Limits, RunStatus, TurnOptions, Vm},
 };
@@ -32,7 +32,7 @@ impl Host for NoHost {
     }
 }
 fn constant(number: i64) -> Callable {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -47,7 +47,7 @@ fn constant(number: i64) -> Callable {
 }
 fn run(callable: &Callable) -> Vec<Value> {
     let mut vm = Vm::new(NoHost, Limits::default());
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let mut invocation = vm
         .start(callable.at(unit), vec![], TurnOptions::default())
         .unwrap();
@@ -62,7 +62,7 @@ fn lookup_update_does_not_patch_a_paused_frame_or_a_retained_old_target() {
     let mut vm = Vm::new(NoHost, Limits::default());
     // The lookup snapshot is temporary; the turn itself retains the old code.
     let unit = vm
-        .install(Arc::clone(slot.current().callable().program()))
+        .install(Arc::clone(slot.current().callable().module()))
         .unwrap();
     let mut paused = vm
         .start(
@@ -116,7 +116,7 @@ fn publication_identity_and_no_ops_are_scoped_and_explicit() {
 #[test]
 fn old_versions_retain_only_their_code_without_retaining_a_publication_history_chain() {
     let original = constant(11);
-    let weak = Arc::downgrade(original.program());
+    let weak = Arc::downgrade(original.module());
     let mut slot = CodeSlot::new(original);
     let old = slot.current();
     slot.replace(constant(99)).unwrap();
@@ -133,7 +133,7 @@ fn old_versions_retain_only_their_code_without_retaining_a_publication_history_c
 fn rejected_updates_return_both_owners_and_a_recoverable_signature_difference() {
     let mut slot = CodeSlot::new(constant(11));
     let old = slot.current();
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -168,14 +168,14 @@ fn rejected_updates_return_both_owners_and_a_recoverable_signature_difference() 
     assert_eq!(
         current
             .callable()
-            .program()
-            .program()
+            .module()
+            .module()
             .contracts
             .kind(*expected),
         Some(ValueType::I64)
     );
     assert_eq!(
-        rejected.program().program().contracts.kind(*actual),
+        rejected.module().module().contracts.kind(*actual),
         Some(ValueType::Bool)
     );
     assert_eq!(slot.current(), old);
@@ -188,7 +188,7 @@ fn rejected_updates_return_both_owners_and_a_recoverable_signature_difference() 
 }
 
 fn shared_signature(depth: usize, boolean: bool, extra_contract: bool) -> Callable {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     if extra_contract {
         b.contract(Contract::Kind(ValueType::Bytes)).unwrap();
     }
@@ -244,7 +244,7 @@ fn signature_comparison_is_iterative_and_does_not_expand_shared_graphs_into_tree
 }
 
 fn nominal_signature() -> Callable {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let nominal = b.struct_type(StructTypeDef {
         field_names: vec!["value".into()],
@@ -281,14 +281,14 @@ fn matching_nominal_numbers_and_shapes_do_not_conflate_different_code_owners() {
     assert!(
         matches!(error, CodeUpdateError::Signature { difference: SignatureDifference::ProgramIdentity { ref path, .. }, .. } if path == &[SignaturePath::Argument(0)])
     );
-    assert!(error.to_string().contains("different prepared program"));
+    assert!(error.to_string().contains("different prepared module"));
     assert_eq!(slot.current(), old);
 }
 
 #[test]
 fn exposed_signature_compatibility_hides_each_closures_concrete_environment_layout() {
     use execution_tape::{aggregates::AggHeap, value::Closure};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let boolean = b.contract(Contract::Kind(ValueType::Bool)).unwrap();
     let mut functions = Vec::new();
@@ -336,9 +336,9 @@ fn exposed_signature_compatibility_hides_each_closures_concrete_environment_layo
 }
 
 fn with_input(
-    build: impl FnOnce(&mut ProgramBuilder) -> execution_tape::contract::ContractId,
+    build: impl FnOnce(&mut ModuleBuilder) -> execution_tape::contract::ContractId,
 ) -> Callable {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let input = build(&mut b);
     let entry = b
         .declare_function(FunctionAbi {
@@ -431,7 +431,7 @@ fn array_nominal_identity_is_program_local_even_for_primitive_element_types() {
 #[test]
 fn same_owner_nominal_refinements_are_compared_below_the_nominal_boundary() {
     for array in [false, true] {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
         let boolean = b.contract(Contract::Kind(ValueType::Bool)).unwrap();
         let nominal = b.struct_type(StructTypeDef {
@@ -504,7 +504,7 @@ fn root_arity_changes_are_rejected_before_publication() {
     assert!(
         matches!(slot.replace(input), Err(CodeUpdateError::Signature { difference: SignatureDifference::ArgumentCount { ref path, expected: 0, proposed: 1 }, .. }) if path.is_empty())
     );
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let function = builder
         .declare_function(FunctionSig {
             arg_types: vec![],

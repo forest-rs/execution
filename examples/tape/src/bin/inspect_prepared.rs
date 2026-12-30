@@ -7,9 +7,9 @@
 
 use std::error::Error;
 
-use execution_tape::program::{Pc, Program, Reg};
+use execution_tape::module::{Module, Pc, Reg};
 use execution_tape::value::FuncId;
-use execution_tape::verifier::{ProgramAnalysis, ValueFact, VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{ModuleAnalysis, ValueFact, VerifyConfig, verify_module_owned};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("usage: inspect_prepared program.et [function-id [pc]]".into());
     }
     let bytes = std::fs::read(path)?;
-    let program = verify_program_owned(Program::decode(&bytes)?, &VerifyConfig::default())?;
+    let program = verify_module_owned(Module::decode(&bytes)?, &VerifyConfig::default())?;
     println!(
         "function\tbytecode_bytes\tinstructions\toperands\tvirtual_registers\tregister_slots\tregister_bytes\tprepared_used_bytes\tprepared_capacity_bytes"
     );
@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(id) = selected {
         let function = program.function(FuncId(id)).ok_or("unknown function id")?;
         println!("contract_id\tdefinition");
-        for (id, contract) in program.program().contracts.iter() {
+        for (id, contract) in program.module().contracts.iter() {
             println!("{}\t{contract:?}", id.0);
         }
         println!("arguments\t{:?}", function.arg_types());
@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         if let Some(pc) = pc {
-            let mut analysis = ProgramAnalysis::from(&program)
+            let mut analysis = ModuleAnalysis::from(&program)
                 .function(FuncId(id))
                 .ok_or("unknown function id")?;
             let facts = analysis

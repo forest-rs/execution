@@ -24,9 +24,9 @@ It explicitly does **not** own node-graph authoring formats/UI, domain-specific 
 - Recoverable in-VM errors (`Result`/`Option`): execution is trap-first.
 
 ## Glossary
-- **`Program`**: serialized artifact containing constants, types, functions, and bytecode.
-- **`VerifiedProgram`**: a `Program` that has passed verifier checks and is safe to execute. In addition to the
-  serialized `Program`, it includes verifier-produced, execution-ready function bodies (decoded/validated
+- **`Module`**: serialized artifact containing constants, types, functions, and bytecode.
+- **`VerifiedModule`**: a `Module` that has passed verifier checks and is safe to execute. In addition to the
+  serialized `Module`, it includes verifier-produced, execution-ready function bodies (decoded/validated
   instruction stream + register layout) used by the VM.
 - **`Frame`**: a call instance with bases into typed register banks and a program counter.
 - **Register**: a virtual slot with a statically verified `ValueType`. Payload-bearing kinds use
@@ -40,7 +40,7 @@ It explicitly does **not** own node-graph authoring formats/UI, domain-specific 
 
 ## Execution model
 - Register-based VM with function frames and recursion.
-- The VM executes `VerifiedProgram` only (verification is a required pre-step).
+- The VM executes `VerifiedModule` only (verification is a required pre-step).
 - Synchronous host dispatch by default, with optional borrow-scoped requests for externally
   completed or asynchronous host operations. The embedding owns scheduling and async runtimes.
 - Limits: instruction fuel, host calls, call depth, contract work, aggregate construction work,
@@ -93,8 +93,8 @@ and trace/register observations. Unit join bindings need no parallel copies or c
 Inspection reports their logical declaration count, while `register_bytes` counts only
 payload-bearing banks. No wire-format or calling-convention change is required.
 
-Declare the function once with `ProgramBuilder::declare_function`, then create its
-body with `ProgramBuilder::function_asm`. The body owns declarations for r0 and
+Declare the function once with `ModuleBuilder::declare_function`, then create its
+body with `ModuleBuilder::function_asm`. The body owns declarations for r0 and
 arguments in signature order. `Asm::alloc_register(kind)` appends each temporary's
 known kind and returns its register ID. The assembler does not borrow the program
 builder, so emitters can continue registering constants, imports, and contracts.
@@ -180,7 +180,7 @@ Guest signatures reference a shared program-owned contract DAG. `ValueType` stil
 storage/host ABI kinds, and the register ledger remains kind-only. A nested tuple and a flat tuple
 both occupy an aggregate bank slot, while their contracts distinguish contents across function
 boundaries. `FunctionSig` is the kind-only shorthand; `FunctionAbi` supplies `ContractRef` lists.
-Use `ProgramBuilder::contract` to intern children before parents, then use their IDs in signatures.
+Use `ModuleBuilder::contract` to intern children before parents, then use their IDs in signatures.
 
 Local construction infers nested facts without annotations. Projections preserve selected child
 facts, including aliased destinations. Typed edges transfer those facts simultaneously; joins and
@@ -209,7 +209,7 @@ and variance/subtyping are separate capabilities.
 - `Array(ElemTypeId)` (homogeneous, ordered)
 - Aggregates are immutable heap values; handles refer to acyclic graphs.
 - Constructors and snapshot imports validate handles and preserve acyclicity. There is no runtime
-  aggregate serialization opcode or portable value archive. `Program::encode` serializes executable
+  aggregate serialization opcode or portable value archive. `Module::encode` serializes executable
   metadata and constants, not a live VM heap.
 
 ### Functions and closures
@@ -325,30 +325,30 @@ or rollback of external effects.
 
 ## Prepared host bindings
 
-`HostFunctions<State>` registers callbacks with complete signatures. `bind(&Arc<VerifiedProgram>)`
+`HostFunctions<State>` registers callbacks with complete signatures. `bind(&Arc<VerifiedModule>)`
 validates every declared import, including unused imports, before any operation runs. A binding
 failure reports all missing symbols and signature mismatches in import-ID order, with expected
 and available signatures. No mutable host state is consumed on failure.
 
 A `HostImport` constant declares an operation's symbol and complete signature once. The program
-adds it with `ProgramBuilder::host_import`, the host registers it with `HostFunctions::implement`,
+adds it with `ModuleBuilder::host_import`, the host registers it with `HostFunctions::implement`,
 and a link check recognizes its calls with `HostCallSite::calls`, so the three cannot drift. The
 constants are also patterns: a host that dispatches with `match` resolves a call with
 `HostContext::import_in(&SURFACE)` and matches the result against them, so symbols are written
 once. Each unit remembers where it found an import, so the lookup costs the same for any size of
 surface after the import's first call.
 
-`VerifiedProgram::host_call_sites` lists every reachable host call with the arguments that are
+`VerifiedModule::host_call_sites` lists every reachable host call with the arguments that are
 constants on every path to it, borrowed as the host would receive them. `bind_checked` binds and
 hands each call site to an embedder check, so a constant argument such as a name is validated
 against the embedder's own schema at load. Rejected calls are reported with their function, pc,
 span and the check's message, beside any rejected imports, in the verifier's location format;
 `CallError::display_in` adds the names the program's debug metadata records.
-`VerifiedProgram::check_host_calls` runs the same checks against a list of `HostImport`s, for a
+`VerifiedModule::check_host_calls` runs the same checks against a list of `HostImport`s, for a
 host without registered callbacks.
 
 Bindings share the programs they bind and need no lifetime, so they can be stored beside an
-`Arc<VerifiedProgram>`. `HostBindings::with_state` creates per-VM host instances that share one
+`Arc<VerifiedModule>`. `HostBindings::with_state` creates per-VM host instances that share one
 immutable callback table. Each instance owns independent state, available through `vm.host().state()` and
 `vm.host_mut().state_mut()` between runs. The definition registry can be dropped after binding;
 changing registrations does not alter existing bindings.
@@ -437,7 +437,7 @@ The boundary recorder captures the embedding's command and the callback's actual
 from native host outcomes. Checked replay issues that command into the same invocation, executes
 the guest body again and verifies its actual result.
 
-## Program serialization
+## Module serialization
 - Versioned header; canonical little-endian encoding; varint indices/immediates.
 - Function table and constant pool indices are bounds-checked by the verifier.
 - Span mapping is stored as a compact side table (e.g. `pc_delta -> SpanId`) to avoid per-instruction payload bloat.
@@ -455,7 +455,7 @@ the guest body again and verifies its actual result.
 
 ## Prepared-program inspection
 
-`VerifiedProgram::function(FuncId)` borrows one prepared function; `functions()` visits all
+`VerifiedModule::function(FuncId)` borrows one prepared function; `functions()` visits all
 functions in ID order. These views expose signatures, compositional argument/result contracts, instruction
 locations/spans, register-bank requirements, and buffer sizes without decoding bytecode or
 allocating inspection records. Unknown function IDs return `None`.
@@ -487,7 +487,7 @@ with no source lookup or storage added to ordinary verification/execution.
 
 ## Optional instruction facts
 
-`ProgramAnalysis::new(&program, &config)` verifies a borrowed source once; `ProgramAnalysis::from(&prepared)`
+`ModuleAnalysis::new(&program, &config)` verifies a borrowed source once; `ModuleAnalysis::from(&prepared)`
 reuses a prepared program's proof. Select a function with `function(FuncId)`, then query an exact
 source boundary with `instruction(pc)`. `register(reg)` returns the fixed storage kind plus
 before/after guarantees and local definition origins. `FunctionDisassembly::instruction(pc)`
@@ -505,7 +505,7 @@ branch precedes the successor edge bindings. They do not imply trace dispatch ti
 runtime values. Rejected programs yield no inferred facts. The optional artifact retains block
 checkpoints and compact aggregate write effects; its cursor replays only the selected block prefix.
 Each register's outgoing fact comes directly from its write effect. There are no full per-instruction
-register-state snapshots, no `Program` clones, and no inspection storage in normal VM artifacts.
+register-state snapshots, no `Module` clones, and no inspection storage in normal VM artifacts.
 
 ## Borrowed value observations
 

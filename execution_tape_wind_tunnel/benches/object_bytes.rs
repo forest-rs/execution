@@ -24,12 +24,12 @@
 //!   `obj.utf8_prev`.
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{HostTypeId, ValueType};
+use execution_tape::module::{HostTypeId, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Obj, ObjHandle, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use std::hint::black_box;
 use std::sync::Arc;
@@ -127,8 +127,8 @@ impl Read {
 }
 
 /// One `(len, text) -> u64` loop per [`Read`], in [`READS`] order.
-fn program() -> VerifiedProgram {
-    let mut b = ProgramBuilder::new();
+fn program() -> VerifiedModule {
+    let mut b = ModuleBuilder::new();
     let byte_at = b.host_sig_for(
         "byte_at",
         HostSig {
@@ -232,9 +232,9 @@ enum Scan {
 }
 
 /// `(len, text) -> u32` loops: the sum of the text's scalars, in [`Scan`] order.
-fn scan_program() -> VerifiedProgram {
+fn scan_program() -> VerifiedModule {
     let text = ValueType::Obj(TEXTS);
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     // Host signature 0 is unused here; keep `next_scalar` at 1 as the host expects.
     let _ = b.host_sig_for(
         "byte_at",

@@ -206,7 +206,7 @@ impl HostContext<'_, '_> {
     /// are checked at normal guest boundaries. Other semantics and budgets match `tuple_new`.
     pub fn struct_new(
         &mut self,
-        type_id: crate::program::TypeId,
+        type_id: crate::module::TypeId,
         values: Vec<Value>,
     ) -> Result<AggHandle, HostError> {
         let out_of_bounds = || HostError::custom(Trap::TypeIdOutOfBounds);
@@ -224,7 +224,7 @@ impl HostContext<'_, '_> {
     /// Element storage kinds are checked before allocation; other semantics match `tuple_new`.
     pub fn array_new(
         &mut self,
-        elem_type_id: crate::program::ElemTypeId,
+        elem_type_id: crate::module::ElemTypeId,
         values: Vec<Value>,
     ) -> Result<AggHandle, HostError> {
         let out_of_bounds = || HostError::custom(Trap::TypeIdOutOfBounds);

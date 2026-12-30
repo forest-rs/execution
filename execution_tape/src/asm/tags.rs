@@ -44,7 +44,7 @@ pub enum TagBuildError {
         /// Register's declared kind.
         actual: ValueType,
     },
-    /// r0 must be declared as Unit; start with [`ProgramBuilder::function_asm`].
+    /// r0 must be declared as Unit; start with [`ModuleBuilder::function_asm`].
     EffectRegister,
 }
 
@@ -82,7 +82,7 @@ impl fmt::Display for TagBuildError {
                 tag.0
             ),
             Self::EffectRegister => f.write_str(
-                "throw requires r0 declared as Unit; start with ProgramBuilder::function_asm",
+                "throw requires r0 declared as Unit; start with ModuleBuilder::function_asm",
             ),
         }
     }
@@ -97,7 +97,7 @@ impl core::error::Error for TagBuildError {
     }
 }
 
-impl ProgramBuilder {
+impl ModuleBuilder {
     /// Declares a nominal exception tag carrying `payload`, in order.
     ///
     /// Every declaration is a distinct tag, even when another tag has the same payload
@@ -107,8 +107,8 @@ impl ProgramBuilder {
     /// contracts use their IDs.
     ///
     /// ```
-    /// use execution_tape::{asm::{ProgramBuilder, Reg}, program::ValueType};
-    /// let mut program = ProgramBuilder::new();
+    /// use execution_tape::{asm::{ModuleBuilder, Reg}, module::ValueType};
+    /// let mut program = ModuleBuilder::new();
     /// let failed = program.declare_tag("division-by-zero", &[ValueType::I64.into()])?;
     /// let aborted = program.declare_tag("abort", &[])?;
     /// assert_ne!(failed, aborted);
@@ -204,8 +204,8 @@ impl ProgramBuilder {
     /// be proven statically are checked when the exception is raised.
     ///
     /// ```
-    /// use execution_tape::{asm::{FunctionSig, ProgramBuilder, Reg}, program::ValueType};
-    /// let mut program = ProgramBuilder::new();
+    /// use execution_tape::{asm::{FunctionSig, ModuleBuilder, Reg}, module::ValueType};
+    /// let mut program = ModuleBuilder::new();
     /// let failed = program.declare_tag("failed", &[ValueType::I64.into()])?;
     /// let signature = FunctionSig { arg_types: vec![ValueType::I64], ret_types: vec![] };
     /// let function = program.declare_function(signature)?;

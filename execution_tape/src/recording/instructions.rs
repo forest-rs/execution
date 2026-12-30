@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use crate::program::Reg;
+use crate::module::Reg;
 use crate::recording::{CallStack, RecordedValue, frames::FrameId};
 use crate::trace::TraceLocation;
 use alloc::vec::Vec;

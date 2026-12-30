@@ -9,7 +9,7 @@ See also: [`overview.md`](overview.md).
 
 ## Fence
 `execution_tape` owns:
-- Program + bytecode format (portable, versioned).
+- Module + bytecode format (portable, versioned).
 - Verifier rules and diagnostics.
 - Execution semantics (register VM, call frames, limits, traps).
 - Tracing hooks and SpanId mapping.
@@ -35,6 +35,14 @@ It does **not** own:
 Function values and closures are supported. A closure pairs a function reference with a captured
 aggregate environment; `call_indirect` injects that environment as the body's first argument.
 
+### Compilation and installation
+
+A module is one independently compiled, portable artifact. A verified module owns
+that artifact and its prepared code. A unit is one installation in one VM.
+The same module can back several units. Each computation has its own globals
+per unit, including across saves and resumes. The application chooses which
+units to install and where to begin execution.
+
 ### Installed units
 A VM executes programs it has installed. Installing a verified program creates a *unit*: the
 program plus VM-local metadata (its struct/array shapes, canonical contracts and signatures). Units
@@ -51,7 +59,7 @@ values, which a host may supply (for example from a language-owned method table)
   handle into a per-run arena while preserving the same observable semantics.
 - **Register**: a virtual slot; bytecode operands refer to registers by index.
 - **Frame**: one function activation with a `pc` and bases into typed payload banks.
-- **Program Counter (pc)**: byte offset into a function’s bytecode stream.
+- **Module Counter (pc)**: byte offset into a function’s bytecode stream.
 - **SpanId**: nonzero frontend-owned identifier for tracing/source mapping. Stability is the
   frontend's responsibility; optional `source::SourceMap` metadata connects instructions to source snapshots.
 - **Host symbol**: stable identifier for a host-provided function.
@@ -155,7 +163,7 @@ promotion rules live in its compiler.
   values instead.
 - Decimal literal mantissas use signed LEB128, bounded to 19 bytes. Scale is one raw byte.
   The in-memory constant pool packs each decimal into 17 bytes in the shared blob arena;
-  `Program::const_decimal` reads it without growing other constant entries.
+  `Module::const_decimal` reads it without growing other constant entries.
 - Arithmetic:
   - `dec_add`/`dec_sub` are exact at scale `max(a.scale, b.scale)`: the operand with the smaller
     scale is multiplied by a power of ten first. `dec_mul` is exact at scale `a.scale + b.scale`.
@@ -195,19 +203,19 @@ same runtime type, and a program-local ID never names another program's layout.
 Constraints:
 - Construction and snapshot imports validate handles and preserve acyclicity.
 - There are no guest structural equality/hash operations or aggregate serialization opcodes.
-- Owned `ValueSnapshot`s retain aggregate DAGs in memory. `Program::encode` serializes executable
+- Owned `ValueSnapshot`s retain aggregate DAGs in memory. `Module::encode` serializes executable
   metadata and constants, not live aggregate storage.
 
 ## Type model
 
-### Program type table
+### Module type table
 The program contains a type table defining:
 - Struct layouts (`TypeId` → ordered field list and field types).
 - Array element types (`ElemTypeId`).
 
 The verifier requires a complete register-kind ledger and checks every instruction's operand and
 result kinds, including unreachable code. Reachable dataflow separately establishes initialization
-and structural facts. Program-owned compositional contracts refine function boundaries; unknown
+and structural facts. Module-owned compositional contracts refine function boundaries; unknown
 boundary values are checked at runtime. A storage kind such as `Agg` alone proves no nested shape.
 
 ## Effects model
@@ -360,7 +368,7 @@ Decoding rejects:
 The verifier reports the first two as `VerifyError::UnknownOpcode { func, pc, opcode }` and the
 last as `BytecodeDecode`.
 
-### Program counter (PC)
+### Module counter (PC)
 For control-flow instructions, `pc_*` operands are **byte offsets** into the function bytecode stream, and must
 point at a valid instruction boundary within that function.
 
@@ -642,7 +650,7 @@ omitted when the program declares no tags:
   - `payload_contract_ids[payload_count]: ULEB128...`
 
 Payload contracts use the shared contract table, like call signatures. Decoding packs them into
-`Program::contract_ids` after call signatures.
+`Module::contract_ids` after call signatures.
 
 Installing a program in a VM binds each tag to a VM tag (`TagRef`). A tag the program declares
 becomes a new VM tag for every install, so two installs of one program throw distinct exceptions.
@@ -661,7 +669,7 @@ omitted when no tag has results:
   - `result_count: ULEB128`
   - `result_contract_ids[result_count]: ULEB128...`
 
-Result contracts are packed into `Program::contract_ids` right after their tag's payload. An
+Result contracts are packed into `Module::contract_ids` right after their tag's payload. An
 imported tag's results must equal the defined VM tag's results, like its payload. Neither payloads
 nor results may contain `Exn` or `Cont`.
 
@@ -752,9 +760,9 @@ one `Cont` parameter receiving the suspended continuation.
 This section provides optional debug metadata for tools (disassembly, profiling, diagnostics). It is not required for execution.
 
 Payload:
-- `has_program_name: u8` (`0` or `1`)
-- if `has_program_name == 1`:
-  - `program_name_symbol_id: ULEB128`
+- `has_module_name: u8` (`0` or `1`)
+- if `has_module_name == 1`:
+  - `module_name_symbol_id: ULEB128`
 - `function_name_count: ULEB128`
 - repeated `function_name_count` times:
   - `func_id: ULEB128`
@@ -1339,7 +1347,7 @@ A global holds an *inline* value (`ValueType::is_inline`): a scalar, a host obje
 function reference, nothing the VM's heaps hold, so the VM's collection neither roots nor moves
 them; a host object a global holds is reported to the host's collector by
 `ComputationInspection::visit_objects` (`ObjectRootOrigin::Global`). A computation that stores a
-unit's globals keeps as many as the program names (`VerifiedProgram::global_count`), counted in
+unit's globals keeps as many as the program names (`VerifiedModule::global_count`), counted in
 its retained bytes.
 Every computation starts with all of them unset and keeps them, across the turns that resume
 it, until it finishes; its continuations share them. Units' globals are separate, so a unit

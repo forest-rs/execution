@@ -14,7 +14,7 @@ use super::VerifyError;
 use super::metadata::MetadataTable;
 use crate::contract::{Contract, ContractId, ContractKinds};
 use crate::format::DecodeError;
-use crate::program::{LinkGuardEntry, LinkId, MAX_GUARD_KEYS, Pc, Program, ValueType};
+use crate::module::{LinkGuardEntry, LinkId, MAX_GUARD_KEYS, Module, Pc, ValueType};
 use crate::value::FuncId;
 
 fn malformed(link: usize) -> VerifyError {
@@ -29,7 +29,7 @@ fn malformed(link: usize) -> VerifyError {
 ///
 /// Call signatures must already be verified. A target with malformed signature ranges is left
 /// to the function checks, which name the function.
-pub(super) fn verify(program: &Program) -> Result<(), VerifyError> {
+pub(super) fn verify(program: &Module) -> Result<(), VerifyError> {
     let mut names: BTreeMap<&str, u32> = BTreeMap::new();
     for (index, entry) in program.links.iter().enumerate() {
         let link = u32::try_from(index).map_err(|_| malformed(index))?;
@@ -76,7 +76,7 @@ pub(super) fn verify(program: &Program) -> Result<(), VerifyError> {
 /// Checks a guarded link's key count and that its fallback takes a plain `u64` link index and
 /// keys before the link's arguments, with the same contracts, and returns its results.
 fn verify_guard(
-    program: &Program,
+    program: &Module,
     link: LinkId,
     guard: LinkGuardEntry,
     link_args: Option<&[ContractId]>,
@@ -113,7 +113,7 @@ fn verify_guard(
 
 /// Checks that a call passes as many guard keys as `link` compares: none for an unguarded link.
 pub(super) fn check_keys(
-    program: &Program,
+    program: &Module,
     func: FuncId,
     pc: u32,
     link: LinkId,
@@ -136,7 +136,7 @@ pub(super) fn check_keys(
 }
 
 /// The argument and result kinds of a verified link.
-pub(super) fn signature(program: &Program, link: LinkId) -> (ContractKinds<'_>, ContractKinds<'_>) {
+pub(super) fn signature(program: &Module, link: LinkId) -> (ContractKinds<'_>, ContractKinds<'_>) {
     let entry = program.link(link).expect("verified link");
     let signature = program.call_sig(entry.call_sig).expect("verified link");
     (

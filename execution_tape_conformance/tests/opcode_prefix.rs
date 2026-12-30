@@ -8,7 +8,7 @@
 //! unknown bytes after an assigned prefix and a prefix cut off by the end of the function are all
 //! rejected, by every decoder, with the offending code and location.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::codec::{
     DecodeError as CodecError, Operand, canonicalize, decode_all, decode_instruction,
     encode_instruction,
@@ -16,20 +16,20 @@ use execution_tape::codec::{
 use execution_tape::disasm::{DisasmError, disassemble_function};
 use execution_tape::format::DecodeError;
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
+use execution_tape::module::{FunctionDef, Module, Pc, SpanId, TypeTableDef, ValueType};
 use execution_tape::opcode::{Opcode, OpcodePrefix};
-use execution_tape::program::{FunctionDef, Pc, Program, SpanId, TypeTableDef, ValueType};
 use execution_tape::trace::{TraceLocation, TraceMask, TraceSink};
 use execution_tape::value::{FuncId, FuncRef, Value};
 use execution_tape::verifier::{
-    VerifiedProgram, VerifyConfig, VerifyError, verify_program, verify_program_owned,
+    VerifiedModule, VerifyConfig, VerifyError, verify_module, verify_module_owned,
 };
 use execution_tape::vm::{Limits, Vm};
 
 /// A one-function program whose body is `nop` followed by `tail`.
-fn program_with(tail: &[u8]) -> Program {
+fn program_with(tail: &[u8]) -> Module {
     let mut bytecode = vec![Opcode::Nop.byte()];
     bytecode.extend_from_slice(tail);
-    Program::new(
+    Module::new(
         vec![],
         vec![],
         vec![],
@@ -86,7 +86,7 @@ fn unknown_opcodes_are_reported_with_code_and_pc() {
         ),
     ] {
         let program = program_with(&tail);
-        let err = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&program, &VerifyConfig::default()).unwrap_err();
         assert_eq!(
             err,
             VerifyError::UnknownOpcode {
@@ -115,7 +115,7 @@ fn unknown_opcodes_are_reported_with_code_and_pc() {
 fn a_prefix_at_the_end_of_a_function_is_truncated() {
     let program = program_with(&[EXTENDED]);
     assert_eq!(
-        verify_program(&program, &VerifyConfig::default()).unwrap_err(),
+        verify_module(&program, &VerifyConfig::default()).unwrap_err(),
         VerifyError::BytecodeDecode { func: FuncId(0) }
     );
     assert!(matches!(
@@ -174,14 +174,14 @@ impl Host for NoHost {
 #[derive(Default)]
 struct Codes(Vec<u16>);
 impl TraceSink for Codes {
-    fn instr(&mut self, _: &Program, _: TraceLocation, _: Pc, _: Option<SpanId>, opcode: u16) {
+    fn instr(&mut self, _: &Module, _: TraceLocation, _: Pc, _: Option<SpanId>, opcode: u16) {
         self.0.push(opcode);
     }
 }
 
 /// `f(a, b) -> (clz a, ctz a, popcnt a, rotl a b, rotr a b)`, round-tripped through the wire.
-fn bit_program() -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+fn bit_program() -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let id = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::U64, ValueType::U64],
@@ -200,13 +200,13 @@ fn bit_program() -> VerifiedProgram {
         .ret(Reg::EFFECT, &rets);
     builder.define_function(id, body).unwrap();
     let bytes = builder.build().encode();
-    verify_program_owned(Program::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
+    verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 
 #[test]
 fn prefixed_instructions_round_trip_through_every_decoder() {
     let program = bit_program();
-    let source = program.program();
+    let source = program.module();
     let bytecode = source.functions[0].bytecode(source).unwrap();
 
     let decoded = decode_all(bytecode).unwrap();
@@ -322,7 +322,7 @@ fn verifier_requires_u64_operands_for_bit_ops() {
         a.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::U64]);
         emit(&mut a);
         a.ret(Reg::EFFECT, &[]);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             a,
             FunctionSig {
@@ -331,7 +331,7 @@ fn verifier_requires_u64_operands_for_bit_ops() {
             },
         )
         .unwrap();
-        let error = verify_program(&pb.build(), &VerifyConfig::default()).unwrap_err();
+        let error = verify_module(&pb.build(), &VerifyConfig::default()).unwrap_err();
         assert!(
             matches!(
                 error,

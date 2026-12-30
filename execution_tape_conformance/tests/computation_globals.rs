@@ -6,14 +6,14 @@
 //! value or an object the host made, without a host call per read.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
+    module::{HostTypeId, Module, Pc, ValueType},
     opcode::{Opcode, OpcodePrefix},
-    program::{HostTypeId, Pc, Program, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceMask, TraceSink},
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::{MAX_GLOBALS, VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{MAX_GLOBALS, VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, Trap, Vm},
 };
 use std::sync::Arc;
@@ -44,7 +44,7 @@ fn shape(handle: u64) -> Value {
 }
 
 struct Globals {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     /// `remember(obj) -> bool`: whether global 0 was set before; then sets it to `obj`.
     remember: FuncId,
     /// `recall() -> Obj(SHAPES)`: global 0.
@@ -58,7 +58,7 @@ struct Globals {
 }
 
 fn globals() -> Globals {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let object = ValueType::Obj(SHAPES);
     let remember = b
         .declare_function(FunctionSig {
@@ -184,7 +184,7 @@ fn a_global_holds_its_value_for_the_rest_of_the_computation() {
 #[test]
 fn a_global_keeps_its_type() {
     let g = globals();
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     // A unit of its own, whose global 0 is an integer: each unit has its own globals.
     let f = b
         .declare_function(FunctionSig {
@@ -213,7 +213,7 @@ fn a_global_keeps_its_type() {
     ));
 
     // An object register holds only objects of its own host type.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let both = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(SHAPES)],
@@ -244,7 +244,7 @@ fn a_global_keeps_its_type() {
 #[test]
 fn the_verifier_requires_inline_registers_and_bounded_indexes() {
     let build = |kind: ValueType, index: u32| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![kind],
@@ -256,7 +256,7 @@ fn the_verifier_requires_inline_registers_and_bounded_indexes() {
         b.define_function(f, a).unwrap();
         b.build()
     };
-    let verify = |program: &Program| verify_program(program, &VerifyConfig::default());
+    let verify = |program: &Module| verify_module(program, &VerifyConfig::default());
     for kind in [
         ValueType::Bool,
         ValueType::I64,
@@ -317,7 +317,7 @@ fn global_opcodes_are_prefixed_with_a_disassembly() {
     }
     let g = globals();
     let disassembly =
-        execution_tape::disasm::disassemble_function(g.program.program(), g.remember).unwrap();
+        execution_tape::disasm::disassemble_function(g.program.module(), g.remember).unwrap();
     let mut instrs = disassembly.instrs();
     let has = instrs.next().unwrap();
     assert!(has.to_string().contains("global.has r2"), "{has}");

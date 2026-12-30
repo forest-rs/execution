@@ -10,13 +10,13 @@
 //! that exception when a block's `^` finds its home still active.
 
 use execution_tape::{
-    asm::{Asm, CallTarget, Catch, ClosureLayout, FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, CallTarget, Catch, ClosureLayout, FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     contract::Contract,
     host::HostSig,
-    program::{HostSigId, HostTypeId, TagId, ValueType},
+    module::{HostSigId, HostTypeId, TagId, ValueType},
     source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping},
     value::FuncId,
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
 };
 use std::{ops::Range, sync::Arc};
 
@@ -27,7 +27,7 @@ pub(super) const NON_LOCAL: &str = "Block.nonLocal";
 const STORY: &str = include_str!("story.st");
 
 pub(super) struct Fixture {
-    pub(super) program: Arc<VerifiedProgram>,
+    pub(super) program: Arc<VerifiedModule>,
     pub(super) entry: FuncId,
     pub(super) sources: SourceMap,
 }
@@ -55,7 +55,7 @@ struct EnsureRegion {
     unwound: Reg,
 }
 struct Author {
-    program: ProgramBuilder,
+    program: ModuleBuilder,
     source: String,
     mappings: Vec<SourceMapping>,
 }
@@ -240,13 +240,13 @@ fn compile_story(story: &str, non_local: bool) -> Result<Fixture> {
         story.replacen("[ ^ counter value ]", "[ counter value ]", 1)
     };
     let mut author = Author {
-        program: ProgramBuilder::new(),
+        program: ModuleBuilder::new(),
         source,
         mappings: Vec::new(),
     };
     author
         .program
-        .set_program_name("Blocks, lexical homes and shared captures");
+        .set_module_name("Blocks, lexical homes and shared captures");
     let mut import = |name: &str, args: &[ValueType], rets: &[ValueType]| {
         author.program.host_sig_for(
             name,
@@ -471,7 +471,7 @@ fn compile_story(story: &str, non_local: bool) -> Result<Fixture> {
     author.define(entry, "run", body)?;
     let program = Arc::new(author.program.build_verified()?);
     let sources = SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: "story.st (assembled fixture)".into(),
             text: author.source,
@@ -490,7 +490,7 @@ fn compile_story(story: &str, non_local: bool) -> Result<Fixture> {
 mod tests {
     use super::*;
     use crate::runtime::{Runtime, Status, decode_outputs};
-    use execution_tape::program::Pc;
+    use execution_tape::module::Pc;
     use execution_tape::recording::ReplayOutcome;
 
     #[test]
@@ -499,7 +499,7 @@ mod tests {
         for story in [lf.clone(), lf.replace('\n', "\r\n")] {
             for non_local in [false, true] {
                 let fixture = compile_story(&story, non_local).unwrap();
-                let sources = fixture.sources.bind(fixture.program.program()).unwrap();
+                let sources = fixture.sources.bind(fixture.program.module()).unwrap();
                 let first = sources
                     .lookup(execution_tape::trace::CodeLocation {
                         func: fixture.entry,

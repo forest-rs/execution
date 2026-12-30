@@ -8,7 +8,7 @@
 //! at each instruction boundary and produces sorted runs when the body is finished.
 
 use super::*;
-use crate::program::CatchClause;
+use crate::module::CatchClause;
 
 /// A handler clause whose target is an assembler label.
 ///

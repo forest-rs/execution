@@ -6,11 +6,11 @@
 use execution_graph::{ExecutionGraph, TapeExecutor};
 use execution_tape::trace::CodeLocation;
 use execution_tape::{
-    asm::{FunctionAbi, ProgramBuilder, Reg},
+    asm::{FunctionAbi, ModuleBuilder, Reg},
     callable::{Callable, CodeSlot, CodeUpdate, CodeVersion},
     contract::Contract,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{HostTypeId, Pc, ValueType},
+    module::{HostTypeId, Pc, ValueType},
     recording::{RecordLimits, Recorder, Recording, ReplayOutcome},
     source::{SourceDocument, SourceError, SourceId, SourceLimits, SourceMap, SourceMapping},
     trace::TraceSink,
@@ -98,8 +98,8 @@ fn revision(increment: i64) -> Result<Revision> {
     let source = format!(
         "fn make_counter(receiver) {{\n    return || {{\n        let cell = receiver;\n        return CounterCell.add(cell, {increment});\n    }};\n}}\n"
     );
-    let mut b = ProgramBuilder::new();
-    b.set_program_name(&format!("Counter callback · increment {increment}"));
+    let mut b = ModuleBuilder::new();
+    b.set_module_name(&format!("Counter callback · increment {increment}"));
     let integer = b.contract(Contract::Kind(ValueType::I64))?;
     let object = b.contract(Contract::Kind(ValueType::Obj(CELL)))?;
     let env = b.contract(Contract::Tuple(&[Some(object)]))?;
@@ -171,7 +171,7 @@ fn revision(increment: i64) -> Result<Revision> {
     b.set_function_name(factory, "make_counter")?;
     let program = Arc::new(b.build_verified()?);
     let sources = SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: "counter.expr".into(),
             text: source,
@@ -194,7 +194,7 @@ struct Callback {
 fn graph_callback(code: CodeVersion, host: &Cells) -> Result<Callback> {
     let mut graph = ExecutionGraph::new(TapeExecutor::new(host.clone(), Limits::default()));
     let node = graph.add_tape_node(
-        Arc::clone(code.callable().program()),
+        Arc::clone(code.callable().module()),
         code.callable().function_id(),
         vec!["receiver".into()],
     )?;
@@ -232,10 +232,10 @@ fn checked_recording(recording: Recording, expected: i64, host: &Cells) -> Resul
 fn invoke(callback: &Callback, host: &Cells) -> Result<i64> {
     let mut vm = Vm::new(host.clone(), Limits::default());
     let mut recorder = Recorder::new(
-        Arc::clone(callback.target.program()),
+        Arc::clone(callback.target.module()),
         RecordLimits::default(),
     );
-    let unit = vm.install(Arc::clone(callback.target.program())).unwrap();
+    let unit = vm.install(Arc::clone(callback.target.module())).unwrap();
     let mut call = vm.start(
         callback.target.at(unit),
         vec![],
@@ -342,8 +342,8 @@ fn run(view: View, old: &Revision, new: &Revision) -> Result<Story> {
     let first = graph_callback(slot.current(), &host)?;
     let peer = graph_callback(slot.current(), &host)?;
     let mut vm = Vm::new(host.clone(), Limits::default());
-    let mut recorder = Recorder::new(Arc::clone(first.target.program()), RecordLimits::default());
-    let unit = vm.install(Arc::clone(first.target.program())).unwrap();
+    let mut recorder = Recorder::new(Arc::clone(first.target.module()), RecordLimits::default());
+    let unit = vm.install(Arc::clone(first.target.module())).unwrap();
     let mut paused = vm.start(
         first.target.at(unit),
         vec![],
@@ -362,14 +362,14 @@ fn run(view: View, old: &Revision, new: &Revision) -> Result<Story> {
     let old_location = paused.inspect().frames().next().unwrap().location;
     assert!(
         old.sources
-            .bind(paused.program().program())?
+            .bind(paused.module().module())?
             .lookup(old_location)
             .is_some(),
         "paused old code must resolve to its authored source"
     );
     assert!(
         matches!(
-            new.sources.bind(paused.program().program()),
+            new.sources.bind(paused.module().module()),
             Err(SourceError::ProgramMismatch)
         ),
         "new source must not bind to paused old code"
@@ -455,8 +455,8 @@ fn run(view: View, old: &Revision, new: &Revision) -> Result<Story> {
 fn capture(directory: &Path, story: &Story, old: &Revision, new: &Revision) -> Result<()> {
     std::fs::create_dir(directory)?; // A new directory only; never overwrite evidence.
     for (name, data) in [
-        ("old.tape", old.factory.program().program().encode()),
-        ("new.tape", new.factory.program().program().encode()),
+        ("old.tape", old.factory.module().module().encode()),
+        ("new.tape", new.factory.module().module().encode()),
         ("old.sources", old.sources.encode()),
         ("new.sources", new.sources.encode()),
         ("story.json", story.json().into_bytes()),
