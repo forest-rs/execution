@@ -51,6 +51,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Fixed
 
+- `drive_until` checks entry and the first instruction after completing a request.
+  Filter source steps separately with `drive_until_matching`.
 - Reject truncated array operand lists before allocating their register storage.
 - Guarded calls with no keys now reject unguarded links before execution.
 - Replay recognizes matching traps for missing object fields and refused stores.

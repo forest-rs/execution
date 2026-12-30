@@ -33,12 +33,11 @@ impl StackId {
     }
 }
 
-/// An activation identity valid only in its originating turn.
+/// A process-local activation identity scoped to one VM and computation.
 ///
-/// It names its VM, which cloning retains so address reuse cannot make an old ID refer to
-/// another VM, and the turn within that VM. Inspection rejects IDs from other
-/// turns, even when their local ordinals match. IDs are process-local handles, not
-/// persistent archive identities.
+/// The identity survives saving and resuming that computation. Inspection
+/// rejects matching ordinals from other computations, including ones in the
+/// same VM. Cloning the identity keeps the VM's identity token alive.
 #[derive(Clone)]
 pub struct ActivationId {
     vm: Arc<()>,
@@ -46,7 +45,7 @@ pub struct ActivationId {
     ordinal: u64,
 }
 impl ActivationId {
-    /// Local display ordinal; it is unique within one turn, not across turns.
+    /// Display ordinal scoped to this computation.
     #[must_use]
     pub const fn ordinal(&self) -> u64 {
         self.ordinal
@@ -86,6 +85,7 @@ pub(super) struct Activation {
 /// State touched only by the resumable dispatch specialization.
 #[derive(Default)]
 pub(super) struct ExecutionControl {
+    pub(super) boundary: stepping::Boundary,
     pub(super) yield_requested: bool,
     pub(super) remaining: u64,
     pub(super) yield_host_calls: bool,
@@ -113,6 +113,16 @@ impl ExecutionControl {
             .as_mut()
             .expect("pending guard")
             .yield_requested
+    }
+
+    /// Reporting a host yield or saving ends the current motion. The next
+    /// instruction is still eligible for a breakpoint, but starts a new step.
+    pub(super) fn take_yield(&mut self) -> bool {
+        if !core::mem::take(&mut self.yield_requested) {
+            return false;
+        }
+        self.boundary = stepping::Boundary::Entry;
+        true
     }
 
     /// Bytes of activation capacity held.
@@ -161,6 +171,7 @@ impl ExecutionControl {
     }
 
     fn restart(&mut self, owner: u64) {
+        self.boundary = stepping::Boundary::Entry;
         self.yield_requested = false;
         self.remaining = 0;
         self.yield_host_calls = false;
@@ -654,8 +665,11 @@ impl<'a> ComputationInspection<'a> {
             ordinal: activation.ordinal,
         }
     }
+    pub(super) fn owns_activation(&self, id: &ActivationId) -> bool {
+        self.active && self.control.owner == id.stack && Arc::ptr_eq(self.vm, &id.vm)
+    }
     pub(super) fn index(&self, id: &ActivationId) -> Option<usize> {
-        if !self.active || self.control.owner != id.stack || !Arc::ptr_eq(self.vm, &id.vm) {
+        if !self.owns_activation(id) {
             return None;
         }
         self.control

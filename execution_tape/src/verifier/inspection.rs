@@ -195,30 +195,29 @@ impl<'a> VerifiedFunction<'a> {
             .instrs
             .binary_search_by_key(&pc.0, |instruction| instruction.offset)
             .ok()?;
-        self.instructions().nth(index)
+        Some(self.instruction_info(index))
     }
 
     /// Iterates prepared instruction locations without reparsing source bytecode.
     pub fn instructions(self) -> impl ExactSizeIterator<Item = InstructionInfo> + 'a {
+        (0..self.executable.instrs.len()).map(move |index| self.instruction_info(index))
+    }
+
+    fn instruction_info(self, index: usize) -> InstructionInfo {
+        let instruction = &self.executable.instrs[index];
         let source = self.bytecode();
-        self.executable
-            .instrs
-            .iter()
-            .enumerate()
-            .map(move |(index, instruction)| {
-                let span = self.executable.span_at_ix(index);
-                InstructionInfo {
-                    pc: Pc(instruction.offset),
-                    next_pc: Pc(instruction.end),
-                    opcode: crate::opcode::code_at(&source[instruction.offset as usize..])
-                        .and_then(Opcode::from_code)
-                        .expect("verified opcode"),
-                    span,
-                    starts_span: span.is_some()
-                        && (index == 0 || self.executable.span_at_ix(index - 1) != span),
-                    boundary_proved: instruction.instr.boundary_proved(),
-                }
-            })
+        let span = self.executable.span_at_ix(index);
+        InstructionInfo {
+            pc: Pc(instruction.offset),
+            next_pc: Pc(instruction.end),
+            opcode: crate::opcode::code_at(&source[instruction.offset as usize..])
+                .and_then(Opcode::from_code)
+                .expect("verified opcode"),
+            span,
+            starts_span: span.is_some()
+                && (index == 0 || self.executable.span_at_ix(index - 1) != span),
+            boundary_proved: instruction.instr.boundary_proved(),
+        }
     }
 
     /// Returns constant-time function-local execution and buffer statistics.

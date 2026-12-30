@@ -299,13 +299,17 @@ from a `U32` register. Both forms use the same host hooks and access keys.
 ### Debugger motion
 
 For instruction breakpoints, give `turn.drive_until(512, &StepMode::Continue, predicate)`
-a predicate over `TraceLocation`. The initial location is skipped once. Each matching
-location is reported before execution, even on the last boundary of the slice.
-For source stepping, resolve each location through the corresponding unit's bound
-source map. Use `StepMode::Over(frame.activation)` or `StepMode::Out(frame.activation)`
+a predicate over `TraceLocation`. Each boundary is offered once before execution,
+including entry, the last boundary of a slice and the instruction after a host call.
+Use `drive_until_matching` for source stepping. Its fourth argument can resolve
+locations through a bound source map and select a new source line independently
+of the breakpoint predicate. Use `StepMode::Over(frame.activation)` or `StepMode::Out(frame.activation)`
 with the innermost frame from `turn.inspect().frames().next()`. Retain the mode
-across `DebugStop::Status(RunStatus::Suspended)` slices. A tail call replaces the
-activation at the same depth. Handle pending requests before continuing.
+across `DebugStop::Status(RunStatus::Suspended)` slices and pending requests.
+If delivery unwinds the selected activation, a breakpoint at the handler takes
+priority over the completed step. A tail call replaces the activation at the same
+depth. A host-requested `Yielded` ends the current motion. Start the next step
+at the instruction following the call.
 
 ### Computation globals
 
