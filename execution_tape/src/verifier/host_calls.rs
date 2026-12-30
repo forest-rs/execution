@@ -140,12 +140,13 @@ struct Site {
     args: Range<usize>,
 }
 
-/// Every reachable host call of a [`VerifiedModule`], with the arguments known before it runs.
+/// Every host call reachable from its own function entry in a [`VerifiedModule`], with the arguments known before it runs.
 ///
 /// Returned by [`VerifiedModule::host_call_sites`]. An argument is known only when every path
 /// from the function entry to the call loads the same constant into its register, so a link
 /// check can trust it: no fact is a guess. Sites are in function order, then bytecode order.
-/// Calls in unreachable code are omitted, since they can never run.
+/// Calls in unreachable blocks are omitted. This does not establish that a
+/// particular invocation can reach the containing function or will execute the call.
 ///
 /// # Example
 ///

@@ -1,7 +1,154 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Consumer checks for the portable interface.
+//! Read-only interface discovery from verified declarations.
+
+use super::{VerifiedFunction, VerifiedModule};
+use crate::{
+    contract::ContractId,
+    module::{HostSigId, TagId, ValueType},
+    value::FuncId,
+};
+
+/// A cheap view of the module interface. Declarations include unused imports.
+#[derive(Clone, Copy, Debug)]
+pub struct ModuleInterface<'a>(&'a VerifiedModule);
+
+/// A host operation required by the artifact, in declaration order.
+#[derive(Clone, Copy, Debug)]
+pub struct HostRequirement<'a> {
+    /// Index in the originating module.
+    pub id: HostSigId,
+    /// Symbol used for host binding.
+    pub symbol: &'a str,
+    /// Exact argument kinds.
+    pub args: &'a [ValueType],
+    /// Exact result kinds.
+    pub rets: &'a [ValueType],
+}
+
+/// A tag resolved by name during installation.
+#[derive(Clone, Copy, Debug)]
+pub struct TagRequirement<'a> {
+    /// Index in the originating module.
+    pub id: TagId,
+    /// VM tag name.
+    pub name: &'a str,
+    /// Module-local exception payload contracts.
+    pub payload: &'a [ContractId],
+    /// Module-local suspension result contracts.
+    pub results: &'a [ContractId],
+}
+
+/// Structural counts for one verified artifact. No execution or call graph analysis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModuleSummary {
+    /// Explicit default entry, if any.
+    pub entry: Option<FuncId>,
+    /// Declared functions.
+    pub functions: usize,
+    /// Prepared instructions, including unreachable code.
+    pub instructions: usize,
+    /// Number of distinct exported names, including aliases.
+    pub exports: usize,
+    /// Declared host signatures, including overloads.
+    pub host_imports: usize,
+    /// Imported tags.
+    pub tag_imports: usize,
+    /// Number of relinkable slots.
+    pub links: usize,
+    /// Named data items.
+    pub data_items: usize,
+    /// Named payload bytes, counting aliases once per name.
+    pub data_bytes: u64,
+    /// Optional debug names of functions.
+    pub function_names: usize,
+    /// Encoded span table entries, including mapping changes.
+    pub span_entries: usize,
+}
+
+impl VerifiedModule {
+    /// Borrows the module interface without decoding instructions.
+    #[must_use]
+    pub fn interface(&self) -> ModuleInterface<'_> {
+        ModuleInterface(self)
+    }
+
+    /// Surveys the verified artifact in time proportional to function and data counts.
+    #[must_use]
+    pub fn summary(&self) -> ModuleSummary {
+        let m = self.module();
+        ModuleSummary {
+            entry: m.entry,
+            functions: m.functions.len(),
+            instructions: self.verified_functions.iter().map(|f| f.instrs.len()).sum(),
+            exports: m.exports.len(),
+            host_imports: m.host_sigs.len(),
+            tag_imports: m.tag_imports.len(),
+            links: m.links.len(),
+            data_items: m.data.len(),
+            data_bytes: self.interface().data().map(|(_, v)| v.len() as u64).sum(),
+            function_names: m.function_names.len(),
+            span_entries: m.spans.len(),
+        }
+    }
+}
+
+impl<'a> ModuleInterface<'a> {
+    /// Default function, including its argument and result contracts.
+    #[must_use]
+    pub fn entry(self) -> Option<VerifiedFunction<'a>> {
+        self.0.function(self.0.entry()?)
+    }
+
+    /// Public names and their precise signatures, ordered by name.
+    pub fn exports(self) -> impl ExactSizeIterator<Item = (&'a str, VerifiedFunction<'a>)> + 'a {
+        self.0.module().exports.iter().map(move |(name, id)| {
+            (
+                name.as_str(),
+                self.0.function(*id).expect("verified export"),
+            )
+        })
+    }
+
+    /// Named immutable payloads in name order.
+    pub fn data(self) -> impl ExactSizeIterator<Item = (&'a str, &'a [u8])> + 'a {
+        let m = self.0.module();
+        m.data
+            .iter()
+            .map(move |(name, id)| (name.as_str(), m.const_bytes(*id).expect("verified data")))
+    }
+
+    /// Host requirements in import order. Use [`VerifiedModule::host_call_sites`]
+    /// for a separate analysis of uses reachable from each function's own entry.
+    pub fn host_imports(self) -> impl ExactSizeIterator<Item = HostRequirement<'a>> + 'a {
+        let m = self.0.module();
+        m.host_sigs
+            .iter()
+            .enumerate()
+            .map(move |(index, sig)| HostRequirement {
+                id: HostSigId(u32::try_from(index).expect("verified import index")),
+                symbol: m.symbol_str(sig.symbol).expect("verified host symbol"),
+                args: m.host_sig_args(sig).expect("verified arguments"),
+                rets: m.host_sig_rets(sig).expect("verified results"),
+            })
+    }
+
+    /// Imported exception and suspension tags in tag ID order.
+    pub fn tag_imports(self) -> impl ExactSizeIterator<Item = TagRequirement<'a>> + 'a {
+        let m = self.0.module();
+        m.tag_imports.iter().map(move |&id| {
+            let tag = m.tag(id).expect("verified tag");
+            TagRequirement {
+                id,
+                name: m.tag_name(id).expect("verified tag name"),
+                payload: m.tag_payload_contracts(tag).expect("verified payload"),
+                results: m.tag_result_contracts(tag).expect("verified results"),
+            }
+        })
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -20,8 +167,12 @@ mod tests {
         let wrong = b.constant(crate::module::Const::I64(42));
         let mut raw = b.build();
         let encoded = raw.encode();
-        let v =
-            verify_module_owned(Module::decode(&encoded).unwrap(), &Default::default()).unwrap();
+        let v = verify_module_owned(
+            Module::decode(&encoded).unwrap(),
+            &crate::verifier::VerifyConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(v.summary().data_bytes, 5);
         assert_eq!(v.data("memory"), Some(&b"image"[..]));
         assert_eq!(v.data("empty"), Some(&b""[..]));
         assert_eq!(v.data("missing"), None);
@@ -30,7 +181,7 @@ mod tests {
             v.module().const_bytes(id).unwrap().as_ptr()
         );
         raw.data.insert("memory".into(), wrong);
-        assert!(verify_module(&raw, &Default::default()).is_err());
+        assert!(verify_module(&raw, &crate::verifier::VerifyConfig::default()).is_err());
     }
 
     #[test]
@@ -58,17 +209,38 @@ mod tests {
         let mut raw = b.build();
         raw.function_names.clear();
         let encoded = raw.encode();
-        let v =
-            verify_module_owned(Module::decode(&encoded).unwrap(), &Default::default()).unwrap();
+        let v = verify_module_owned(
+            Module::decode(&encoded).unwrap(),
+            &crate::verifier::VerifyConfig::default(),
+        )
+        .unwrap();
         assert_eq!(v.module().encode(), encoded);
         assert_eq!(v.entry(), Some(FuncId(1)));
+        let summary = v.summary();
+        assert_eq!(
+            (
+                summary.functions,
+                summary.instructions,
+                summary.exports,
+                summary.function_names
+            ),
+            (2, 4, 2, 0)
+        );
+        let api = v.interface();
+        assert_eq!(api.entry().unwrap().id(), FuncId(1));
+        assert_eq!(
+            api.exports()
+                .map(|(n, _)| n)
+                .collect::<alloc::vec::Vec<_>>(),
+            ["alias", "evaluate"]
+        );
         assert_eq!(v.export("main"), None);
         assert_eq!(v.export("evaluate"), v.entry());
         assert_eq!(v.export("alias"), v.entry());
         raw.entry = Some(FuncId(9));
-        assert!(verify_module(&raw, &Default::default()).is_err());
+        assert!(verify_module(&raw, &crate::verifier::VerifyConfig::default()).is_err());
         raw.entry = None;
         raw.exports.insert("bad".into(), FuncId(3));
-        assert!(verify_module(&raw, &Default::default()).is_err());
+        assert!(verify_module(&raw, &crate::verifier::VerifyConfig::default()).is_err());
     }
 }

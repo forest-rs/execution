@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Inspect exports, typed requirements and data with `VerifiedModule::interface`
+  and count declarations and prepared instructions with `summary`.
 - Publish immutable bytes with `ModuleBuilder::define_data` and borrow them
   by name with `VerifiedModule::data`.
 - Declare a module entry and named function exports independently of debug names.
