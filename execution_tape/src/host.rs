@@ -256,6 +256,7 @@ pub struct HostContext<'vm, 'access> {
     host_sig_id: HostSigId,
     aggregates: &'vm AggHeap,
     results: &'access mut HostResults,
+    yield_requested: &'access mut bool,
     access: Option<&'access mut dyn AccessSink>,
 }
 
@@ -278,6 +279,7 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
         host_sig_id: HostSigId,
         aggregates: &'vm AggHeap,
         results: &'access mut HostResults,
+        yield_requested: &'access mut bool,
         access: Option<&'access mut dyn AccessSink>,
     ) -> Self {
         Self {
@@ -286,8 +288,24 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
             host_sig_id,
             aggregates,
             results,
+            yield_requested,
             access,
         }
+    }
+
+    /// Ask a resumable turn to return [`crate::vm::RunStatus::Yielded`] after
+    /// this call succeeds and its results are admitted. The next instruction
+    /// stays pending. Repeated requests on one call coalesce. A trap or throw
+    /// takes precedence. Run-to-completion APIs such as [`crate::vm::Vm::run`]
+    /// ignore scheduling requests.
+    ///
+    /// On a pending host call, the request follows that call across guest
+    /// callbacks and saves until it completes. After successful completion,
+    /// the next positive drive reports the yield without spending another
+    /// instruction. Saving with [`crate::vm::Turn::finish`] after completion
+    /// satisfies the request instead.
+    pub fn request_yield(&mut self) {
+        *self.yield_requested = true;
     }
 
     /// Retains borrowed values in an owned snapshot for use after this host call.
@@ -861,8 +879,8 @@ pub trait Host {
     /// [`Self::call`] where they execute, even in a turn that yields host calls.
     ///
     /// A turn started with [`TurnOptions::yield_host_calls`] stops at every other host call and
-    /// hands it to the embedding as a [`PendingHostCall`]. A synchronous call does not stop the
-    /// turn. It cannot suspend the computation or call back into the guest, since
+    /// hands it to the embedding as a [`PendingHostCall`]. A synchronous call can request a yield after
+    /// returning through [`HostContext::request_yield`]. It cannot suspend the computation or call back into the guest, since
     /// [`Self::call`] has no way to do either; it returns, throws or fails like any call made
     /// through [`Self::call`]. It spends the same fuel, host-call allowance and aggregate and
     /// payload work as the same call yielded and dispatched with [`PendingHostCall::dispatch`],
@@ -1128,9 +1146,17 @@ mod tests {
             crate::vm::DataWork::default(),
             crate::vm::DataWork::default(),
         );
-        let snapshot = HostContext::new(unit, HostSigId(0), &heap, &mut results, None)
-            .retain(&[ValueRef::Agg(root)])
-            .unwrap();
+        let mut requested = false;
+        let snapshot = HostContext::new(
+            unit,
+            HostSigId(0),
+            &heap,
+            &mut results,
+            &mut requested,
+            None,
+        )
+        .retain(&[ValueRef::Agg(root)])
+        .unwrap();
         heap.clear();
         let Value::Agg(root) = snapshot.values()[0] else {
             unreachable!()

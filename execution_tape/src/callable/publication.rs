@@ -197,7 +197,7 @@ pub enum CodeUpdate {
 /// old_call.drive(1)?;
 /// slot.replace(replacement)?;
 /// // Future lookups use the new publication; this active call owns its old code.
-/// while old_call.drive(1024)? == RunStatus::Suspended {}
+/// while matches!(old_call.drive(1024)?, RunStatus::Suspended | RunStatus::Yielded) {}
 /// # Ok(()) }
 /// ```
 #[derive(Debug)]

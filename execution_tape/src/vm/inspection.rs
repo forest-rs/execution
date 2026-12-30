@@ -86,6 +86,7 @@ pub(super) struct Activation {
 /// State touched only by the resumable dispatch specialization.
 #[derive(Default)]
 pub(super) struct ExecutionControl {
+    pub(super) yield_requested: bool,
     pub(super) remaining: u64,
     pub(super) yield_host_calls: bool,
     pub(super) yield_suspensions: bool,
@@ -105,6 +106,15 @@ pub(super) struct ExecutionControl {
     admissions: u64,
 }
 impl ExecutionControl {
+    /// A pending host can outlive the turn and its staged results.
+    pub(super) fn pending_yield(&mut self) -> &mut bool {
+        &mut self
+            .pending_host
+            .as_mut()
+            .expect("pending guard")
+            .yield_requested
+    }
+
     /// Bytes of activation capacity held.
     pub(super) fn retained_bytes(&self) -> usize {
         capacity_bytes(&self.frames)
@@ -151,6 +161,7 @@ impl ExecutionControl {
     }
 
     fn restart(&mut self, owner: u64) {
+        self.yield_requested = false;
         self.remaining = 0;
         self.yield_host_calls = false;
         self.yield_suspensions = false;

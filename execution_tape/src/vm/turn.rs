@@ -25,6 +25,9 @@ pub use suspension::PendingSuspension;
 pub enum RunStatus {
     /// A safe instruction boundary was reached with the turn still active.
     Suspended,
+    /// A host requested a scheduling pause after returning successfully.
+    /// No host request is pending. Drive again to execute the next instruction.
+    Yielded,
     /// An admitted host instruction is waiting for embedding-supplied completion.
     /// Query [`Turn::pending_host_call`]; resuming alone does not invoke the host.
     AwaitingHost,
@@ -401,6 +404,10 @@ impl<H: Host> Turn<'_, H> {
     /// [`RunStatus::CallbackReturned`]. Driving while a request waits spends nothing, reports the
     /// same status again and never dispatches the host. Completing the request finishes that
     /// instruction without admitting another.
+    ///
+    /// A successful call can also request [`RunStatus::Yielded`]. Inline calls
+    /// report it immediately. After [`PendingHostCall::dispatch`] or manual
+    /// completion, the next positive drive reports it before running more code.
     pub fn drive(&mut self, quantum: u64) -> Result<RunStatus, TrapInfo> {
         if let Some(outcome) = &self.continuation.stack.outcome {
             return outcome.clone().map(|()| RunStatus::Complete);
@@ -422,10 +429,21 @@ impl<H: Host> Turn<'_, H> {
             }
             return Ok(RunStatus::AwaitingHandler);
         }
+        if quantum != 0 && core::mem::take(&mut self.continuation.stack.control.yield_requested) {
+            return Ok(RunStatus::Yielded);
+        }
         let result = self
             .continuation
             .advance(self.vm, &mut self.budget, quantum)
             .and_then(|progress| match progress {
+                Progress::Suspended
+                    if quantum != 0
+                        && core::mem::take(
+                            &mut self.continuation.stack.control.yield_requested,
+                        ) =>
+                {
+                    Ok(RunStatus::Yielded)
+                }
                 Progress::Suspended => Ok(RunStatus::Suspended),
                 Progress::AwaitingHandler => Ok(RunStatus::AwaitingHandler),
                 Progress::AwaitingHost => Ok(RunStatus::waiting(
@@ -462,6 +480,7 @@ impl<H: Host> Turn<'_, H> {
         match &result {
             Ok(
                 RunStatus::Suspended
+                | RunStatus::Yielded
                 | RunStatus::AwaitingHost
                 | RunStatus::CallbackReturned
                 | RunStatus::AwaitingHandler,
@@ -898,6 +917,9 @@ impl<H: Host> Turn<'_, H> {
     /// the computation: a trace observer receives [`TraceSink::release`] and no further events,
     /// with everything it saw open left open, and both observers are dropped.
     ///
+    /// Saving after dispatch satisfies any host-requested scheduling yield.
+    /// Resuming starts at the next instruction without repeating the pause.
+    ///
     /// The turn comes back unchanged, and nothing is saved, when the VM already keeps
     /// [`Limits::max_saved_computations`] computations, when the computation waits at a host
     /// request whose host has aggregates in staging (only the host's handles reach them, and
@@ -973,6 +995,7 @@ impl<'a, H: Host> Turn<'a, H> {
             });
         self.continuation.trace.release(program.module());
         let mut stack = self.continuation.stack.take();
+        stack.control.yield_requested = false;
         // Host results not in staging carry only this turn's work usage; the resuming
         // turn starts its own.
         stack.host_results = None;

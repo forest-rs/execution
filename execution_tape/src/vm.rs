@@ -4496,6 +4496,7 @@ impl<H: Host> Vm<H> {
                             depth: frame_index + 1,
                             admission: control.admit(),
                             abandoned: false,
+                            yield_requested: false,
                             callback_returned: false,
                         });
                         return Ok(Progress::AwaitingHost);
@@ -4508,6 +4509,7 @@ impl<H: Host> Vm<H> {
                         fallback_rets = vec![Value::Unit; ret_types.len()];
                         &mut fallback_rets
                     };
+                    let mut yield_requested = false;
                     let mut host_results = budget.host_results();
                     let access_for_call = access
                         .as_mut()
@@ -4517,6 +4519,7 @@ impl<H: Host> Vm<H> {
                         *host_sig,
                         self.memory.aggs(),
                         &mut host_results,
+                        &mut yield_requested,
                         access_for_call,
                     );
                     if YIELD {
@@ -4625,6 +4628,10 @@ impl<H: Host> Vm<H> {
                     )?;
                     if YIELD {
                         control.delivering = None;
+                        if yield_requested {
+                            control.remaining = 0;
+                            control.yield_requested = true;
+                        }
                     }
                     P::host_scope_exit(
                         trace,

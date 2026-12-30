@@ -26,6 +26,8 @@ pub(super) struct PendingHost {
     pub(super) depth: usize,
     /// Which of its stack's admissions this is, for [`super::RequestId`].
     pub(super) admission: u64,
+    /// Belongs to this admission, even while a guest callback runs.
+    pub(super) yield_requested: bool,
     pub(super) abandoned: bool,
     // A guest callback returned to this request, which is waiting again.
     pub(super) callback_returned: bool,

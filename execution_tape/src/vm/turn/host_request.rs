@@ -399,6 +399,7 @@ impl<H: Host> PendingHostCall<'_, '_, H> {
                 .stack
                 .host_results
                 .get_or_insert_with(|| inv.budget.host_results()),
+            inv.continuation.stack.control.pending_yield(),
             inv.continuation
                 .access
                 .as_mut()
@@ -571,6 +572,7 @@ impl<'request, 'vm, H: Host> Running<'request, 'vm, H> {
                 .stack
                 .host_results
                 .get_or_insert_with(|| self.budget.host_results()),
+            self.continuation.stack.control.pending_yield(),
             self.continuation
                 .access
                 .as_mut()
@@ -656,7 +658,10 @@ impl<'request, 'vm, H: Host> Running<'request, 'vm, H> {
         }
         let result = match result {
             Ok(Some(thrown)) => self.raise_pending(pending, thrown),
-            Ok(None) => Ok(()),
+            Ok(None) => {
+                self.continuation.stack.control.yield_requested = pending.yield_requested;
+                Ok(())
+            }
             Err(error) => Err(error),
         };
         if let Err(error) = &result {

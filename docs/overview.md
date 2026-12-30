@@ -419,13 +419,19 @@ are shared. Raw aggregate/function/closure IDs still need their original ownersh
 retention or snapshots are explicit. Observatory borrows local sources separately from the
 turn, then returns it to its scheduler after inspection.
 
-`TurnOptions::yield_host_calls()` admits a host instruction and returns `AwaitingHost`.
+With `TurnOptions::yield_host_calls()`, a synchronous import runs inline and
+other host instructions stop at `AwaitingHost`.
 The pending request exposes exact code/import/source identity and borrowed arguments, while
 inspection shows the call awaiting a return and excludes uninitialized destinations. Request
 completion uses the ordinary return ABI, fuel debit and payload checks, recording the raw outcome
-before rejection. It finishes that one instruction; the next `drive` admits further guest work.
-Waiting and repeated queries neither execute effects nor refill budgets. Trace scopes describe
-logical latency, including the external wait; they do not measure active host CPU time.
+before rejection. It finishes that one instruction. Waiting and repeated queries
+neither execute effects nor refill budgets. Trace scopes include the external wait.
+
+For a frame boundary, call `HostContext::request_yield()`. The request stays with
+that call across callbacks and saves until it succeeds. Inline dispatch returns
+`RunStatus::Yielded` immediately. After completing a pending call, the next
+positive drive reports the pause without admitting guest work. A successful
+save after completion also satisfies the request, so resume can advance.
 
 An embedding may complete reusable return slots directly, dispatch through its existing host,
 or use `complete_with` for an asynchronous producer borrowing the request. Abandoning a polled

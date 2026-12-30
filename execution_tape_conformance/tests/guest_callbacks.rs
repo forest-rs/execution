@@ -242,6 +242,53 @@ fn guest_handler_can_wait_and_reenter_again_without_losing_the_signaling_stack()
 }
 
 #[test]
+fn a_requested_pause_follows_the_unfinished_host_across_save_and_reentry() {
+    use execution_tape::vm::TurnOutcome;
+    let f = fixture();
+    let mut vm = Vm::new(NoHost, Limits::default());
+    let unit = vm.install(f.program).unwrap();
+    for callback in [false, true] {
+        let mut run = vm
+            .start(FuncRef::new(unit, f.signal), &[Value::I64(40)], options())
+            .unwrap();
+        assert_eq!(run.drive(10).unwrap(), RunStatus::AwaitingHost);
+        let mut outer = run.pending_host_call().unwrap();
+        let request = outer.id();
+        outer.context().request_yield();
+        if callback {
+            outer
+                .call_guest(
+                    Value::Func(FuncRef::new(unit, f.handler)),
+                    vec![Value::I64(40)],
+                )
+                .unwrap();
+            assert_eq!(run.drive(10).unwrap(), RunStatus::AwaitingHost);
+            let inner = run.pending_host_call().unwrap();
+            assert_ne!(inner.id(), request);
+            inner.complete(&mut [Value::I64(41)], Ok(0)).unwrap();
+            assert_eq!(run.drive(10).unwrap(), RunStatus::CallbackReturned);
+        } else {
+            drop(outer);
+            let Ok(TurnOutcome::Saved(id)) = run.finish() else {
+                panic!("expected saved request")
+            };
+            run = vm.resume(id, options()).unwrap();
+        }
+        let outer = run.pending_host_call().unwrap();
+        assert_eq!(outer.id(), request);
+        outer.complete(&mut [Value::I64(41)], Ok(0)).unwrap();
+        let before = run.work();
+        assert_eq!(
+            run.drive(10).unwrap(),
+            RunStatus::Yielded,
+            "callback={callback}"
+        );
+        assert_eq!(run.work(), before);
+        assert_eq!(run.drive(10).unwrap(), RunStatus::Complete);
+    }
+}
+
+#[test]
 fn a_callback_return_is_its_own_status_until_the_request_completes() {
     let f = fixture();
     let args = [Value::I64(1)];
