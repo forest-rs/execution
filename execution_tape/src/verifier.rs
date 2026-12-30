@@ -16,6 +16,7 @@ pub(crate) use diagnostic::write_location;
 mod host_calls;
 pub use host_calls::{HostCallSite, HostCallSites};
 mod inspection;
+mod interface;
 mod links;
 mod metadata;
 mod regions;
@@ -143,6 +144,18 @@ fn global_count(functions: &[ExecFunc]) -> u32 {
 }
 
 impl VerifiedModule {
+    /// The declared default entry. Modules can be libraries without a default.
+    #[must_use]
+    pub fn entry(&self) -> Option<FuncId> {
+        self.module().entry
+    }
+
+    /// Resolves a public name to a module-local function, independent of debug names.
+    #[must_use]
+    pub fn export(&self, name: &str) -> Option<FuncId> {
+        self.module().exports.get(name).copied()
+    }
+
     /// How many globals the program uses: one more than the highest index its
     /// `global.has`, `global.get` and `global.set` name, at most [`MAX_GLOBALS`]. A
     /// computation that stores one of them keeps this many for the unit.

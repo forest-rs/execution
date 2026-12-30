@@ -1154,6 +1154,18 @@ impl<'a> Units<'a> {
         })
     }
 
+    /// Qualifies a verified export with the selected installation.
+    #[must_use]
+    pub fn export(&self, unit: UnitId, name: &str) -> Option<FuncRef> {
+        Some(FuncRef::new(unit, self.module(unit)?.export(name)?))
+    }
+
+    /// Returns the installed default entry, if declared.
+    #[must_use]
+    pub fn entry(&self, unit: UnitId) -> Option<FuncRef> {
+        Some(FuncRef::new(unit, self.module(unit)?.entry()?))
+    }
+
     /// Installs and tag definitions in the order they happened.
     #[must_use]
     pub fn log(&self) -> &'a [StoreEvent] {

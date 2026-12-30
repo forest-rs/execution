@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Declare a module entry and named function exports independently of debug names.
+  Resolve installed functions with `Units::entry` and `Units::export`.
 - Look up an instruction and its source span at an exact bytecode offset with
   `VerifiedFunction::instruction_at`. Use `InstructionInfo::starts_span` for
   source breakpoints, including self-loops.

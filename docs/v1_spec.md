@@ -447,10 +447,21 @@ Callbacks and recording are opt-in; source lookup is separate optional metadata.
 - `16 = tag_results` (optional)
 - `17 = links` (optional)
 - `18 = link_guards` (optional)
+- `19 = exports` (optional)
 
 Sections `1..=8` and `12` are required; `9 = names`, `10 = call_sigs`, `13 = tags`,
 `14 = regions`, `15 = tag_imports`, `16 = tag_results`, `17 = links` and `18 = link_guards` are
 optional (each omitted entirely when empty). Unknown section tags are skipped within the accepted wire version.
+
+## Exports
+
+Section 19 contains an entry flag (one byte, 0 or 1), the default function
+index if present, then a name index of exported functions. A name index is a
+count followed by nonempty length-prefixed UTF-8 names and their IDs in strictly
+increasing bytewise name order. Counts, lengths and IDs are unsigned LEB128.
+All function indices must exist. Several names may select one function.
+Exports and the optional entry survive stripping debug names. Neither implies
+execution at install or restricts explicit calls by function ID.
 
 ## Symbols
 The symbol table stores UTF-8 strings used by the program, including host-call targets and optional debug metadata:
