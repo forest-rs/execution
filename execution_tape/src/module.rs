@@ -1694,17 +1694,18 @@ impl Module {
         self.spans.get(start..end).ok_or(DecodeError::OutOfBounds)
     }
 
-    /// Encodes this program into the current draft container format.
+    /// Encodes a well-formed module. Use [`Self::try_encode`] for editable raw modules.
     ///
     /// # Panics
-    ///
-    /// Panics if a function's register declaration range, count or type ID is malformed, or if
-    /// required guest argument/result or indirect-call contract ranges or IDs are malformed,
-    /// or a decimal constant range does not identify a valid packed record.
-    /// Verify manually edited programs before encoding them. In particular, required declarations
-    /// are never silently omitted from the output.
+    /// Panics if a referenced arena range or required declaration cannot be encoded.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
+        self.try_encode().expect("cannot encode malformed module")
+    }
+
+    /// Writes the portable container, returning invalid packed ranges to the caller.
+    /// This checks the writer's inputs, leaving instruction semantics to verification.
+    pub fn try_encode(&self) -> Result<Vec<u8>, DecodeError> {
         // v1 draft container format:
         //
         // header:
@@ -1744,8 +1745,8 @@ impl Module {
             let bytes = self.symbol_data.as_bytes();
             for s in &self.symbols {
                 let start = s.bytes.offset as usize;
-                let end = s.bytes.end().unwrap_or(0) as usize;
-                let b = bytes.get(start..end).unwrap_or(&[]);
+                let end = s.bytes.end()? as usize;
+                let b = bytes.get(start..end).ok_or(DecodeError::OutOfBounds)?;
                 payload.write_uleb128_u64(b.len() as u64);
                 payload.write_bytes(b);
             }
@@ -1758,7 +1759,7 @@ impl Module {
             payload.write_uleb128_u64(self.const_pool.len() as u64);
             let str_bytes = self.const_str_data.as_bytes();
             for c in &self.const_pool {
-                encode_const(&mut payload, c, &self.const_bytes_data, str_bytes);
+                encode_const(&mut payload, c, &self.const_bytes_data, str_bytes)?;
             }
             write_section(&mut w, SectionTag::ConstPool, payload.as_slice());
         }
@@ -1766,7 +1767,7 @@ impl Module {
         // types section
         {
             let mut payload = Writer::new();
-            encode_types(&mut payload, &self.types);
+            encode_types(&mut payload, &self.types)?;
             write_section(&mut w, SectionTag::Types, payload.as_slice());
         }
 
@@ -1775,7 +1776,7 @@ impl Module {
             let mut payload = Writer::new();
             payload.write_uleb128_u64(self.functions.len() as u64);
             for f in &self.functions {
-                let bytecode = self.function_bytecode(f).unwrap_or(&[]);
+                let bytecode = self.function_bytecode(f)?;
                 payload.write_uleb128_u64(bytecode.len() as u64);
                 payload.write_bytes(bytecode);
             }
@@ -1787,7 +1788,7 @@ impl Module {
             let mut payload = Writer::new();
             payload.write_uleb128_u64(self.functions.len() as u64);
             for f in &self.functions {
-                let spans = self.function_spans(f).unwrap_or(&[]);
+                let spans = self.function_spans(f)?;
                 payload.write_uleb128_u64(spans.len() as u64);
                 for s in spans {
                     payload.write_uleb128_u64(s.pc_delta);
@@ -1805,9 +1806,7 @@ impl Module {
                 payload.write_uleb128_u32(f.arg_count);
                 payload.write_uleb128_u32(f.ret_count);
                 payload.write_uleb128_u32(f.reg_count);
-                let types = f
-                    .register_types(self)
-                    .expect("cannot encode malformed register declarations");
+                let types = f.register_types(self)?;
                 for ty in types.iter() {
                     encode_value_type(&mut payload, ty);
                 }
@@ -1828,14 +1827,12 @@ impl Module {
             let mut payload = Writer::new();
             payload.write_uleb128_u64(self.functions.len() as u64);
             for f in &self.functions {
-                let arg_types = f
-                    .arg_contracts(self)
-                    .expect("cannot encode malformed argument contracts");
+                let arg_types = f.arg_contracts(self)?;
                 payload.write_uleb128_u64(arg_types.len() as u64);
                 for &t in arg_types {
                     payload.write_uleb128_u32(t.0);
                 }
-                let arg_names = self.function_arg_name_ids(f).unwrap_or(&[]);
+                let arg_names = self.function_arg_name_ids(f)?;
                 if arg_names.is_empty() || arg_names.len() != arg_types.len() {
                     payload.write_u8(0);
                 } else {
@@ -1844,14 +1841,12 @@ impl Module {
                         payload.write_uleb128_u32(name.map_or(0, SymbolId::index));
                     }
                 }
-                let ret_types = f
-                    .ret_contracts(self)
-                    .expect("cannot encode malformed result contracts");
+                let ret_types = f.ret_contracts(self)?;
                 payload.write_uleb128_u64(ret_types.len() as u64);
                 for &t in ret_types {
                     payload.write_uleb128_u32(t.0);
                 }
-                let ret_names = self.function_ret_name_ids(f).unwrap_or(&[]);
+                let ret_names = self.function_ret_name_ids(f)?;
                 if ret_names.is_empty() || ret_names.len() != ret_types.len() {
                     payload.write_u8(0);
                 } else {
@@ -1871,12 +1866,12 @@ impl Module {
             for hs in &self.host_sigs {
                 payload.write_uleb128_u32(hs.symbol.index());
                 payload.write_u64_le(hs.sig_hash.0);
-                let args = self.host_sig_args(hs).unwrap_or(&[]);
+                let args = self.host_sig_args(hs)?;
                 payload.write_uleb128_u64(args.len() as u64);
                 for &t in args {
                     encode_value_type(&mut payload, t);
                 }
-                let rets = self.host_sig_rets(hs).unwrap_or(&[]);
+                let rets = self.host_sig_rets(hs)?;
                 payload.write_uleb128_u64(rets.len() as u64);
                 for &t in rets {
                     encode_value_type(&mut payload, t);
@@ -1890,14 +1885,12 @@ impl Module {
             let mut payload = Writer::new();
             payload.write_uleb128_u64(self.call_sigs.len() as u64);
             for cs in &self.call_sigs {
-                let args = self
-                    .call_sig_arg_contracts(cs)
-                    .expect("valid call arguments");
+                let args = self.call_sig_arg_contracts(cs)?;
                 payload.write_uleb128_u64(args.len() as u64);
                 for &t in args {
                     payload.write_uleb128_u32(t.0);
                 }
-                let rets = self.call_sig_ret_contracts(cs).expect("valid call results");
+                let rets = self.call_sig_ret_contracts(cs)?;
                 payload.write_uleb128_u64(rets.len() as u64);
                 for &t in rets {
                     payload.write_uleb128_u32(t.0);
@@ -1912,7 +1905,7 @@ impl Module {
             payload.write_uleb128_u64(self.tags.len() as u64);
             for tag in &self.tags {
                 payload.write_uleb128_u32(tag.name.index());
-                let contracts = self.tag_payload_contracts(tag).expect("valid tag payload");
+                let contracts = self.tag_payload_contracts(tag)?;
                 payload.write_uleb128_u64(contracts.len() as u64);
                 for &t in contracts {
                     payload.write_uleb128_u32(t.0);
@@ -1933,7 +1926,7 @@ impl Module {
             payload.write_uleb128_u64(resumable.len() as u64);
             for (index, tag) in resumable {
                 payload.write_uleb128_u64(index as u64);
-                let contracts = self.tag_result_contracts(tag).expect("valid tag results");
+                let contracts = self.tag_result_contracts(tag)?;
                 payload.write_uleb128_u64(contracts.len() as u64);
                 for &t in contracts {
                     payload.write_uleb128_u32(t.0);
@@ -1958,11 +1951,11 @@ impl Module {
             payload.write_uleb128_u64(protected.len() as u64);
             for (func, f) in protected {
                 payload.write_uleb128_u64(func as u64);
-                let regions = f.regions(self).expect("valid regions");
+                let regions = f.regions(self)?;
                 payload.write_uleb128_u64(regions.len() as u64);
                 for region in regions {
                     payload.write_uleb128_u32(region.parent.map_or(0, |parent| parent.0 + 1));
-                    let clauses = self.region_clauses(region).expect("valid clauses");
+                    let clauses = self.region_clauses(region)?;
                     payload.write_uleb128_u64(clauses.len() as u64);
                     for clause in clauses {
                         let kind = match *clause {
@@ -1979,7 +1972,7 @@ impl Module {
                         payload.write_uleb128_u32(clause.target().0);
                     }
                 }
-                let runs = f.region_runs(self).expect("valid region runs");
+                let runs = f.region_runs(self)?;
                 payload.write_uleb128_u64(runs.len() as u64);
                 for run in runs {
                     payload.write_uleb128_u32(run.start_pc.0);
@@ -2022,7 +2015,8 @@ impl Module {
                 .filter_map(|(index, link)| Some((index, link.guard?)));
             payload.write_uleb128_u64(guarded.clone().count() as u64);
             for (index, guard) in guarded {
-                payload.write_uleb128_u32(u32::try_from(index).expect("link ids fit u32"));
+                payload
+                    .write_uleb128_u32(u32::try_from(index).map_err(|_| DecodeError::OutOfBounds)?);
                 payload.write_uleb128_u32(guard.key_count);
                 payload.write_uleb128_u32(guard.fallback.0);
             }
@@ -2086,7 +2080,7 @@ impl Module {
             write_section(&mut w, SectionTag::Names, payload.as_slice());
         }
 
-        w.into_vec()
+        Ok(w.into_vec())
     }
 
     /// Decodes a draft v1 container-format program from `bytes`.
@@ -2838,7 +2832,12 @@ fn packed_decimal(bytes: &[u8], range: ByteRange) -> Result<Decimal, DecodeError
     Decimal::from_packed(bytes).ok_or(DecodeError::OutOfBounds)
 }
 
-fn encode_const(w: &mut Writer, c: &ConstEntry, const_bytes: &[u8], const_str: &[u8]) {
+fn encode_const(
+    w: &mut Writer,
+    c: &ConstEntry,
+    const_bytes: &[u8],
+    const_str: &[u8],
+) -> Result<(), DecodeError> {
     match c {
         ConstEntry::Unit => w.write_u8(ConstTag::Unit as u8),
         ConstEntry::Bool(v) => {
@@ -2858,8 +2857,7 @@ fn encode_const(w: &mut Writer, c: &ConstEntry, const_bytes: &[u8], const_str: &
             w.write_u64_le(*bits);
         }
         ConstEntry::Decimal(range) => {
-            let value =
-                packed_decimal(const_bytes, *range).expect("invalid packed decimal constant");
+            let value = packed_decimal(const_bytes, *range)?;
             w.write_u8(ConstTag::Decimal as u8);
             w.write_sleb128_i128(value.mantissa());
             w.write_u8(value.scale());
@@ -2867,20 +2865,23 @@ fn encode_const(w: &mut Writer, c: &ConstEntry, const_bytes: &[u8], const_str: &
         ConstEntry::Bytes(r) => {
             w.write_u8(ConstTag::Bytes as u8);
             let start = r.offset as usize;
-            let end = r.end().unwrap_or(0) as usize;
-            let b = const_bytes.get(start..end).unwrap_or(&[]);
+            let end = r.end()? as usize;
+            let b = const_bytes
+                .get(start..end)
+                .ok_or(DecodeError::OutOfBounds)?;
             w.write_uleb128_u64(b.len() as u64);
             w.write_bytes(b);
         }
         ConstEntry::Str(r) => {
             w.write_u8(ConstTag::Str as u8);
             let start = r.offset as usize;
-            let end = r.end().unwrap_or(0) as usize;
-            let b = const_str.get(start..end).unwrap_or(&[]);
+            let end = r.end()? as usize;
+            let b = const_str.get(start..end).ok_or(DecodeError::OutOfBounds)?;
             w.write_uleb128_u64(b.len() as u64);
             w.write_bytes(b);
         }
     }
+    Ok(())
 }
 
 fn decode_const_pool(
@@ -3095,12 +3096,15 @@ pub(crate) fn decode_value_type(r: &mut Reader<'_>) -> Result<ValueType, DecodeE
     })
 }
 
-fn encode_types(w: &mut Writer, t: &TypeTable) {
+fn encode_types(w: &mut Writer, t: &TypeTable) -> Result<(), DecodeError> {
     w.write_uleb128_u64(t.field_name_ranges.len() as u64);
     for name in &t.field_name_ranges {
         let start = name.offset as usize;
-        let end = name.end().unwrap_or(0) as usize;
-        let b = t.name_data.get(start..end).unwrap_or(&[]);
+        let end = name.end()? as usize;
+        let b = t
+            .name_data
+            .get(start..end)
+            .ok_or(DecodeError::OutOfBounds)?;
         w.write_uleb128_u64(b.len() as u64);
         w.write_bytes(b);
     }
@@ -3109,9 +3113,12 @@ fn encode_types(w: &mut Writer, t: &TypeTable) {
     for s in &t.structs {
         let field_count = s.field_name_ids.len as usize;
         w.write_uleb128_u64(field_count as u64);
-        let names = t.struct_field_name_ids(s).unwrap_or(&[]);
+        let names = t.struct_field_name_ids(s)?;
 
-        let types = t.struct_field_types(s).unwrap_or(&[]);
+        let types = t.struct_field_types(s)?;
+        if names.len() != types.len() {
+            return Err(DecodeError::OutOfBounds);
+        }
         for (name_id, ty) in names.iter().zip(types.iter()) {
             w.write_uleb128_u32(name_id.0);
             encode_value_type(w, *ty);
@@ -3121,6 +3128,7 @@ fn encode_types(w: &mut Writer, t: &TypeTable) {
     for ty in &t.array_elems {
         encode_value_type(w, *ty);
     }
+    Ok(())
 }
 
 fn decode_types(payload: &[u8]) -> Result<TypeTableDef, DecodeError> {
@@ -4289,7 +4297,7 @@ mod tests {
         // types
         {
             let mut p = Writer::new();
-            encode_types(&mut p, &TypeTable::default());
+            encode_types(&mut p, &TypeTable::default()).unwrap();
             write_section(&mut w, SectionTag::Types, p.as_slice());
         }
         // bytecode blobs: 1 blob

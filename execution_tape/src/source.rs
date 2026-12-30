@@ -166,35 +166,9 @@ pub struct SourceMap {
     line_starts: Vec<Vec<usize>>,
 }
 fn identity(program: &Module) -> Result<Vec<u8>, SourceError> {
-    // These are the required ranges whose infallible writer has documented panic preconditions.
-    for (index, constant) in program.const_pool.iter().enumerate() {
-        if matches!(constant, crate::module::ConstEntry::Decimal(_)) {
-            let id = u32::try_from(index).map_err(|_| SourceError::InvalidProgram)?;
-            program
-                .const_decimal(crate::module::ConstId(id))
-                .map_err(|_| SourceError::InvalidProgram)?;
-        }
-    }
-    for function in &program.functions {
-        function
-            .register_types(program)
-            .map_err(|_| SourceError::InvalidProgram)?;
-        function
-            .arg_contracts(program)
-            .map_err(|_| SourceError::InvalidProgram)?;
-        function
-            .ret_contracts(program)
-            .map_err(|_| SourceError::InvalidProgram)?;
-    }
-    for signature in &program.call_sigs {
-        program
-            .call_sig_arg_contracts(signature)
-            .map_err(|_| SourceError::InvalidProgram)?;
-        program
-            .call_sig_ret_contracts(signature)
-            .map_err(|_| SourceError::InvalidProgram)?;
-    }
-    Ok(program.encode())
+    program
+        .try_encode()
+        .map_err(|_| SourceError::InvalidProgram)
 }
 impl SourceMap {
     /// Copies one full canonical program identity and validates all supplied locations and ranges.

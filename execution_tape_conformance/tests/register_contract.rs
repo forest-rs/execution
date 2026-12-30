@@ -476,7 +476,7 @@ fn malformed_encoded_ledgers_are_rejected_before_allocation_or_field_reinterpret
 }
 
 #[test]
-#[should_panic(expected = "cannot encode malformed register declarations")]
+#[should_panic(expected = "cannot encode malformed module")]
 fn encoder_never_silently_omits_required_declarations() {
     let mut asm = Asm::new();
     asm.ret(Reg::EFFECT, &[]);

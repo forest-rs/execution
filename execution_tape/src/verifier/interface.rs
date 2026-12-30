@@ -158,6 +158,15 @@ mod tests {
     use crate::verifier::{verify_module, verify_module_owned};
 
     #[test]
+    fn malformed_raw_ranges_are_encoding_errors() {
+        let mut b = ModuleBuilder::new();
+        b.define_data("image", b"contents").unwrap();
+        let mut module = b.build();
+        module.const_bytes_data.clear();
+        assert!(module.try_encode().is_err());
+    }
+
+    #[test]
     fn named_bytes_do_not_depend_on_markers_or_pool_order() {
         let mut b = ModuleBuilder::new();
         b.const_bytes(b"TINYC\0\0\0ordinary literal");
