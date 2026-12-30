@@ -1114,6 +1114,17 @@ fn guest_bindings_are_total_and_checked_before_installation() {
     let provider = vm.install(b.build_verified().unwrap()).unwrap();
     let target = FuncRef::new(provider, good);
     let binding = (LINK, target);
+    vm.check_guest_imports(&program, &[binding]).unwrap();
+    assert_eq!(
+        vm.check_guest_imports(&program, &[]),
+        Err(InstallError::MissingImport(LINK))
+    );
+    let incompatible = [(LINK, FuncRef::new(provider, wrong))];
+    assert_eq!(
+        vm.check_guest_imports(&program, &incompatible).unwrap_err(),
+        vm.install_with_imports(program.clone(), &incompatible)
+            .unwrap_err()
+    );
     assert_eq!(
         vm.install(program.clone()),
         Err(InstallError::MissingImport(LINK))

@@ -99,6 +99,7 @@ fn replace_between_calls() -> Result<(Vec<Value>, Vec<Value>)> {
         .units()
         .export(old, import.name)
         .ok_or("missing provider export")?;
+    vm.check_guest_imports(&client, &[(import.link, target)])?;
     let caller = vm.install_with_imports(client.clone(), &[(import.link, target)])?;
     let entry = vm.units().entry(caller).ok_or("missing entry")?;
 

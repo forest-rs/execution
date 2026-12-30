@@ -27,7 +27,13 @@ use that policy. A flat catalog alone cannot describe which host owns a name.
 
 The embedding chooses a provider for each imported function. `Vm::install_with_imports`
 checks its canonical contracts and creates a unit without executing the entry.
-Install providers first. Linking by explicit function reference leaves naming, version
+Install providers first. Required guest imports cannot form cycles at installation.
+For recursive modules, start one side with a local link target and relink it once
+both units exist. `Vm::check_guest_imports` previews compatibility without keeping
+interned types. Each installed unit remains in the VM for its lifetime, so budget
+for all replacements or rotate VMs at a suitable application boundary.
+
+Linking by explicit function reference leaves naming, version
 selection and access policy to the embedding. A relink redirects future calls, including
 those from a resumed caller. Frames already in the old provider continue there.
 

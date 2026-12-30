@@ -794,7 +794,7 @@ impl AggHeap {
     }
 
     /// An empty heap sharing this heap's interned shapes.
-    fn empty_with_shapes(&self) -> Self {
+    pub(crate) fn empty_with_shapes(&self) -> Self {
         Self {
             nodes: Vec::new(),
             base: 0,
