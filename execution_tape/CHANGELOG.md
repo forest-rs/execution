@@ -20,8 +20,8 @@ This release has an [MSRV][] of 1.88.
   their targets to `Vm::install_with_imports`. `LinkEntry::target` is now optional.
 - Preview native and delegated imports with `HostFunctions::resolve` and bind
   exact external signatures with `bind_with_fallback`. Native names take precedence.
-- Set `DecodeLimits` with `Module::decode_with_limits` to cap input bytes,
-  table entries, functions, constants and register declarations before allocation.
+- Start with `DecodeLimits::bounded()` and `VerifyConfig::bounded()` for external
+  modules. Tune budgets with `const` methods such as `with_max_work` or set fields directly.
 - Use `Module::try_encode` when working with editable raw modules. Invalid
   arena ranges now fail encoding instead of silently dropping payloads.
 - Inspect exports, typed requirements and data with `VerifiedModule::interface`
@@ -49,13 +49,14 @@ This release has an [MSRV][] of 1.88.
 
 ### Fixed
 
+- Reject truncated array operand lists before allocating their register storage.
 - Guarded calls with no keys now reject unguarded links before execution.
 - Replay recognizes matching traps for missing object fields and refused stores.
 
 ### Changed
 
-- Bound prepared instruction count and expanded input with `VerifyConfig`.
-  Use `..Default::default()` to leave the new budgets unrestricted.
+- Configure verification by updating fields on `VerifyConfig::default()` or
+  `VerifyConfig::bounded()`. Both loader configurations are non-exhaustive.
 - End attribution for generated code with `Asm::clear_span()`.
   `SpanEntry::span_id` now holds `Option<SpanId>`.
 - Rename `program::Program`, `ProgramBuilder` and `VerifiedProgram` to

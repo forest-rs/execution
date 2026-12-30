@@ -1404,7 +1404,8 @@ fn verify_guest_only_places(
 }
 
 /// Verifier configuration and limits.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct VerifyConfig {
     /// Maximum allowed registers per function.
     pub max_regs_per_function: u32,
@@ -1415,6 +1416,41 @@ pub struct VerifyConfig {
     /// Shared bytecode counts separately per function. This bounds input
     /// dimensions, not elapsed time or allocator overhead.
     pub max_work: usize,
+}
+
+impl VerifyConfig {
+    /// Finite starting point for external input decoded with
+    /// [`crate::module::DecodeLimits::bounded`]. Adjust for your compiler.
+    /// This bounds expanded code dimensions, not time or allocator overhead.
+    #[must_use]
+    pub const fn bounded() -> Self {
+        Self {
+            max_regs_per_function: crate::module::DecodeLimits::bounded().max_regs_per_function,
+            max_instructions: 250_000,
+            max_work: 16_000_000,
+        }
+    }
+
+    /// Sets the limit on declared registers per function.
+    #[must_use]
+    pub const fn with_max_regs_per_function(mut self, limit: u32) -> Self {
+        self.max_regs_per_function = limit;
+        self
+    }
+
+    /// Sets the limit on instructions across all functions.
+    #[must_use]
+    pub const fn with_max_instructions(mut self, limit: usize) -> Self {
+        self.max_instructions = limit;
+        self
+    }
+
+    /// Sets the limit on expanded verification work as defined by [`Self::max_work`].
+    #[must_use]
+    pub const fn with_max_work(mut self, limit: usize) -> Self {
+        self.max_work = limit;
+        self
+    }
 }
 
 impl Default for VerifyConfig {

@@ -1021,25 +1021,14 @@ fn generate_bytecode_decode(spec: Spec, src: &Path) -> Result<String> {
                         })?;
                     }
 
-                    if count_field.is_some() {
-                        let count_var = format!("{field}_count");
+                    out.push_str(&format!(
+                        "            let {field} = crate::codec_primitives::read_u32_list(r)?;\n"
+                    ));
+                    if let Some(cf) = count_field {
                         out.push_str(&format!(
-                            "            let {count_var} = crate::codec_primitives::read_u32_uleb(r)?;\n"
+                            "            let {cf} = u32::try_from({field}.len()).map_err(|_| DecodeError::OutOfBounds)?;\n"
                         ));
-                        out.push_str(&format!(
-                            "            let mut {field} = Vec::with_capacity({count_var} as usize);\n"
-                        ));
-                        out.push_str(&format!(
-                            "            for _ in 0..({count_var} as usize) {{\n                {field}.push(crate::codec_primitives::read_reg(r)?);\n            }}\n"
-                        ));
-                        if let Some(cf) = count_field {
-                            out.push_str(&format!("            let {cf} = {count_var};\n"));
-                            field_names.push(cf);
-                        }
-                    } else {
-                        out.push_str(&format!(
-                            "            let {field} = crate::codec_primitives::read_u32_list(r)?;\n"
-                        ));
+                        field_names.push(cf);
                     }
                 }
 

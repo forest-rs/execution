@@ -688,12 +688,8 @@ pub(crate) fn decode_instr(opcode: Opcode, r: &mut Reader<'_>) -> Result<Instr, 
         Opcode::ArrayNew => {
             let dst = crate::codec_primitives::read_reg(r)?;
             let elem_type_id = ElemTypeId(crate::codec_primitives::read_u32_uleb(r)?);
-            let values_count = crate::codec_primitives::read_u32_uleb(r)?;
-            let mut values = Vec::with_capacity(values_count as usize);
-            for _ in 0..(values_count as usize) {
-                values.push(crate::codec_primitives::read_reg(r)?);
-            }
-            let len = values_count;
+            let values = crate::codec_primitives::read_u32_list(r)?;
+            let len = u32::try_from(values.len()).map_err(|_| DecodeError::OutOfBounds)?;
             Instr::ArrayNew {
                 dst,
                 elem_type_id,

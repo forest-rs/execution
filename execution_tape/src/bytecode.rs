@@ -1079,6 +1079,17 @@ mod tests {
     use crate::value::FuncId;
 
     #[test]
+    fn array_new_rejects_a_count_larger_than_the_remaining_stream() {
+        let bytes = [Opcode::ArrayNew as u8, 0, 0, 0xff, 0xff, 0xff, 0xff, 0x0f];
+        assert!(matches!(
+            super::decode_limited(&bytes, 1),
+            Err(super::BytecodeError::Decode(
+                crate::format::DecodeError::UnexpectedEof
+            ))
+        ));
+    }
+
+    #[test]
     fn opcode_schema_matches_decoded_instr_shape_for_smoke_set() {
         // Chosen to cover all operand kinds, including reg lists and ids.
         let instrs: &[(Opcode, Instr)] = &[

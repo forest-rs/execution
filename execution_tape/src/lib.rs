@@ -90,10 +90,10 @@
 //!
 //! ## Loading independent modules
 //!
-//! 1. Choose [`module::DecodeLimits`] for serialized bytes and table sizes, then
-//!    call [`module::Module::decode_with_limits`]. Set [`verifier::VerifyConfig`]
-//!    budgets for instructions and expanded input before [`verifier::verify_module_owned`].
-//!    The new budgets default to unrestricted. They measure logical input sizes.
+//! 1. For uploaded code, start with [`module::DecodeLimits::bounded`] and
+//!    [`verifier::VerifyConfig::bounded`]. Pass them to [`module::Module::decode_with_limits`]
+//!    and [`verifier::verify_module_owned`] respectively. Tune logical budgets with
+//!    methods such as `with_max_bytes` and `with_max_work`. These presets are opt-in.
 //! 2. Use [`verifier::VerifiedModule::interface`] to inspect exports, data, host
 //!    operations, tags and guest imports. Debug names can be stripped. Only
 //!    [`asm::ModuleBuilder::set_entry`] selects a default entry.

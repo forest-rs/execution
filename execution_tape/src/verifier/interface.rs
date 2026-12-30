@@ -212,76 +212,37 @@ mod tests {
         }
         let raw = b.build();
         let encoded = raw.try_encode().unwrap();
-        let limits = DecodeLimits {
-            max_bytes: encoded.len(),
-            max_constants: 1,
-            max_functions: 2,
-            max_regs_per_function: 1,
-            ..Default::default()
-        };
+        let limits = DecodeLimits::bounded()
+            .with_max_bytes(encoded.len())
+            .with_max_constants(1)
+            .with_max_functions(2)
+            .with_max_regs_per_function(1);
         Module::decode_with_limits(&encoded, limits).unwrap();
         for (bad, want) in [
             (
-                DecodeLimits {
-                    max_bytes: encoded.len() - 1,
-                    ..limits
-                },
+                limits.with_max_bytes(encoded.len() - 1),
                 Resource::EncodedBytes,
             ),
-            (
-                DecodeLimits {
-                    max_constants: 0,
-                    ..limits
-                },
-                Resource::Constants,
-            ),
-            (
-                DecodeLimits {
-                    max_entries: 1,
-                    ..limits
-                },
-                Resource::Entries,
-            ),
-            (
-                DecodeLimits {
-                    max_functions: 1,
-                    ..limits
-                },
-                Resource::Functions,
-            ),
-            (
-                DecodeLimits {
-                    max_regs_per_function: 0,
-                    ..limits
-                },
-                Resource::Registers,
-            ),
+            (limits.with_max_constants(0), Resource::Constants),
+            (limits.with_max_entries(1), Resource::Entries),
+            (limits.with_max_functions(1), Resource::Functions),
+            (limits.with_max_regs_per_function(0), Resource::Registers),
         ] {
             assert!(
                 matches!(Module::decode_with_limits(&encoded,bad),Err(DecodeError::Limit{resource,..}) if resource==want)
             );
         }
-        let cfg = VerifyConfig {
-            max_work: raw.bytecode_data.len() + 2,
-            max_instructions: 2,
-            ..Default::default()
-        };
+        let cfg = VerifyConfig::bounded()
+            .with_max_regs_per_function(1)
+            .with_max_work(raw.bytecode_data.len() + 2)
+            .with_max_instructions(2);
         verify_module(&raw, &cfg).unwrap();
         for (bad, want) in [
             (
-                VerifyConfig {
-                    max_work: cfg.max_work - 1,
-                    ..cfg.clone()
-                },
+                cfg.with_max_work(cfg.max_work - 1),
                 Resource::VerificationWork,
             ),
-            (
-                VerifyConfig {
-                    max_instructions: 1,
-                    ..cfg
-                },
-                Resource::Instructions,
-            ),
+            (cfg.with_max_instructions(1), Resource::Instructions),
         ] {
             let err = verify_module(&raw, &bad).unwrap_err();
             assert!(matches!(err,VerifyError::Limit{func:FuncId(1),resource,..} if resource==want));
