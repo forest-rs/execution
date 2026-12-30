@@ -16,6 +16,10 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Extend `HostFunctions::catalog()` with runtime host declarations and validate
+  them with `VerifiedProgram::check_host_catalog`.
+  Checked bindings and validation report reachable uses of rejected imports in
+  `ImportError::sites`. Existing static declarations still work unchanged.
 - `Turn::drive_until` supports bounded breakpoint checks and activation-aware
   stepping with structured stop reasons.
 - Inspect live and saved globals with `ComputationInspection::global`.

@@ -98,6 +98,16 @@
 //! Run `cargo run -p execution_tape_examples --bin bound_host` to see two VMs reuse the
 //! same code and callbacks with independent counters.
 //!
+//! For a host that loads operation descriptions at runtime, start with
+//! [`HostFunctions::catalog`](host_binding::HostFunctions::catalog) or an empty
+//! [`HostCatalog`](host_catalog::HostCatalog). Add each advertised overload as a
+//! [`HostSpec`](host_catalog::HostSpec) and call
+//! [`VerifiedProgram::check_host_catalog`](verifier::VerifiedProgram::check_host_catalog)
+//! before starting the guest. On failure, inspect `imports` for missing symbols,
+//! expected and available signatures and reachable call sites. An unused declaration
+//! can still fail validation. The separate `calls` list reports policy rejections
+//! for imports that matched.
+//!
 //! ### Native libraries
 //!
 //! The VM loads tape bytecode. An embedding application can load a trusted shared library

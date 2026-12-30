@@ -13,7 +13,8 @@
 //! [`HostFunctions::bind_checked`] also hands every host call's statically known arguments to an
 //! embedder check, so constant arguments such as names are validated before anything runs.
 //! [`VerifiedProgram::check_host_calls`] runs the same checks against a list of [`HostImport`]s,
-//! for a host that dispatches without registered callbacks.
+//! for a host that dispatches without registered callbacks. For declarations loaded at
+//! runtime use [`VerifiedProgram::check_host_catalog`] with an owned [`HostCatalog`].
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -23,7 +24,9 @@ use core::fmt;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef, sig_hash};
+use crate::host_catalog::HostCatalog;
 use crate::program::{HostSigId, HostTypeId, Pc, Program, SpanId, ValueType};
+use crate::trace::CodeLocation;
 use crate::value::{FuncId, Obj, Value};
 use crate::verifier::{HostCallSite, VerifiedProgram, write_location};
 
@@ -350,6 +353,26 @@ impl<S> HostFunctions<S> {
         Ok(())
     }
 
+    /// Copies the registered symbols and signatures into a callback-free catalog.
+    ///
+    /// Extend the result with runtime declarations before calling
+    /// [`VerifiedProgram::check_host_catalog`] to check a mixed native and external host.
+    /// Later registrations do not affect this snapshot.
+    #[must_use]
+    pub fn catalog(&self) -> HostCatalog {
+        let mut catalog = HostCatalog::new();
+        for (symbol, overloads) in &self.operations {
+            for op in overloads.values() {
+                catalog.push(crate::host_catalog::HostSpec::new(
+                    symbol.as_ref(),
+                    &op.signature.args,
+                    &op.signature.rets,
+                ));
+            }
+        }
+        catalog
+    }
+
     /// Validates every declared import, including unused imports, before producing bindings.
     ///
     /// Failures contain all missing symbols and full-signature mismatches in import-ID order.
@@ -424,7 +447,7 @@ impl<S> HostFunctions<S> {
             Ok(table) => (Some(table), BindingError::default()),
             Err(error) => (None, error),
         };
-        error.calls = check_calls(program, &error.imports, check);
+        error.calls = check_calls(program, &mut error.imports, check);
         match table {
             Some(table) if error.calls.is_empty() => Ok(HostBindings {
                 tables: Arc::from([table]),
@@ -505,23 +528,66 @@ impl VerifiedProgram {
         imports: &[HostImport],
         check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
     ) -> Result<(), BindingError> {
+        self.check_surface(|| imports.iter().map(|i| (i.symbol, i.args, i.rets)), check)
+    }
+
+    /// Validates imports against signatures supplied at runtime, without registering callbacks.
+    ///
+    /// This is the owned-declaration counterpart of [`Self::check_host_calls`]. Each
+    /// import must match a symbol, argument types and result types exactly. Overloads
+    /// are allowed. Repeated declarations have no effect on acceptance. Diagnostics
+    /// list all available signatures in catalog order, including duplicates.
+    ///
+    /// Missing or mismatched imports include their reachable [`ImportError::sites`].
+    /// Only calls with valid imports reach `check`. Success establishes agreement
+    /// with the supplied declarations, not the behavior of an external implementation.
+    ///
+    /// ```
+    /// use execution_tape::{host_catalog::{HostCatalog, HostSpec}, program::ValueType::I64};
+    /// # use execution_tape::verifier::VerifiedProgram;
+    /// # fn validate(program: &VerifiedProgram, name: String) -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut catalog = HostCatalog::new();
+    /// catalog.push(HostSpec::new(name, &[I64], &[I64]));
+    /// program.check_host_catalog(&catalog, |_| Ok::<(), &str>(()))?;
+    /// # Ok(()) }
+    /// ```
+    pub fn check_host_catalog<E: fmt::Display>(
+        &self,
+        catalog: &HostCatalog,
+        check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
+    ) -> Result<(), BindingError> {
+        self.check_surface(
+            || catalog.iter().map(|i| (&*i.symbol, &*i.args, &*i.rets)),
+            check,
+        )
+    }
+
+    fn check_surface<
+        'a,
+        E: fmt::Display,
+        I: Iterator<Item = (&'a str, &'a [ValueType], &'a [ValueType])>,
+    >(
+        &self,
+        declarations: impl Fn() -> I,
+        check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
+    ) -> Result<(), BindingError> {
         let mut error = match resolve_imports(self.program(), |symbol, _, args, rets| {
-            let mut same_symbol = imports.iter().filter(|i| i.symbol == symbol).peekable();
-            if same_symbol.peek().is_none() {
-                return Err(None);
+            if declarations().any(|entry| entry == (symbol, args, rets)) {
+                return Ok(());
             }
-            match same_symbol
-                .clone()
-                .find(|i| i.args == args && i.rets == rets)
-            {
-                Some(_) => Ok(()),
-                None => Err(Some(same_symbol.map(HostImport::signature).collect())),
-            }
+            let available: Vec<_> = declarations()
+                .filter(|(name, _, _)| *name == symbol)
+                .map(|(_, inputs, outputs)| HostSig {
+                    args: inputs.to_vec(),
+                    rets: outputs.to_vec(),
+                })
+                .collect();
+            Err((!available.is_empty()).then_some(available))
         }) {
             Ok(_) => BindingError::default(),
             Err(error) => error,
         };
-        error.calls = check_calls(self, &error.imports, check);
+        error.calls = check_calls(self, &mut error.imports, check);
         if error.imports.is_empty() && error.calls.is_empty() {
             Ok(())
         } else {
@@ -565,6 +631,7 @@ fn resolve_imports<T>(
                     rets: rets.to_vec(),
                 },
                 available: available.unwrap_or_default(),
+                sites: Vec::new(),
             }),
         }
     }
@@ -581,12 +648,16 @@ fn resolve_imports<T>(
 /// Passes every reachable host call of `program` to `check`, except calls to a rejected import.
 fn check_calls<E: fmt::Display>(
     program: &VerifiedProgram,
-    rejected: &[ImportError],
+    rejected: &mut [ImportError],
     mut check: impl FnMut(&HostCallSite<'_>) -> Result<(), E>,
 ) -> Vec<CallError> {
     let mut calls = Vec::new();
     for site in program.host_call_sites().iter() {
-        if rejected.iter().any(|e| e.import == site.import()) {
+        if let Ok(index) = rejected.binary_search_by_key(&site.import().0, |e| e.import.0) {
+            rejected[index].sites.push(CodeLocation {
+                func: site.function(),
+                pc: site.pc(),
+            });
             continue;
         }
         if let Err(message) = check(&site) {
@@ -900,6 +971,9 @@ pub struct ImportError {
     pub expected: HostSig,
     /// Signatures available for the symbol; empty when the symbol is unknown.
     pub available: Vec<HostSig>,
+    /// Reachable uses in function and bytecode order for checked binding and validation.
+    /// [`HostFunctions::bind`] only checks declarations and leaves this empty.
+    pub sites: Vec<CodeLocation>,
 }
 
 /// One host call rejected by the check passed to [`HostFunctions::bind_checked`].
@@ -1092,6 +1166,11 @@ mod tests {
         assert_eq!(error.imports[1].kind, ImportErrorKind::SignatureMismatch);
         assert_eq!(error.imports[1].available, [available]);
         assert_eq!(error.imports[1].expected, signature());
+        let rejected = p
+            .check_host_catalog(&HostCatalog::new(), |_| Ok::<(), &str>(()))
+            .unwrap_err();
+        assert_eq!(rejected.imports.len(), 3);
+        assert!(rejected.imports.iter().all(|e| e.sites.is_empty()));
         assert!(alloc::format!("{error}").contains("missing"));
     }
 
@@ -1140,6 +1219,13 @@ mod tests {
         assert_eq!(seen, calls[..2]);
         assert_eq!(error.imports.len(), 1);
         assert_eq!(error.imports[0].import, missing);
+        assert_eq!(
+            error.imports[0].sites,
+            [CodeLocation {
+                func: f,
+                pc: calls[2]
+            }]
+        );
         assert_eq!(error.calls.len(), 1);
         let call = &error.calls[0];
         assert_eq!(
@@ -1249,6 +1335,22 @@ mod tests {
         let bound = functions.bind_checked(&p, check).unwrap_err();
         let checked = p.check_host_calls(&[NAMED], check).unwrap_err();
         assert_eq!(checked, bound);
+        let mut mixed = functions.catalog();
+        mixed.push(MISSING.into());
+        assert_eq!(
+            p.check_host_catalog(&mixed, check),
+            p.check_host_calls(&[NAMED, MISSING], check)
+        );
+        assert_eq!(functions.catalog().iter().count(), 1);
+        let mut catalog = HostCatalog::new();
+        let name = alloc::string::String::from(NAMED.symbol());
+        catalog.push(crate::host_catalog::HostSpec::new(
+            name,
+            NAMED.args(),
+            NAMED.rets(),
+        ));
+        assert_eq!(p.check_host_catalog(&catalog, check).unwrap_err(), checked);
+        assert_eq!(checked.imports[0].sites.len(), 1);
         assert_eq!(checked.imports[0].kind, ImportErrorKind::UnknownSymbol);
         assert_eq!(checked.calls.len(), 1);
 
@@ -1259,6 +1361,13 @@ mod tests {
         assert_eq!(error.imports[0].import, named);
         assert_eq!(error.imports[0].kind, ImportErrorKind::SignatureMismatch);
         assert_eq!(error.imports[0].available, [NAMED_I64.signature()]);
+        assert_eq!(error.imports[0].sites.len(), 2);
+        let mut catalog = HostCatalog::new();
+        catalog.extend([NAMED_I64.into(), MISSING.into()]);
+        assert_eq!(p.check_host_catalog(&catalog, check).unwrap_err(), error);
+        catalog.push(NAMED.into());
+        p.check_host_catalog(&catalog, |_| Ok::<(), &str>(()))
+            .unwrap();
         assert!(
             error.calls.is_empty(),
             "calls to a rejected import are not checked"
