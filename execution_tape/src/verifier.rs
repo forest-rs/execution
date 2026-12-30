@@ -425,15 +425,8 @@ pub enum VerifyError {
         func: FuncId,
         /// Logical unit being counted.
         resource: Resource,
-        /// Maximum admitted across all functions.
+        /// Configured maximum for this resource, per function for registers.
         limit: usize,
-    },
-    /// A function declares an absurd register count (implementation-defined upper bound).
-    RegCountTooLarge {
-        /// Function index within the program.
-        func: FuncId,
-        /// Declared total register count.
-        reg_count: u32,
     },
     /// A function declares more value arguments than it has registers for.
     ArgCountExceedsRegs {
@@ -1038,9 +1031,6 @@ impl VerifyError {
             Self::Limit {
                 resource, limit, ..
             } => write!(f, "module exceeds {resource:?} limit {limit}"),
-            Self::RegCountTooLarge { reg_count, .. } => {
-                write!(f, "reg_count {reg_count} is too large")
-            }
             Self::ArgCountExceedsRegs { .. } => f.write_str("arg_count exceeds reg_count"),
             Self::InvalidJumpTarget { target, reason, .. } => {
                 let reason = match reason {
@@ -1798,6 +1788,13 @@ fn verify_function_container(
     budget: &mut VerifyBudget,
     collect_lints: bool,
 ) -> Result<ExecFuncContainer, VerifyError> {
+    if func.reg_count > cfg.max_regs_per_function {
+        return Err(VerifyError::Limit {
+            func: func_id,
+            resource: Resource::Registers,
+            limit: cfg.max_regs_per_function as usize,
+        });
+    }
     if cfg.max_work != usize::MAX {
         budget.work = (func.bytecode.len as usize)
             .checked_mul(func.reg_count as usize)
@@ -1810,13 +1807,6 @@ fn verify_function_container(
                 limit: cfg.max_work,
             })?;
     }
-    if func.reg_count > cfg.max_regs_per_function {
-        return Err(VerifyError::RegCountTooLarge {
-            func: func_id,
-            reg_count: func.reg_count,
-        });
-    }
-
     let bytecode = func
         .bytecode(program)
         .map_err(|_| VerifyError::FunctionBytecodeOutOfBounds { func: func_id })?;
@@ -6924,9 +6914,10 @@ mod tests {
         );
         assert_eq!(
             verify_module(&p, &cfg),
-            Err(VerifyError::RegCountTooLarge {
+            Err(VerifyError::Limit {
                 func: FuncId(0),
-                reg_count: 9
+                resource: Resource::Registers,
+                limit: 8,
             })
         );
     }

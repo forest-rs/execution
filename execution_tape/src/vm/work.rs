@@ -10,6 +10,7 @@ use super::DataWork;
 /// Units match [`super::Limits`]. This is work accounting, not live memory or elapsed time.
 /// Checked arithmetic makes overflow and snapshots taken in the wrong order explicit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExecutionWork {
     /// Guest instructions admitted, including trapping instructions and yielded
     /// calls, counted once. Excludes refused instructions, callback entry and
