@@ -14,7 +14,15 @@ Changes for Execution Graph [0.2.0](#020-2026-12-24), dated 2026-12-24, are docu
 
 This release has an [MSRV][] of 1.88.
 
+### Added
+
+- Preinstall providers and callers with `TapeExecutor::install_with_imports`.
+  Use `ExecutionGraph::add_tape_entry` for a module's default entry.
+
 ### Changed
+
+- Allow future `TapeError` variants with a wildcard arm. Installation errors
+  now preserve their cause.
 
 - Use `TapeValueDomain::Module` for values tied to a prepared Tape module.
   The variant was previously named `Program`.

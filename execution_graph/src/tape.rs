@@ -20,11 +20,11 @@ use core::fmt;
 
 use execution_tape::aggregates::AggError;
 use execution_tape::host::{AccessSink, Host, ResourceKeyRef, SigHash};
-use execution_tape::module::SpanId;
+use execution_tape::module::{LinkId, SpanId};
 use execution_tape::trace::{ScopeKind, TraceLocation, TraceMask, TraceSink};
 use execution_tape::value::{FuncId, FuncRef, UnitId, Value};
 use execution_tape::verifier::VerifiedModule;
-use execution_tape::vm::{InstallError, Limits, TrapInfo, Vm};
+use execution_tape::vm::{InstallError, Limits, TrapInfo, Units, Vm};
 
 use crate::access::{HostOpId, NodeId, ResourceKey};
 use crate::executor::Executor;
@@ -39,7 +39,12 @@ pub use observation::{NoTapeObserver, TapeInvocation, TapeObserver};
 
 /// Failures specific to tape nodes.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum TapeError {
+    /// The module declares no default entry.
+    MissingEntry,
+    /// This executor already assigned the module a unit and binding set.
+    AlreadyInstalled(UnitId),
     /// A retained root contains program-local IDs without their owning program.
     MissingProgram {
         /// Root index in the retained snapshot.
@@ -94,6 +99,8 @@ pub enum TapeError {
 impl fmt::Display for TapeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingEntry => f.write_str("module has no default entry"),
+            Self::AlreadyInstalled(unit) => write!(f, "module already installed as {unit}"),
             Self::MissingProgram { root } => write!(
                 f,
                 "snapshot root {root} contains program-local IDs; supply its original prepared program"
@@ -141,6 +148,7 @@ impl fmt::Display for TapeError {
 impl core::error::Error for TapeError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
+            Self::Install(error) => Some(error),
             Self::Trap(trap) => Some(&**trap),
             Self::Aggregate(error) => Some(error),
             _ => None,
@@ -344,15 +352,42 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
         self.vm.host_mut()
     }
 
+    /// Preinstall a provider or a node module with explicit guest imports.
+    ///
+    /// Install providers with an empty slice and find their exported functions
+    /// with [`Self::units`]. Install importing modules before their first execution.
+    /// Subsequent nodes sharing the same `Arc` reuse this unit. Replacing a
+    /// binding could invalidate cached outputs, so repeat installs are rejected.
+    pub fn install_with_imports(
+        &mut self,
+        module: Arc<VerifiedModule>,
+        bindings: &[(LinkId, FuncRef)],
+    ) -> Result<UnitId, TapeError> {
+        let key = Arc::as_ptr(&module) as usize;
+        if let Some((_, unit)) = self.units.get(&key) {
+            return Err(TapeError::AlreadyInstalled(*unit));
+        }
+        let unit = self
+            .vm
+            .install_with_imports(module.clone(), bindings)
+            .map_err(TapeError::Install)?;
+        self.units.insert(key, (module, unit));
+        Ok(unit)
+    }
+
+    /// Borrows installed modules and the exported functions available to importers.
+    #[must_use]
+    pub fn units(&self) -> Units<'_> {
+        self.vm.units()
+    }
+
     /// The unit running `program`, installing it on first use.
-    fn unit(&mut self, program: &Arc<VerifiedModule>) -> Result<UnitId, InstallError> {
+    fn unit(&mut self, program: &Arc<VerifiedModule>) -> Result<UnitId, TapeError> {
         let key = Arc::as_ptr(program) as usize;
         if let Some((_, unit)) = self.units.get(&key) {
             return Ok(*unit);
         }
-        let unit = self.vm.install(Arc::clone(program))?;
-        self.units.insert(key, (Arc::clone(program), unit));
-        Ok(unit)
+        self.install_with_imports(program.clone(), &[])
     }
 
     fn clear_workspace(&mut self) {
@@ -422,7 +457,7 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
             input.validate_input(index, &node.program)?;
         }
         // Inputs scoped to this program name its unit in this executor's VM.
-        let unit = self.unit(&node.program).map_err(TapeError::Install)?;
+        let unit = self.unit(&node.program)?;
         for input in inputs {
             match self.importer.import(input, unit, self.vm.aggregates_mut()) {
                 Ok(value) => self.args.push(value),
@@ -505,6 +540,19 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
 }
 
 impl<H: Host, O: TapeObserver> ExecutionGraph<TapeExecutor<H, O>> {
+    /// Adds a node for the module's explicit default entry, using the same
+    /// input and result checks as [`Self::add_tape_node`].
+    pub fn add_tape_entry(
+        &mut self,
+        module: Arc<VerifiedModule>,
+        input_names: Vec<Box<str>>,
+    ) -> Result<NodeId, GraphError<TapeError>> {
+        let entry = module
+            .entry()
+            .ok_or(GraphError::InvalidNode(TapeError::MissingEntry))?;
+        self.add_tape_node(module, entry, input_names)
+    }
+
     /// Adds a tape node and returns its [`NodeId`].
     ///
     /// `input_names` defines the mapping from per-node binding names to positional function args.
@@ -578,6 +626,62 @@ mod memory_tests {
         ) -> Result<u64, execution_tape::host::HostError> {
             unreachable!("the test program has no host calls")
         }
+    }
+
+    #[test]
+    fn a_graph_entry_uses_the_installed_provider_and_preserves_install_errors() {
+        use core::error::Error;
+        let sig = FunctionSig {
+            arg_types: vec![],
+            ret_types: vec![ValueType::I64],
+        };
+        let mut b = ModuleBuilder::new();
+        let answer = b.declare_function(&sig).unwrap();
+        let mut a = b.function_asm(answer).unwrap();
+        let result = a.alloc_register(ValueType::I64);
+        a.const_i64(result, 42).ret(Reg::EFFECT, &[result]);
+        b.define_function(answer, a).unwrap();
+        b.export_function("answer", answer).unwrap();
+        let provider = Arc::new(b.build_verified().unwrap());
+        let mut b = ModuleBuilder::new();
+        let link = b.import_function("answer", &sig).unwrap();
+        let entry = b.declare_function(&sig).unwrap();
+        let mut a = b.function_asm(entry).unwrap();
+        let [result] = b.emit_call(&mut a, link, &[]).unwrap();
+        a.ret(Reg::EFFECT, &[result]);
+        b.define_function(entry, a).unwrap();
+        b.set_entry(entry).unwrap();
+        let caller = Arc::new(b.build_verified().unwrap());
+        let mut executor = TapeExecutor::new(NoHost, Limits::default());
+        let err = executor
+            .install_with_imports(caller.clone(), &[])
+            .unwrap_err();
+        assert_eq!(
+            err.source().unwrap().downcast_ref::<InstallError>(),
+            Some(&InstallError::MissingImport(link))
+        );
+        let unit = executor
+            .install_with_imports(provider.clone(), &[])
+            .unwrap();
+        let target = executor.units().export(unit, "answer").unwrap();
+        let caller_unit = executor
+            .install_with_imports(caller.clone(), &[(link, target)])
+            .unwrap();
+        assert!(
+            matches!(executor.install_with_imports(caller.clone(),&[]),Err(TapeError::AlreadyInstalled(id)) if id==caller_unit)
+        );
+        let mut graph = ExecutionGraph::new(executor);
+        assert!(matches!(
+            graph.add_tape_entry(provider, vec![]),
+            Err(GraphError::InvalidNode(TapeError::MissingEntry))
+        ));
+        let node = graph.add_tape_entry(caller, vec![]).unwrap();
+        graph.run_node(node).unwrap();
+        assert_eq!(
+            graph.node_outputs(node).unwrap().get("ret0"),
+            Some(&Value::I64(42).into())
+        );
+        assert_eq!(graph.executor().units().len(), 2);
     }
 
     #[test]
