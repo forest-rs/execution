@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Declare typed guest imports with `ModuleBuilder::import_function` and supply
+  their targets to `Vm::install_with_imports`. `LinkEntry::target` is now optional.
 - Preview native and delegated imports with `HostFunctions::resolve` and bind
   exact external signatures with `bind_with_fallback`. Native names take precedence.
 - Set `DecodeLimits` with `Module::decode_with_limits` to cap input bytes,

@@ -6,7 +6,7 @@
 use super::{VerifiedFunction, VerifiedModule};
 use crate::{
     contract::ContractId,
-    module::{HostSigId, TagId, ValueType},
+    module::{HostSigId, LinkId, TagId, ValueType},
     value::FuncId,
 };
 
@@ -25,6 +25,19 @@ pub struct HostRequirement<'a> {
     pub args: &'a [ValueType],
     /// Exact result kinds.
     pub rets: &'a [ValueType],
+}
+
+/// A required guest function. Contract IDs belong to the importing module.
+#[derive(Clone, Copy, Debug)]
+pub struct GuestRequirement<'a> {
+    /// Slot to bind at installation.
+    pub link: LinkId,
+    /// Name unique among this module's links.
+    pub name: &'a str,
+    /// Exact argument contracts.
+    pub args: &'a [ContractId],
+    /// Exact result contracts.
+    pub rets: &'a [ContractId],
 }
 
 /// A tag resolved by name during installation.
@@ -54,6 +67,8 @@ pub struct ModuleSummary {
     pub exports: usize,
     /// Declared host signatures, including overloads.
     pub host_imports: usize,
+    /// Links requiring a binding at installation.
+    pub guest_imports: usize,
     /// Imported tags.
     pub tag_imports: usize,
     /// Number of relinkable slots.
@@ -75,7 +90,7 @@ impl VerifiedModule {
         ModuleInterface(self)
     }
 
-    /// Surveys the verified artifact in time proportional to function and data counts.
+    /// Surveys the verified artifact in time proportional to function, link and data counts.
     #[must_use]
     pub fn summary(&self) -> ModuleSummary {
         let m = self.module();
@@ -85,6 +100,7 @@ impl VerifiedModule {
             instructions: self.verified_functions.iter().map(|f| f.instrs.len()).sum(),
             exports: m.exports.len(),
             host_imports: m.host_sigs.len(),
+            guest_imports: m.links.iter().filter(|l| l.target.is_none()).count(),
             tag_imports: m.tag_imports.len(),
             links: m.links.len(),
             data_items: m.data.len(),
@@ -132,6 +148,25 @@ impl<'a> ModuleInterface<'a> {
                 symbol: m.symbol_str(sig.symbol).expect("verified host symbol"),
                 args: m.host_sig_args(sig).expect("verified arguments"),
                 rets: m.host_sig_rets(sig).expect("verified results"),
+            })
+    }
+
+    /// Required guest functions in link order, including unused declarations.
+    pub fn guest_imports(self) -> impl Iterator<Item = GuestRequirement<'a>> + 'a {
+        let m = self.0.module();
+        m.links
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.target.is_none())
+            .map(move |(i, l)| {
+                let link = LinkId(u32::try_from(i).expect("verified link index"));
+                let sig = m.call_sig(l.call_sig).expect("verified link signature");
+                GuestRequirement {
+                    link,
+                    name: m.link_name(link).expect("verified link name"),
+                    args: m.call_sig_arg_contracts(sig).expect("verified arguments"),
+                    rets: m.call_sig_ret_contracts(sig).expect("verified results"),
+                }
             })
     }
 

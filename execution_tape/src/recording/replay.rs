@@ -13,7 +13,6 @@ use crate::trace::{
     ScopeKind, SuspensionAnswer, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent,
 };
 use crate::value::{AggHandle, AggType, Closure, FuncRef, Obj, TagRef, UnitId, Value};
-use crate::verifier::VerifiedModule;
 use crate::vm::{InstallError, LinkGuard, RelinkError, Trap, TrapInfo, Units, Vm};
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
@@ -775,7 +774,7 @@ fn check_sequence(state: &State, expected: usize) -> Result<(), ReplayError> {
 
 /// Where replay repeats installs and relinks: a waiting host request or a waiting suspension.
 trait Installs {
-    fn install(&mut self, program: Arc<VerifiedModule>) -> Result<UnitId, InstallError>;
+    fn install_recorded(&mut self, unit: &UnitRecord) -> Result<UnitId, InstallError>;
     fn relink(&mut self, relink: &RecordedRelink) -> Result<(), RelinkError>;
     fn units(&self) -> Units<'_>;
     /// Defines a recorded tag; only the VM between turns can.
@@ -784,8 +783,8 @@ trait Installs {
     }
 }
 impl Installs for crate::vm::PendingHostCall<'_, '_, NoReplayEffects<'_>> {
-    fn install(&mut self, program: Arc<VerifiedModule>) -> Result<UnitId, InstallError> {
-        Self::install(self, program)
+    fn install_recorded(&mut self, unit: &UnitRecord) -> Result<UnitId, InstallError> {
+        Self::install_with_imports(self, Arc::clone(&unit.program), &unit.guest_imports)
     }
     fn relink(&mut self, relink: &RecordedRelink) -> Result<(), RelinkError> {
         let RecordedRelink {
@@ -801,8 +800,8 @@ impl Installs for crate::vm::PendingHostCall<'_, '_, NoReplayEffects<'_>> {
     }
 }
 impl Installs for crate::vm::PendingSuspension<'_, '_, NoReplayEffects<'_>> {
-    fn install(&mut self, program: Arc<VerifiedModule>) -> Result<UnitId, InstallError> {
-        Self::install(self, program)
+    fn install_recorded(&mut self, unit: &UnitRecord) -> Result<UnitId, InstallError> {
+        Self::install_with_imports(self, Arc::clone(&unit.program), &unit.guest_imports)
     }
     fn relink(&mut self, relink: &RecordedRelink) -> Result<(), RelinkError> {
         let RecordedRelink {
@@ -818,8 +817,8 @@ impl Installs for crate::vm::PendingSuspension<'_, '_, NoReplayEffects<'_>> {
     }
 }
 impl<H: Host> Installs for Vm<H> {
-    fn install(&mut self, program: Arc<VerifiedModule>) -> Result<UnitId, InstallError> {
-        Self::install(self, program)
+    fn install_recorded(&mut self, unit: &UnitRecord) -> Result<UnitId, InstallError> {
+        Self::install_with_imports(self, Arc::clone(&unit.program), &unit.guest_imports)
     }
     fn relink(&mut self, relink: &RecordedRelink) -> Result<(), RelinkError> {
         let RecordedRelink {
@@ -849,7 +848,7 @@ fn repeat_store(
     match store {
         Store::Unit(index) => {
             let unit = &record.units[*index];
-            let installed = request.install(Arc::clone(&unit.program));
+            let installed = request.install_recorded(unit);
             check_install(state, unit, installed, request.units())
         }
         Store::Relink(relink) => {
@@ -911,7 +910,7 @@ impl RecordedHost<'_> {
             match store {
                 Store::Unit(index) => {
                     let unit = &self.record.units[*index];
-                    let installed = request.install(Arc::clone(&unit.program));
+                    let installed = request.install_recorded(unit);
                     let mut state = self.state.borrow_mut();
                     state.boundary = ReplayBoundary::Store {
                         index: state.stored,
@@ -1884,7 +1883,7 @@ impl Recording {
                 Store::Relink(_) => unreachable!("relinks are recorded only during the run"),
                 Store::Unit(unit) => {
                     let unit = &self.units[*unit];
-                    let installed = vm.install(Arc::clone(&unit.program));
+                    let installed = vm.install_recorded(unit);
                     check_install(&state, unit, installed, vm.units())?;
                 }
                 Store::Tag(tag) => {

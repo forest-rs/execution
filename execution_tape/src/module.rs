@@ -718,8 +718,7 @@ pub struct Module {
     pub tag_imports: Vec<TagId>,
     /// Relinkable call targets, indexed by [`LinkId`].
     ///
-    /// Each install of the program gets its own copy of the table, starting at every entry's
-    /// [`LinkEntry::target`] in the new unit.
+    /// Each unit owns its targets, initialized from local functions and guest bindings.
     pub links: Vec<LinkEntry>,
     /// Packed protected regions; functions reference slices by [`Function::regions`].
     pub regions: Vec<RegionEntry>,
@@ -936,8 +935,7 @@ pub struct TagEntry {
     pub results: ByteRange,
 }
 
-/// A relinkable call target: its name, the exact signature every target must have, and the
-/// function of this program it names when the program is installed.
+/// A relinkable call target with a local default or a required guest binding.
 ///
 /// `call.link` sites are verified against [`Self::call_sig`] alone, so the embedding can repoint
 /// an installed unit's link at any function with that signature, in any unit, without
@@ -948,8 +946,8 @@ pub struct LinkEntry {
     pub name: SymbolId,
     /// The signature callers use and every target must match exactly.
     pub call_sig: CallSigId,
-    /// The function of this program the link names when the program is installed.
-    pub target: FuncId,
+    /// The initial local function, or `None` for a required, unguarded guest import.
+    pub target: Option<FuncId>,
     /// Present when the link is guarded: called with `call.link.guard`, which calls the target
     /// only when its keys match the link's guard.
     pub guard: Option<LinkGuardEntry>,
@@ -2002,7 +2000,7 @@ impl Module {
             for link in &self.links {
                 payload.write_uleb128_u32(link.name.index());
                 payload.write_uleb128_u32(link.call_sig.0);
-                payload.write_uleb128_u32(link.target.0);
+                payload.write_uleb128_u64(link.target.map_or(0, |f| u64::from(f.0) + 1));
             }
             write_section(&mut w, SectionTag::Links, payload.as_slice());
         }
@@ -3358,7 +3356,12 @@ fn decode_links(payload: &[u8], budget: &mut DecodeBudget) -> Result<Vec<LinkEnt
     for _ in 0..n {
         let name = SymbolId(r.read_uleb128_u32_nz()?);
         let call_sig = CallSigId(r.read_uleb128_u32()?);
-        let target = FuncId(r.read_uleb128_u32()?);
+        let target = match r.read_uleb128_u64()? {
+            0 => None,
+            n => Some(FuncId(
+                u32::try_from(n - 1).map_err(|_| DecodeError::OutOfBounds)?,
+            )),
+        };
         out.push(LinkEntry {
             name,
             call_sig,

@@ -109,6 +109,8 @@ pub(crate) struct Unit {
     tags: Box<[TagRef]>,
     /// Kind signature every target of each program [`LinkId`] must have.
     link_sigs: Box<[SigId]>,
+    /// Initial guest selections in link order, retained for replay across relinks.
+    guest_imports: Box<[(LinkId, FuncRef)]>,
     /// Current target of each program [`LinkId`], which [`Vm::relink`] repoints.
     links: Box<[FuncRef]>,
     /// Current guard of each guarded program [`LinkId`], which [`Vm::relink_guarded`] sets;
@@ -220,6 +222,7 @@ impl Unit {
             + size_of_val(&*self.call_sig_lists)
             + size_of_val(&*self.tags)
             + size_of_val(&*self.link_sigs)
+            + size_of_val(&*self.guest_imports)
             + size_of_val(&*self.links)
             + size_of_val(&*self.guards)
             + size_of_val(&*self.misses)
@@ -324,6 +327,7 @@ impl Unit {
             call_sig_lists: call_sig_lists.into(),
             tags: Box::default(),
             link_sigs,
+            guest_imports: Box::default(),
             links: Box::default(),
             guards: Box::default(),
             misses: Box::default(),
@@ -474,6 +478,7 @@ impl UnitTable {
         &mut self,
         program: Arc<VerifiedModule>,
         heap: &mut AggHeap,
+        bindings: &[(LinkId, FuncRef)],
     ) -> Result<UnitId, InstallError> {
         let id = u32::try_from(self.units.len())
             .ok()
@@ -481,15 +486,48 @@ impl UnitTable {
             .map(UnitId)
             .ok_or(InstallError::CapacityExceeded)?;
         let mut unit = Unit::new(program, heap, &mut self.canon)?;
-        unit.tags = self.bind_tags(id, &unit)?;
-        unit.links = unit
-            .program
-            .module()
-            .links
-            .iter()
-            .map(|link| FuncRef::new(id, link.target))
-            .collect();
         let links = &unit.program.module().links;
+        let mut imports = bindings.to_vec();
+        imports.sort_unstable_by_key(|&(link, _)| link);
+        for (i, &(link, target)) in imports.iter().enumerate() {
+            if !links
+                .get(link.0 as usize)
+                .is_some_and(|slot| slot.target.is_none())
+            {
+                return Err(InstallError::UnexpectedBinding(link));
+            }
+            if i > 0 && imports[i - 1].0 == link {
+                return Err(InstallError::DuplicateBinding(link));
+            }
+            let callee = self
+                .get(target.unit)
+                .filter(|u| (target.func.0 as usize) < u.direct.len())
+                .ok_or(InstallError::UnknownTarget { link, target })?;
+            if callee.direct[target.func.0 as usize] != unit.link_sigs[link.0 as usize] {
+                return Err(InstallError::SignatureMismatch {
+                    link,
+                    target,
+                    difference: link_difference(&unit, link, callee, target.func),
+                });
+            }
+        }
+        let mut selected = imports.iter().copied().peekable();
+        let mut targets = Vec::with_capacity(links.len());
+        for (i, slot) in links.iter().enumerate() {
+            targets.push(match slot.target {
+                Some(func) => FuncRef::new(id, func),
+                None => {
+                    let link = LinkId(u32::try_from(i).expect("verified link index"));
+                    selected
+                        .next_if(|&(key, _)| key == link)
+                        .ok_or(InstallError::MissingImport(link))?
+                        .1
+                }
+            });
+        }
+        unit.guest_imports = imports.into();
+        unit.links = targets.into();
+        unit.tags = self.bind_tags(id, &unit)?;
         unit.guards = links
             .iter()
             .map(|link| link.guard.map(|_| LinkGuard::Unfilled))
@@ -1007,6 +1045,28 @@ impl core::error::Error for RelinkError {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InstallError {
+    /// No binding was supplied for a required guest import.
+    MissingImport(LinkId),
+    /// More than one target was supplied for this guest import.
+    DuplicateBinding(LinkId),
+    /// A binding names an unknown link or one with a local target.
+    UnexpectedBinding(LinkId),
+    /// The selected guest function does not exist in this VM.
+    UnknownTarget {
+        /// Import slot in the module.
+        link: LinkId,
+        /// Supplied function.
+        target: FuncRef,
+    },
+    /// The selected function has different contracts.
+    SignatureMismatch {
+        /// Import slot in the module.
+        link: LinkId,
+        /// Supplied function.
+        target: FuncRef,
+        /// First difference from the required signature.
+        difference: LinkMismatch,
+    },
     /// The VM cannot represent another unit.
     CapacityExceeded,
     /// The program imports a tag that is not defined in the VM.
@@ -1024,6 +1084,21 @@ pub enum InstallError {
 impl fmt::Display for InstallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingImport(link) => write!(f, "missing guest import link#{}", link.0),
+            Self::DuplicateBinding(link) => write!(f, "duplicate binding for link#{}", link.0),
+            Self::UnexpectedBinding(link) => write!(f, "link#{} is not a guest import", link.0),
+            Self::UnknownTarget { link, target } => {
+                write!(f, "unknown target {target:?} for link#{}", link.0)
+            }
+            Self::SignatureMismatch {
+                link,
+                target,
+                difference,
+            } => write!(
+                f,
+                "guest import link#{} cannot bind {target:?}: {difference}",
+                link.0
+            ),
             Self::CapacityExceeded => f.write_str("VM unit capacity exhausted"),
             Self::UnresolvedTag { name } => write!(f, "imported tag \"{name}\" is not defined"),
             Self::TagPayloadMismatch { name } => {
@@ -1108,6 +1183,12 @@ impl<'a> Units<'a> {
         self.table.get(unit).map(|unit| &*unit.tags)
     }
 
+    /// Initial guest bindings in link order. See [`Self::links`] for current targets.
+    #[must_use]
+    pub fn guest_imports(&self, unit: UnitId) -> Option<&'a [(LinkId, FuncRef)]> {
+        self.table.get(unit).map(|unit| &*unit.guest_imports)
+    }
+
     /// The function each link of `unit`'s program currently names, in [`LinkId`] order.
     ///
     /// Names and signatures are in the unit's program: see [`crate::module::Module::link`]
@@ -1190,6 +1271,8 @@ impl<'a> Units<'a> {
 impl<H: Host> Vm<H> {
     /// Installs `program` as a new unit of this VM and returns its identity.
     ///
+    /// Use [`Self::install_with_imports`] for a module with required guest functions.
+    ///
     /// Installation executes no code and spends no execution budget. It interns the program's
     /// struct and array types as shapes of this VM's heap. Every call creates a distinct unit,
     /// including for a program that is already installed. The VM retains the
@@ -1204,7 +1287,22 @@ impl<H: Host> Vm<H> {
         &mut self,
         program: impl Into<Arc<VerifiedModule>>,
     ) -> Result<UnitId, InstallError> {
-        self.units.install(program.into(), self.memory.aggs_mut())
+        self.install_with_imports(program, &[])
+    }
+
+    /// Installs a module with one explicit target per required guest import.
+    ///
+    /// Resolve [`crate::verifier::ModuleInterface::guest_imports`] against already
+    /// installed functions, for example via [`Units::export`]. Order is immaterial.
+    /// The VM checks exact canonical signatures, including contracts, before publishing
+    /// the unit or its tags. [`Self::relink`] can later change individual targets.
+    pub fn install_with_imports(
+        &mut self,
+        program: impl Into<Arc<VerifiedModule>>,
+        bindings: &[(LinkId, FuncRef)],
+    ) -> Result<UnitId, InstallError> {
+        self.units
+            .install(program.into(), self.memory.aggs_mut(), bindings)
     }
 
     /// Defines a tag that installed modules can import by `name`.

@@ -461,9 +461,8 @@ Callbacks and recording are opt-in; source lookup is separate optional metadata.
 - `19 = exports` (optional)
 - `20 = data` (optional)
 
-Sections `1..=8` and `12` are required; `9 = names`, `10 = call_sigs`, `13 = tags`,
-`14 = regions`, `15 = tag_imports`, `16 = tag_results`, `17 = links` and `18 = link_guards` are
-optional (each omitted entirely when empty). Unknown section tags are skipped within the accepted wire version.
+Sections `1..=8` and `12` are required. Writers omit empty optional sections.
+Readers skip unknown section tags within the accepted wire version.
 
 ## Exports
 
@@ -559,7 +558,7 @@ Stores per-function span tables:
   - `entry_count: ULEB128`
   - repeated `entry_count` times:
     - `pc_delta: ULEB128`
-    - `span_id: ULEB128`
+    - `span_id: ULEB128` (zero clears attribution)
 
 ## Function table
 Stores per-function metadata and references into blob sections:
@@ -719,11 +718,16 @@ table. The section is omitted when the program declares no links:
 - repeated `count` times:
   - `name_symbol_id: ULEB128` (non-zero; names are unique within the program)
   - `call_sig_id: ULEB128` (an entry of `call_sigs`: the link's signature)
-  - `func_id: ULEB128` (the initial target, a function of this program)
+  - `target: ULEB128` (zero for a required guest import, otherwise local function index plus one)
 
-Verification requires the initial target's argument and result contract IDs to equal the call
-signature's exactly. Installing the program gives the unit its own link table, with each link
-naming `FuncRef { unit, func_id }` of the new unit. `Vm::relink(unit, link, target)`, or the same
+Verification checks a local target's argument and result contracts against the signature.
+A guest import requires a nonempty name and cannot have a guard. Installation takes exactly
+one explicit binding per guest import, including unused imports. Each binding must reference
+an already installed function with the same canonical signature. No name search or code
+execution takes place. Each unit gets its own table of local targets and bound imports.
+Recordings retain the initial bindings separately so later relinks can refer to newer units.
+
+`Vm::relink(unit, link, target)`, or the same
 operation on a waiting host request or suspension, repoints one entry at a function of any installed unit whose canonical signature, interned per VM as for
 `call_indirect`, is the link's call signature; otherwise it fails with the first differing
 position and changes nothing. A relink changes no running or suspended activation. It overwrites

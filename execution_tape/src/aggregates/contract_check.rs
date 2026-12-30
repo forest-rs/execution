@@ -411,7 +411,7 @@ mod tests {
         let mut heap = AggHeap::new();
         let mut units = UnitTable::default();
         let unit = units
-            .install(Arc::new(builder.build_verified().unwrap()), &mut heap)
+            .install(Arc::new(builder.build_verified().unwrap()), &mut heap, &[])
             .unwrap();
         let handle = heap.tuple_new(vec![]).unwrap();
         let mut scratch = ContractScratch::default();

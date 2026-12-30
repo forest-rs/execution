@@ -1748,7 +1748,10 @@ impl fmt::Display for Disassembly<'_> {
                     Some(name) => write!(f, " \"{name}\"")?,
                     None => write!(f, " <invalid name>")?,
                 }
-                write!(f, " -> f{}", entry.target.0)?;
+                match entry.target {
+                    Some(func) => write!(f, " -> f{}", func.0)?,
+                    None => f.write_str(" -> import")?,
+                }
                 fmt_call_sig_annotation(f, self.program, entry.call_sig)?;
                 writeln!(f)?;
             }

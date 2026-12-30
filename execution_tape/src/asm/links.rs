@@ -42,6 +42,37 @@ impl fmt::Display for LinkBuildError {
 impl core::error::Error for LinkBuildError {}
 
 impl ModuleBuilder {
+    /// Requires an explicit guest binding when installing this module.
+    ///
+    /// Use the returned link with [`Self::emit_call`] as for [`Self::declare_link`].
+    /// The nonempty name is unique among all links. [`Vm::install_with_imports`]
+    /// checks the supplied target against the exact argument and result contracts.
+    pub fn import_function(
+        &mut self,
+        name: &str,
+        abi: impl Into<FunctionAbi>,
+    ) -> Result<LinkId, BuildError> {
+        if name.is_empty() || self.link_index(name).is_some() {
+            return Err(BuildError::InvalidName(name.into()));
+        }
+        let call_sig = self.call_sig(abi)?;
+        let name = self.symbol(name);
+        let id = LinkId(u32::try_from(self.links.len()).unwrap_or(u32::MAX));
+        self.links.push(LinkEntry {
+            name,
+            call_sig,
+            target: None,
+            guard: None,
+        });
+        Ok(id)
+    }
+
+    fn link_index(&self, name: &str) -> Option<usize> {
+        self.links
+            .iter()
+            .position(|link| self.symbols[link.name.index() as usize - 1].symbol == name)
+    }
+
     /// Declares a link: a call target each installed unit owns and the embedding can repoint.
     ///
     /// The link's signature is `target`'s declared signature, interned as a call signature, and
@@ -118,11 +149,7 @@ impl ModuleBuilder {
             .functions
             .get(target.0 as usize)
             .ok_or(LinkBuildError::UnknownFunction(target))?;
-        if let Some(index) = self
-            .links
-            .iter()
-            .position(|link| self.symbols[link.name.index() as usize - 1].symbol == name)
-        {
+        if let Some(index) = self.link_index(name) {
             return Err(LinkBuildError::DuplicateName {
                 name: name.into(),
                 existing: LinkId(u32::try_from(index).unwrap_or(u32::MAX)),
@@ -140,7 +167,7 @@ impl ModuleBuilder {
         self.links.push(LinkEntry {
             name,
             call_sig,
-            target,
+            target: Some(target),
             guard,
         });
         Ok(id)

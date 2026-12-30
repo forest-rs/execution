@@ -29,7 +29,9 @@ pub use contracts::inspection::{
     RegisterFact, ValueFact,
 };
 pub use inspection::{FunctionStats, InstructionInfo, VerifiedFunction};
-pub use interface::{HostRequirement, ModuleInterface, ModuleSummary, TagRequirement};
+pub use interface::{
+    GuestRequirement, HostRequirement, ModuleInterface, ModuleSummary, TagRequirement,
+};
 pub use metadata::MetadataTable;
 
 use alloc::boxed::Box;
