@@ -697,6 +697,7 @@ pub struct HostSigDef {
 /// An editable portable module. Use [`crate::asm::ModuleBuilder`] to construct one
 /// and [`crate::verifier::verify_module_owned`] before installing it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Module {
     /// Symbol table (host-call symbols and optional debug metadata names).
     pub symbols: Vec<SymbolEntry>,
@@ -759,6 +760,8 @@ pub struct Module {
     pub data: BTreeMap<String, ConstId>,
     /// Optional program name.
     pub module_name: Option<SymbolId>,
+    /// Sparse global debug names. Names do not allocate or initialize globals.
+    pub global_names: BTreeMap<u32, SymbolId>,
     /// Optional function-name entries.
     ///
     /// Frontends may emit these for debugging, profiling, and diagnostics. These are not required
@@ -1353,9 +1356,32 @@ impl Module {
             entry: None,
             exports: BTreeMap::new(),
             data: BTreeMap::new(),
+            global_names: BTreeMap::new(),
             module_name: None,
             function_names: Vec::new(),
             labels: Vec::new(),
+        }
+    }
+
+    /// Returns an optional global debug name without reading runtime state.
+    #[must_use]
+    pub fn global_name(&self, index: u32) -> Option<&str> {
+        self.symbol_str(*self.global_names.get(&index)?).ok()
+    }
+
+    /// Removes module, function, parameter, result, label and global name associations.
+    /// Keeps interface names, type fields and spans. Interned strings remain in the
+    /// symbol pool, so this is not a way to redact sensitive data. Regenerate any
+    /// source sidecar after changing the module.
+    pub fn strip_debug_names(&mut self) {
+        self.module_name = None;
+        self.function_names.clear();
+        self.global_names.clear();
+        self.labels.clear();
+        self.value_name_ids.clear();
+        for function in &mut self.functions {
+            function.arg_name_ids = ByteRange { offset: 0, len: 0 };
+            function.ret_name_ids = ByteRange { offset: 0, len: 0 };
         }
     }
 
@@ -2042,7 +2068,10 @@ impl Module {
             write_section(&mut w, SectionTag::Data, payload.as_slice());
         }
 
-        if self.module_name.is_some() || !self.function_names.is_empty() || !self.labels.is_empty()
+        if self.module_name.is_some()
+            || !self.function_names.is_empty()
+            || !self.labels.is_empty()
+            || !self.global_names.is_empty()
         {
             let mut payload = Writer::new();
 
@@ -2080,6 +2109,11 @@ impl Module {
                 payload.write_uleb128_u32(e.name.index());
             }
 
+            payload.write_uleb128_u64(self.global_names.len() as u64);
+            for (&index, name) in &self.global_names {
+                payload.write_uleb128_u32(index);
+                payload.write_uleb128_u32(name.index());
+            }
             write_section(&mut w, SectionTag::Names, payload.as_slice());
         }
 
@@ -2172,6 +2206,7 @@ fn write_section(w: &mut Writer, tag: SectionTag, payload: &[u8]) {
 
 #[derive(Clone, Debug, Default)]
 struct NamesDef {
+    global_names: BTreeMap<u32, SymbolId>,
     module_name: Option<SymbolId>,
     function_names: Vec<FunctionNameEntry>,
     labels: Vec<LabelNameEntry>,
@@ -2212,11 +2247,24 @@ fn decode_names(payload: &[u8], budget: &mut DecodeBudget) -> Result<NamesDef, D
         });
     }
 
-    if r.offset() != payload.len() {
+    let mut global_names = BTreeMap::new();
+    for _ in 0..budget.count(&mut r)? {
+        let index = r.read_uleb128_u32()?;
+        if index >= crate::verifier::MAX_GLOBALS
+            || global_names
+                .last_key_value()
+                .is_some_and(|(&prior, _)| prior >= index)
+        {
+            return Err(DecodeError::OutOfBounds);
+        }
+        global_names.insert(index, SymbolId(r.read_uleb128_u32_nz()?));
+    }
+    if r.remaining() != 0 {
         return Err(DecodeError::OutOfBounds);
     }
 
     Ok(NamesDef {
+        global_names,
         module_name,
         function_names,
         labels,
@@ -2385,7 +2433,11 @@ fn decode_current(
                 if data.is_some() {
                     return Err(DecodeError::DuplicateSection);
                 }
-                data = Some(read_index(budget, Reader::new(payload), ConstId)?);
+                let index = read_index(budget, Reader::new(payload), ConstId)?;
+                if index.is_empty() {
+                    return Err(DecodeError::OutOfBounds);
+                }
+                data = Some(index);
             }
             Some(SectionTag::Exports) => {
                 if exports.is_some() {
@@ -2397,7 +2449,11 @@ fn decode_current(
                     1 => Some(FuncId(reader.read_uleb128_u32()?)),
                     _ => return Err(DecodeError::OutOfBounds),
                 };
-                exports = Some(read_index(budget, reader, FuncId)?);
+                let index = read_index(budget, reader, FuncId)?;
+                if entry.is_none() && index.is_empty() {
+                    return Err(DecodeError::OutOfBounds);
+                }
+                exports = Some(index);
             }
             Some(SectionTag::Links) => {
                 if links.is_some() {
@@ -2726,6 +2782,13 @@ fn decode_current(
     {
         return Err(DecodeError::OutOfBounds);
     }
+    if names
+        .global_names
+        .values()
+        .any(|name| name.index() as usize >= symbols.len())
+    {
+        return Err(DecodeError::OutOfBounds);
+    }
     for e in &names.function_names {
         if usize::try_from(e.func.0)
             .ok()
@@ -2806,6 +2869,7 @@ fn decode_current(
         entry,
         exports: exports.unwrap_or_default(),
         data: data.unwrap_or_default(),
+        global_names: names.global_names,
         module_name: names.module_name,
         function_names: names.function_names,
         labels: names.labels,
@@ -3907,6 +3971,17 @@ mod tests {
 
     fn sid(v: u64) -> SpanId {
         SpanId::new(v)
+    }
+
+    #[test]
+    fn sparse_global_names_require_order_and_valid_indices() {
+        for bytes in [
+            &[0, 0, 0, 2, 1, 1, 1, 2][..],
+            &[0, 0, 0, 2, 2, 1, 1, 2],
+            &[0, 0, 0, 1, 0x80, 0x80, 4, 1],
+        ] {
+            assert!(decode_names(bytes, &mut DecodeBudget::default()).is_err());
+        }
     }
 
     #[test]

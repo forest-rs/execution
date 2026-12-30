@@ -806,6 +806,12 @@ Payload:
   - `func_id: ULEB128`
   - `pc: ULEB128` (byte offset within the function)
   - `name_symbol_id: ULEB128`
+- `global_name_count: ULEB128`
+- repeated in strictly increasing global index order
+  - `global_index: ULEB128` (below 65,536)
+  - `name_symbol_id: ULEB128` (nonzero)
+
+These names may describe unused slots. Only instructions determine global storage.
 
 ## Opcode set
 This is the minimal set to support loops + recursion + host calls + aggregates.

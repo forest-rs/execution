@@ -485,6 +485,17 @@ impl<'a> InstrView<'a> {
         self.decoded.instr.writes().next().map(Reg)
     }
 
+    /// Optional debug name for a global read, write or presence test.
+    #[must_use]
+    pub fn global_name(&self) -> Option<&str> {
+        match &self.decoded.instr {
+            Instr::GlobalHas { index, .. }
+            | Instr::GlobalGet { index, .. }
+            | Instr::GlobalSet { index, .. } => self.program.global_name(*index),
+            _ => None,
+        }
+    }
+
     /// Optional index-like immediate operand (const pool, host sig table, type ids, etc.).
     #[must_use]
     pub fn input_index(&self) -> Option<InputIndex> {
@@ -2032,6 +2043,9 @@ fn fmt_instr_with_labels(
         } => fmt_throw(f, iv.program, eff.0, tag, name, payload.raw())?,
         Operands::ThrowRef { eff, exn } => fmt_throw_ref(f, eff.0, exn.0)?,
     }
+    if let Some(name) = iv.global_name() {
+        write!(f, " ; global={name:?}")?;
+    }
     Ok(())
 }
 
@@ -2198,6 +2212,9 @@ impl fmt::Display for InstrView<'_> {
                 payload,
             } => fmt_throw(f, self.program, eff.0, tag, name, payload.raw())?,
             Operands::ThrowRef { eff, exn } => fmt_throw_ref(f, eff.0, exn.0)?,
+        }
+        if let Some(name) = self.global_name() {
+            write!(f, " ; global={name:?}")?;
         }
         Ok(())
     }

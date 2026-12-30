@@ -77,6 +77,8 @@ pub struct ModuleSummary {
     pub data_items: usize,
     /// Named payload bytes, counting aliases once per name.
     pub data_bytes: u64,
+    /// Optional global debug names, including unused slots.
+    pub global_names: usize,
     /// Optional debug names of functions.
     pub function_names: usize,
     /// Encoded span table entries, including mapping changes.
@@ -105,6 +107,7 @@ impl VerifiedModule {
             links: m.links.len(),
             data_items: m.data.len(),
             data_bytes: self.interface().data().map(|(_, v)| v.len() as u64).sum(),
+            global_names: m.global_names.len(),
             function_names: m.function_names.len(),
             span_entries: m.spans.len(),
         }
@@ -126,6 +129,15 @@ impl<'a> ModuleInterface<'a> {
                 self.0.function(*id).expect("verified export"),
             )
         })
+    }
+
+    /// Optional debug names ordered by global index.
+    pub fn global_names(self) -> impl ExactSizeIterator<Item = (u32, &'a str)> + 'a {
+        let module = self.0.module();
+        module
+            .global_names
+            .iter()
+            .map(move |(&index, &id)| (index, module.symbol_str(id).expect("verified global name")))
     }
 
     /// Named immutable payloads in name order.
@@ -309,6 +321,46 @@ mod tests {
         );
         raw.data.insert("memory".into(), wrong);
         assert!(verify_module(&raw, &crate::verifier::VerifyConfig::default()).is_err());
+    }
+
+    #[test]
+    fn global_names_survive_round_trip_without_changing_storage() {
+        use crate::verifier::{MAX_GLOBALS, VerifyConfig};
+        let mut b = ModuleBuilder::new();
+        b.set_global_name(21, "NEXT_PC").unwrap();
+        b.set_global_name(0, "old").unwrap();
+        b.set_global_name(0, "D0").unwrap();
+        assert!(b.set_global_name(MAX_GLOBALS, "invalid").is_err());
+        let f = b
+            .declare_function(FunctionSig {
+                arg_types: alloc::vec![I64],
+                ret_types: alloc::vec![],
+            })
+            .unwrap();
+        b.set_function_input_name(f, 0, "value").unwrap();
+        let mut a = b.function_asm(f).unwrap();
+        a.global_set(0, Reg(1)).ret(Reg::EFFECT, &[]);
+        b.define_function(f, a).unwrap();
+        b.export_function("run", f).unwrap();
+        let bytes = b.build_verified().unwrap().encode();
+        let mut raw = Module::decode(&bytes).unwrap();
+        let v = verify_module_owned(raw.clone(), &VerifyConfig::default()).unwrap();
+        assert_eq!(v.global_count(), 1);
+        assert_eq!(
+            v.interface().global_names().collect::<alloc::vec::Vec<_>>(),
+            [(0, "D0"), (21, "NEXT_PC")]
+        );
+        assert!(alloc::format!("{}", crate::disasm::disassemble(&raw)).contains("D0"));
+        assert_eq!(v.encode(), bytes);
+        raw.strip_debug_names();
+        assert_eq!(raw.global_name(0), None);
+        assert_eq!(raw.function_input_name(f, 0), None);
+        assert_eq!(
+            verify_module_owned(raw, &VerifyConfig::default())
+                .unwrap()
+                .export("run"),
+            Some(f)
+        );
     }
 
     #[test]

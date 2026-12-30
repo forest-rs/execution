@@ -35,6 +35,8 @@ pub enum MetadataTable {
     Data,
     /// Exported functions in name order.
     Exports,
+    /// Global debug names by slot.
+    GlobalNames,
     /// Function name entries.
     FunctionNames,
     /// Label name entries.
@@ -176,6 +178,15 @@ pub(super) fn verify(program: &Module) -> Result<(), VerifyError> {
         && !valid_name(name.index())
     {
         return Err(invalid(T::ModuleName, 0, DecodeError::OutOfBounds));
+    }
+    for (&index, name) in &program.global_names {
+        if index >= super::MAX_GLOBALS || !valid_name(name.index()) {
+            return Err(invalid(
+                T::GlobalNames,
+                index as usize,
+                DecodeError::OutOfBounds,
+            ));
+        }
     }
     for (index, name) in program.function_names.iter().enumerate() {
         if name.func.0 as usize >= program.functions.len() || !valid_name(name.name.index()) {

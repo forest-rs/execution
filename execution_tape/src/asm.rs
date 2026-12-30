@@ -190,6 +190,8 @@ pub enum BuildError {
     Link(LinkBuildError),
     /// A public name was empty or already in use in this namespace.
     InvalidName(String),
+    /// Debug metadata named an index outside the global address space.
+    BadGlobalIndex(u32),
     /// A function id was out of range for the builder.
     BadFuncId {
         /// The invalid function id.
@@ -236,6 +238,7 @@ impl fmt::Display for BuildError {
             Self::Tag(error) => error.fmt(f),
             Self::Link(error) => error.fmt(f),
             Self::InvalidName(name) => write!(f, "empty or duplicate interface name {name:?}"),
+            Self::BadGlobalIndex(index) => write!(f, "invalid global index {index}"),
             Self::BadFuncId { func } => write!(f, "invalid function id {func}"),
             Self::BadArgIndex {
                 func,
@@ -506,6 +509,7 @@ pub struct ModuleBuilder {
     entry: Option<FuncId>,
     data: BTreeMap<String, ConstId>,
     exports: BTreeMap<String, FuncId>,
+    global_names: BTreeMap<u32, SymbolId>,
     module_name: Option<SymbolId>,
     function_names: Vec<FunctionNameEntry>,
     labels: Vec<LabelNameEntry>,
@@ -572,6 +576,17 @@ impl ModuleBuilder {
         let sym = self.symbol(name);
         self.module_name = Some(sym);
         sym
+    }
+
+    /// Sets or replaces a global debug name. A frontend may name unused slots
+    /// below [`crate::verifier::MAX_GLOBALS`]. Names do not extend the global store.
+    pub fn set_global_name(&mut self, index: u32, name: &str) -> Result<SymbolId, BuildError> {
+        if index >= crate::verifier::MAX_GLOBALS {
+            return Err(BuildError::BadGlobalIndex(index));
+        }
+        let name = self.symbol(name);
+        self.global_names.insert(index, name);
+        Ok(name)
     }
 
     /// Publishes immutable bytes under a nonempty name in the data namespace.
@@ -1043,6 +1058,7 @@ impl ModuleBuilder {
         p.data = self.data;
         p.entry = self.entry;
         p.exports = self.exports;
+        p.global_names = self.global_names;
         p.module_name = self.module_name;
         p.function_names = self.function_names;
         p.labels = self.labels;

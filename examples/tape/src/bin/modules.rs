@@ -62,7 +62,7 @@ fn client() -> Result<Vec<u8>> {
     b.set_function_name(entry, "main")?;
     b.set_entry(entry)?;
     let mut module = b.build();
-    module.function_names.clear();
+    module.strip_debug_names();
     Ok(module.encode()?)
 }
 
