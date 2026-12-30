@@ -4,7 +4,7 @@
 The adapter requires only `no_std + alloc`; applications choose their capture/export backend.
 The workspace uses published Footfall 0.2 with default features disabled.
 
-`execution_tape_footfall` 0.2.0 uses `execution_tape` 0.2.0. Its MSRV is Rust 1.88.
+`execution_tape_footfall` 0.3.0 uses `execution_tape` 0.3.0. Its MSRV is Rust 1.88.
 It requires only Footfall's `alloc` support;
 applications enable Footfall's runtime/export features when selecting those backends.
 

@@ -32,8 +32,8 @@ The published crates support Rust 1.88. Building the full workspace, including t
 
 ## Versions and compatibility
 
-The workspace Rust API version is `0.2.0`. The graph's default `tape` feature uses the
-`execution_tape` 0.2 API. Disable default features for a native graph without the tape dependency.
+The workspace Rust API version is `0.3.0`. The graph's default `tape` feature uses the
+`execution_tape` 0.3 API. Disable default features for a native graph without the tape dependency.
 `execution_tape`, `execution_graph`, `execution_tape_footfall` and `execution_tape_tracy` are
 publishable. Observatory, examples and development tools remain `publish = false`.
 Verify all four archives together before release; publish tape first so the graph and adapters'
