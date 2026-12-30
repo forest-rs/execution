@@ -13,11 +13,11 @@ use std::fmt::Write as _;
 use execution_tape::asm::Reg;
 use execution_tape::codec::{Operand, encode_instruction};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
+use execution_tape::module::{FunctionDef, Module, TypeTableDef, ValueType};
 use execution_tape::opcode::{Opcode, OpcodePrefix};
-use execution_tape::program::{FunctionDef, Program, TypeTableDef, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::{VerifyConfig, VerifyError, verify_program, verify_program_owned};
+use execution_tape::verifier::{VerifyConfig, VerifyError, verify_module, verify_module_owned};
 use execution_tape::vm::{Limits, Trap, Vm};
 
 use ValueType::{Bool, F32, F64, I32, I64, U32, U64};
@@ -713,7 +713,7 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 /// Builds `f(ins...) -> outs` whose body is the one instruction, via the wire format.
-fn program(case: &Case) -> Program {
+fn program(case: &Case) -> Module {
     let regs = |start: u32, n: usize| (start..).take(n).map(Reg).collect::<Vec<_>>();
     let args = regs(1, case.ins.len());
     let outs = regs(1 + u32::try_from(case.ins.len()).unwrap(), case.outs.len());
@@ -729,7 +729,7 @@ fn program(case: &Case) -> Program {
     let mut register_types = vec![ValueType::Unit];
     register_types.extend(case.ins);
     register_types.extend(case.outs);
-    let program = Program::new(
+    let program = Module::new(
         vec![],
         vec![],
         vec![],
@@ -742,7 +742,7 @@ fn program(case: &Case) -> Program {
             spans: vec![],
         }],
     );
-    Program::decode(&program.encode()).unwrap()
+    Module::decode(&program.encode()).unwrap()
 }
 
 fn inputs(types: &[ValueType]) -> Vec<Vec<Value>> {
@@ -765,7 +765,7 @@ fn every_numeric32_opcode_matches_its_reference() {
     let mut failures = String::new();
     let mut checked = 0;
     for case in &cases {
-        let program = verify_program_owned(program(case), &VerifyConfig::default())
+        let program = verify_module_owned(program(case), &VerifyConfig::default())
             .unwrap_or_else(|e| panic!("{:?}: {e}", case.op));
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(program).unwrap();
@@ -828,7 +828,7 @@ fn constants_round_trip_with_exact_bits() {
         .const_f32(Reg(3), -0.0)
         .const_f32_bits(Reg(4), 0x7FA0_0001)
         .ret(Reg::EFFECT, &[Reg(1), Reg(2), Reg(3), Reg(4)]);
-    let mut builder = execution_tape::asm::ProgramBuilder::new();
+    let mut builder = execution_tape::asm::ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -838,7 +838,7 @@ fn constants_round_trip_with_exact_bits() {
             },
         )
         .unwrap();
-    let program = Program::decode(&builder.build().encode()).unwrap();
+    let program = Module::decode(&builder.build().encode()).unwrap();
     let disassembly = execution_tape::disasm::disassemble_function(&program, FuncId(0)).unwrap();
     let text: Vec<String> = disassembly.instrs().map(|i| i.to_string()).collect();
     assert!(
@@ -850,7 +850,7 @@ fn constants_round_trip_with_exact_bits() {
         "{text:?}"
     );
     assert!(text[3].contains("0x7FA00001"), "{text:?}");
-    let program = verify_program_owned(program, &VerifyConfig::default()).unwrap();
+    let program = verify_module_owned(program, &VerifyConfig::default()).unwrap();
     let mut vm = Vm::new(NoHost, Limits::default());
     let unit = vm.install(program).unwrap();
     let out = vm
@@ -872,7 +872,7 @@ fn float_width_conversions_keep_nan_sign_and_payload() {
     let case = |op| cases().into_iter().find(|c| c.op == op).unwrap();
     let run = |op, input: Value| {
         let case = case(op);
-        let program = verify_program_owned(program(&case), &VerifyConfig::default()).unwrap();
+        let program = verify_module_owned(program(&case), &VerifyConfig::default()).unwrap();
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(program).unwrap();
         vm.run(
@@ -912,7 +912,7 @@ fn verifier_rejects_mixed_widths_and_signedness() {
             outs: Box::leak(Box::new(outs)),
             reference: |_| Ok(vec![]),
         };
-        let err = verify_program(&program(&case), &VerifyConfig::default()).unwrap_err();
+        let err = verify_module(&program(&case), &VerifyConfig::default()).unwrap_err();
         assert!(
             matches!(err, VerifyError::RegisterTypeMismatch { .. }),
             "{}: {err:?}",

@@ -16,7 +16,7 @@ use execution_tape::{
     host::{Host, HostContext, HostError, SigHash, ValueRef},
     trace::{TraceMask, TraceSink},
     value::{FuncId, Value},
-    verifier::{VerifyConfig, verify_program_owned},
+    verifier::{VerifyConfig, verify_module_owned},
     vm::{Limits, Vm},
 };
 use std::{hint::black_box, sync::Arc, time::Duration};
@@ -41,13 +41,13 @@ fn observations(c: &mut Criterion) {
     ];
     let mut group = c.benchmark_group("optional_observations");
     for (name, program) in cases {
-        let program = Arc::new(verify_program_owned(program, &VerifyConfig::default()).unwrap());
+        let program = Arc::new(verify_module_owned(program, &VerifyConfig::default()).unwrap());
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(program.clone()).unwrap();
         let expected = vm
             .run(FuncRef::new(unit, FuncId(0)), &[], TraceMask::NONE, None)
             .unwrap();
-        let source = disassemble_function(program.program(), FuncId(0)).unwrap();
+        let source = disassemble_function(program.module(), FuncId(0)).unwrap();
         let watches = source
             .instrs()
             .map(|i| RegisterWatch {

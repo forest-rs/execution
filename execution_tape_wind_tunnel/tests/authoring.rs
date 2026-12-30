@@ -9,7 +9,7 @@ use execution_tape::{
     host::{Host, HostContext, HostError, SigHash, ValueRef},
     trace::TraceMask,
     value::{FuncId, Value},
-    verifier::{VerifyConfig, verify_program_owned},
+    verifier::{VerifyConfig, verify_module_owned},
     vm::{Limits, Vm},
 };
 
@@ -31,8 +31,8 @@ impl Host for NoHost {
 fn streaming_registers_and_join_arguments_preserve_the_result() {
     for steps in [0, 32, 256, 1024] {
         let source = authoring::streaming(steps);
-        let source = execution_tape::program::Program::decode(&source.encode()).unwrap();
-        let program = verify_program_owned(source, &VerifyConfig::default()).unwrap();
+        let source = execution_tape::module::Module::decode(&source.encode()).unwrap();
+        let program = verify_module_owned(source, &VerifyConfig::default()).unwrap();
         let mut vm = Vm::new(NoHost, Limits::default());
         for input in [-42, 0, 42] {
             let unit = vm.install(program.clone()).unwrap();
@@ -54,23 +54,23 @@ fn streaming_registers_and_join_arguments_preserve_the_result() {
 fn lowered_callers_preserve_closure_contracts_and_source_metadata() {
     for count in [4, 32, 128] {
         let source = authoring::lowered(count);
-        let source = execution_tape::program::Program::decode(&source.encode()).unwrap();
-        let program = verify_program_owned(source, &VerifyConfig::default()).unwrap();
+        let source = execution_tape::module::Module::decode(&source.encode()).unwrap();
+        let program = verify_module_owned(source, &VerifyConfig::default()).unwrap();
         let mut vm = Vm::new(NoHost, Limits::default());
         for function in 1..=count {
             assert_eq!(
-                program.program().function_name(FuncId(function)),
+                program.module().function_name(FuncId(function)),
                 Some(format!("function_{}", function - 1).as_str())
             );
             assert_eq!(
-                program.program().function_input_name(FuncId(function), 0),
+                program.module().function_input_name(FuncId(function), 0),
                 Some("input")
             );
             assert_eq!(
-                program.program().function_output_name(FuncId(function), 0),
+                program.module().function_output_name(FuncId(function), 0),
                 Some("result")
             );
-            let source = program.program();
+            let source = program.module();
             let spans = source
                 .function_spans(&source.functions[function as usize])
                 .unwrap();

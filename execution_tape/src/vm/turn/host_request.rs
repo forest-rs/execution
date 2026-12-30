@@ -6,7 +6,7 @@
 use super::*;
 use crate::host::HostThrow;
 use crate::host::SigHash;
-use crate::program::HostSigId;
+use crate::module::HostSigId;
 use crate::value::TagRef;
 use crate::vm::host_call::{HostReturnSite, PendingHost, admit_return, adopted_roots, observed};
 
@@ -22,18 +22,18 @@ struct Site<'a> {
 struct Code<'a> {
     units: &'a UnitTable,
     entry: UnitId,
-    program: &'a VerifiedProgram,
+    program: &'a VerifiedModule,
 }
 
 impl<'a> Code<'a> {
-    fn new(units: &'a UnitTable, entry: UnitId, program: &'a VerifiedProgram) -> Self {
+    fn new(units: &'a UnitTable, entry: UnitId, program: &'a VerifiedModule) -> Self {
         Self {
             units,
             entry,
             program,
         }
     }
-    fn of(self, unit: UnitId) -> &'a VerifiedProgram {
+    fn of(self, unit: UnitId) -> &'a VerifiedModule {
         if unit == self.entry {
             self.program
         } else {
@@ -41,29 +41,29 @@ impl<'a> Code<'a> {
         }
     }
     fn sources(self, args: &'a [Value], heap: &'a AggHeap) -> ValueSources<'a> {
-        ValueSources::new(self.units, args, heap).with_current(self.entry, self.program.program())
+        ValueSources::new(self.units, args, heap).with_current(self.entry, self.program.module())
     }
 }
 
 /// Code-owned parts of the request, borrowed on demand.
 impl PendingHost {
-    fn program<'a>(&self, code: Code<'a>) -> &'a VerifiedProgram {
+    fn module<'a>(&self, code: Code<'a>) -> &'a VerifiedModule {
         code.of(self.location.unit)
     }
     fn symbol<'a>(&self, code: Code<'a>) -> &'a str {
-        self.program(code)
-            .program()
+        self.module(code)
+            .module()
             .symbol_str(self.symbol)
             .expect("verified host symbol")
     }
     fn args<'a>(&self, code: Code<'a>) -> &'a [VReg] {
-        self.program(code)
+        self.module(code)
             .verified(self.location.func)
             .expect("admitted function")
             .vregs(self.args)
     }
     fn types<'a>(&self, code: Code<'a>) -> (&'a [ValueType], &'a [ValueType]) {
-        let p = self.program(code).program();
+        let p = self.module(code).module();
         let signature = p.host_sig(self.import).expect("verified host signature");
         (
             p.host_sig_args(signature).expect("verified argument types"),
@@ -75,11 +75,11 @@ impl PendingHost {
         &ctx.frames[self.depth - 1].base
     }
     fn resolve<'a>(&self, code: Code<'a>) -> Site<'a> {
-        let program = self.program(code);
+        let program = self.module(code);
         let body = program
             .verified(self.location.func)
             .expect("admitted function");
-        let p = program.program();
+        let p = program.module();
         let signature = p.host_sig(self.import).expect("verified host signature");
         Site {
             symbol: p.symbol_str(self.symbol).expect("verified host symbol"),
@@ -197,7 +197,7 @@ impl<H: Host> PendingHostCall<'_, '_, H> {
     /// [`FuncRef`] of the new unit to run its code in this turn.
     pub fn install(
         &mut self,
-        program: impl Into<Arc<VerifiedProgram>>,
+        program: impl Into<Arc<VerifiedModule>>,
     ) -> Result<UnitId, InstallError> {
         install_observed(self.running.vm, self.running.continuation, program.into())
     }
@@ -212,7 +212,7 @@ impl<H: Host> PendingHostCall<'_, '_, H> {
     /// runs to completion could not repeat it at the same instruction:
     ///
     /// ```compile_fail,E0599
-    /// # use execution_tape::{host::Host, program::LinkId, value::{FuncRef, UnitId}, vm::Turn};
+    /// # use execution_tape::{host::Host, module::LinkId, value::{FuncRef, UnitId}, vm::Turn};
     /// fn between_quanta<H: Host>(run: &mut Turn<'_, H>, unit: UnitId, target: FuncRef) {
     ///     run.relink(unit, LinkId(0), target);
     /// }
@@ -260,15 +260,15 @@ impl<H: Host> PendingHostCall<'_, '_, H> {
     pub fn units(&self) -> Units<'_> {
         self.running.vm.units()
     }
-    /// Program-local declared import. Its identity belongs to [`Self::program`].
+    /// Module-local declared import. Its identity belongs to [`Self::module`].
     #[must_use]
     pub fn import(&self) -> HostSigId {
         self.pending.import
     }
     /// Exact code whose import and nominal value identities this request uses.
     #[must_use]
-    pub fn program(&self) -> &VerifiedProgram {
-        self.pending.program(self.code())
+    pub fn module(&self) -> &VerifiedModule {
+        self.pending.module(self.code())
     }
     /// Borrows the heap that gives this request's aggregate argument handles their meaning.
     #[must_use]
@@ -653,7 +653,7 @@ impl<'request, 'vm, H: Host> Running<'request, 'vm, H> {
     /// Raises a delivered [`HostThrow`] at its pending `host_call`.
     fn raise_pending(&mut self, pending: PendingHost, thrown: HostThrow) -> Result<(), TrapInfo> {
         let prepared = &self.vm.units.unit(pending.location.unit).program;
-        let program = prepared.program();
+        let program = prepared.module();
         let span = self.continuation.stack.ctx.span_at(
             program,
             pending.location.func,
@@ -698,7 +698,7 @@ impl<'request, 'vm, H: Host> Running<'request, 'vm, H> {
     /// abandoned part way, so that it can be neither retried nor continued.
     pub(super) fn finish_abandoned(&mut self, location: TraceLocation) -> TrapInfo {
         let span = self.continuation.stack.ctx.span_at(
-            self.vm.units.unit(location.unit).program.program(),
+            self.vm.units.unit(location.unit).program.module(),
             location.func,
             location.pc.0,
         );
@@ -726,7 +726,7 @@ impl<'request, 'vm, H: Host> Running<'request, 'vm, H> {
             TraceOutcome::Cancelled,
         );
         self.continuation.trace.run_end(
-            self.continuation.stack.program.program(),
+            self.continuation.stack.program.module(),
             TraceOutcome::Cancelled,
         );
         error
@@ -749,7 +749,7 @@ fn finish_pending<P: TracePolicy>(
 ) -> Result<Option<HostThrow>, TrapInfo> {
     let site = request.resolve(code);
     let location = request.location;
-    let program = request.program(code).program();
+    let program = request.module(code).module();
     if P::values_enabled(trace) {
         let args: Vec<_> = read_registers(
             ctx,

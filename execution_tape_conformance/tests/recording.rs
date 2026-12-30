@@ -4,9 +4,9 @@
 //! Real recording -> drop original VM/host -> fresh interpreter replay through public APIs.
 
 use execution_tape::aggregates::AggShape;
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{HostTypeId, Pc, StructTypeDef, ValueType};
+use execution_tape::module::{HostTypeId, Pc, StructTypeDef, ValueType};
 use execution_tape::recording::{
     CaptureFault, CaptureResource, HostOutcome, Outcome, RecordLimits, RecordedValue, Recorder,
     Recording, ReplayError, ReplayOutcome,
@@ -15,7 +15,7 @@ use execution_tape::trace::{TraceMask, TraceSink};
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::value::{AggHandle, AggType, Closure, Decimal, FuncId, Obj, ObjHandle, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Trap, Vm};
 use std::sync::{
     Arc,
@@ -26,9 +26,9 @@ fn program(
     args: &[ValueType],
     rets: &[ValueType],
     kinds: Vec<ValueType>,
-    emit: impl FnOnce(&mut Asm, &mut ProgramBuilder),
-) -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+    emit: impl FnOnce(&mut Asm, &mut ModuleBuilder),
+) -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(kinds);
     emit(&mut body, &mut builder);
@@ -44,13 +44,13 @@ fn program(
     Arc::new(builder.build_verified().unwrap())
 }
 
-fn identity(kind: ValueType) -> Arc<VerifiedProgram> {
+fn identity(kind: ValueType) -> Arc<VerifiedModule> {
     program(&[kind], &[kind], vec![ValueType::Unit, kind], |body, _| {
         body.ret(Reg::EFFECT, &[Reg(1)]);
     })
 }
 
-fn host_program(kind: ValueType) -> Arc<VerifiedProgram> {
+fn host_program(kind: ValueType) -> Arc<VerifiedModule> {
     program(
         &[],
         &[kind],
@@ -102,7 +102,7 @@ impl Host for TestHost {
     }
 }
 
-fn capture(vm: &mut Vm<TestHost>, program: &Arc<VerifiedProgram>, args: &[Value]) -> Recording {
+fn capture(vm: &mut Vm<TestHost>, program: &Arc<VerifiedModule>, args: &[Value]) -> Recording {
     let mut recorder = Recorder::new(Arc::clone(program), RecordLimits::default());
     let unit = vm.install(program.clone()).unwrap();
     let _ = vm.run(

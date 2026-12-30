@@ -5,15 +5,15 @@
 
 use execution_tape::value::FuncId;
 use execution_tape::{
-    program::{FunctionDef, Pc, Program, TypeTableDef, ValueType},
+    module::{FunctionDef, Module, Pc, TypeTableDef, ValueType},
     verifier::{
-        ProgramAnalysis, VerifyConfig, VerifyError, verify_program, verify_program_owned,
-        verify_program_owned_with_lints, verify_program_with_lints,
+        ModuleAnalysis, VerifyConfig, VerifyError, verify_module, verify_module_owned,
+        verify_module_owned_with_lints, verify_module_with_lints,
     },
 };
 #[test]
 fn empty_function_is_rejected_at_every_preparation_entrypoint() {
-    let program = Program::new(
+    let program = Module::new(
         vec![],
         vec![],
         vec![],
@@ -31,17 +31,15 @@ fn empty_function_is_rejected_at_every_preparation_entrypoint() {
         func: FuncId(0),
         pc: Pc(0),
     };
-    assert_eq!(verify_program(&program, &config), Err(expected.clone()));
+    assert_eq!(verify_module(&program, &config), Err(expected.clone()));
     assert!(
-        matches!(verify_program_owned(program.clone(), &config), Err(rejected) if rejected.error == expected)
+        matches!(verify_module_owned(program.clone(), &config), Err(rejected) if rejected.error == expected)
     );
+    assert!(matches!(verify_module_with_lints(&program, &config), Err(error) if error == expected));
     assert!(
-        matches!(verify_program_with_lints(&program, &config), Err(error) if error == expected)
+        matches!(verify_module_owned_with_lints(program.clone(), &config), Err(rejected) if rejected.error == expected)
     );
-    assert!(
-        matches!(verify_program_owned_with_lints(program.clone(), &config), Err(rejected) if rejected.error == expected)
-    );
-    assert!(matches!(ProgramAnalysis::new(&program, &config), Err(error) if error == expected));
-    let roundtrip = Program::decode(&program.encode()).unwrap();
-    assert_eq!(verify_program(&roundtrip, &config), Err(expected));
+    assert!(matches!(ModuleAnalysis::new(&program, &config), Err(error) if error == expected));
+    let roundtrip = Module::decode(&program.encode()).unwrap();
+    assert_eq!(verify_module(&roundtrip, &config), Err(expected));
 }

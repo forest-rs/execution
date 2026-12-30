@@ -6,14 +6,14 @@
 //! scalar through a flag the guest branches on, instead of trapping.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
+    module::{HostTypeId, Module, ValueType},
     opcode::{Opcode, OpcodePrefix},
-    program::{HostTypeId, Program, ValueType},
     recording::{ObjectAnswer, RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceMask, TraceSink},
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::{VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, Trap, Vm},
 };
 use std::sync::Arc;
@@ -54,7 +54,7 @@ fn text(handle: u64) -> Value {
 }
 
 struct Functions {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     /// `next(obj, pos) -> (u32, u64, bool)`.
     next: FuncId,
     /// `prev(obj, pos) -> (u32, u64, bool)`.
@@ -68,8 +68,8 @@ struct Functions {
 
 fn program() -> Functions {
     let text = ValueType::Obj(TEXTS);
-    let mut b = ProgramBuilder::new();
-    let step = |b: &mut ProgramBuilder, forward: bool| {
+    let mut b = ModuleBuilder::new();
+    let step = |b: &mut ModuleBuilder, forward: bool| {
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![text, ValueType::U64],
@@ -94,7 +94,7 @@ fn program() -> Functions {
     let next = step(&mut b, true);
     let prev = step(&mut b, false);
 
-    let scan = |b: &mut ProgramBuilder, forward: bool| {
+    let scan = |b: &mut ModuleBuilder, forward: bool| {
         let f = b
             .declare_function(FunctionSig {
                 arg_types: if forward {
@@ -328,7 +328,7 @@ fn each_decode_costs_one_unit_of_fuel_and_needs_bytes() {
 #[test]
 fn the_verifier_types_scalars_positions_and_the_flag() {
     let build_with = |types: [ValueType; 5], forward: bool| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![types[3], types[4]],
@@ -351,7 +351,7 @@ fn the_verifier_types_scalars_positions_and_the_flag() {
         b.build()
     };
     let build = |types| build_with(types, true);
-    let verify = |program: &Program| verify_program(program, &VerifyConfig::default());
+    let verify = |program: &Module| verify_module(program, &VerifyConfig::default());
     let good = [
         ValueType::U32,
         ValueType::U64,
@@ -398,7 +398,7 @@ fn decodes_are_prefixed_opcodes_with_a_disassembly() {
     let f = program();
     for (func, mnemonic) in [(f.next, "obj.utf8_next"), (f.prev, "obj.utf8_prev")] {
         let disassembly =
-            execution_tape::disasm::disassemble_function(f.program.program(), func).unwrap();
+            execution_tape::disasm::disassemble_function(f.program.module(), func).unwrap();
         let first = disassembly.instrs().next().unwrap();
         assert!(
             first

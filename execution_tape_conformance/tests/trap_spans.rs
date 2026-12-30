@@ -3,9 +3,9 @@
 
 //! A trap reports the span the frontend marked with `Asm::span` for the trapping instruction.
 
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{SpanId, ValueType::U32};
+use execution_tape::module::{SpanId, ValueType::U32};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncRef, Value};
 use execution_tape::vm::{Limits, Trap, Vm};
@@ -30,7 +30,7 @@ const CALLEE: SpanId = SpanId::new(3);
 
 #[test]
 fn traps_report_the_span_of_the_trapping_instruction() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     // f(x, y, z) = g(((x / y) / z) / x), where g(v) = 1 / v.
     let entry = builder
         .declare_function(FunctionSig {

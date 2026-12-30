@@ -5,16 +5,16 @@
 //!
 //! This module provides a lightweight registry abstraction for host-call
 //! symbols and their argument/return types. It does **not** implement any
-//! host functionality. It only registers signatures into a `ProgramBuilder`
+//! host functionality. It only registers signatures into a `ModuleBuilder`
 //! and returns a stable lookup table of `HostSigId`s by `(symbol, sig_hash)`.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use crate::asm::ProgramBuilder;
+use crate::asm::ModuleBuilder;
 use crate::host::{HostSig, SigHash, sig_hash_slices};
-use crate::program::{HostSigId, ValueType};
+use crate::module::{HostSigId, ValueType};
 
 /// A host-call signature specification.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,9 +58,9 @@ impl From<crate::host_binding::HostImport> for HostSpec {
 ///
 /// use alloc::vec;
 ///
-/// use execution_tape::asm::ProgramBuilder;
+/// use execution_tape::asm::ModuleBuilder;
 /// use execution_tape::host_catalog::{HostCatalog, HostSpec};
-/// use execution_tape::program::ValueType;
+/// use execution_tape::module::ValueType;
 ///
 /// let mut cat = HostCatalog::new();
 /// cat.push(HostSpec::new(
@@ -69,7 +69,7 @@ impl From<crate::host_binding::HostImport> for HostSpec {
 ///     &[ValueType::I64],
 /// ));
 ///
-/// let mut pb = ProgramBuilder::new();
+/// let mut pb = ModuleBuilder::new();
 /// let reg = cat.register_all(&mut pb).unwrap();
 /// assert!(reg
 ///     .sig_id_for(
@@ -105,16 +105,13 @@ impl HostCatalog {
         self.specs.iter()
     }
 
-    /// Register all specs into `ProgramBuilder` and return a symbol registry.
+    /// Register all specs into `ModuleBuilder` and return a symbol registry.
     ///
     /// This consumes the catalog to avoid cloning argument/return type vectors.
     /// Registrations are performed in a deterministic order (sorted by symbol, then sig hash).
     /// Any duplicate `(symbol, sig_hash)` entries are rejected, and hash collisions are treated
     /// as errors.
-    pub fn register_all(
-        self,
-        pb: &mut ProgramBuilder,
-    ) -> Result<HostSigRegistry, HostCatalogError> {
+    pub fn register_all(self, pb: &mut ModuleBuilder) -> Result<HostSigRegistry, HostCatalogError> {
         let mut specs_by_symbol: SymbolSpecMap = BTreeMap::new();
 
         // Pass 1: build a deterministic map keyed by (symbol, sig_hash),
@@ -236,7 +233,7 @@ mod tests {
         cat.push(HostSpec::new("foo", &[ValueType::I64], &[ValueType::F64]));
         cat.push(HostSpec::new("foo", &[ValueType::I64], &[ValueType::F64]));
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let err = cat.register_all(&mut pb).unwrap_err();
         assert_eq!(
             err,
@@ -253,7 +250,7 @@ mod tests {
         cat.push(HostSpec::new("foo", &[ValueType::I64], &[ValueType::F64]));
         cat.push(HostSpec::new("foo", &[ValueType::F64], &[ValueType::I64]));
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let reg = cat.register_all(&mut pb).expect("register");
 
         assert!(
@@ -272,7 +269,7 @@ mod tests {
         cat.push(HostSpec::new("foo", &[ValueType::I64], &[ValueType::F64]));
         cat.push(HostSpec::new("bar", &[ValueType::F64], &[ValueType::I64]));
 
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let reg = cat.register_all(&mut pb).expect("register");
 
         assert!(
@@ -299,10 +296,10 @@ mod tests {
         cat_b.push(HostSpec::new("bar", &[ValueType::F64], &[ValueType::I64]));
         cat_b.push(HostSpec::new("foo", &[ValueType::I64], &[ValueType::F64]));
 
-        let mut pb_a = ProgramBuilder::new();
+        let mut pb_a = ModuleBuilder::new();
         let reg_a = cat_a.register_all(&mut pb_a).expect("register");
 
-        let mut pb_b = ProgramBuilder::new();
+        let mut pb_b = ModuleBuilder::new();
         let reg_b = cat_b.register_all(&mut pb_b).expect("register");
 
         assert_eq!(

@@ -7,9 +7,9 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::ValueType,
+    module::ValueType,
     trace::TraceMask,
     value::{FuncId, Value},
     vm::{Limits, RunStatus, TurnOptions, TurnOutcome, Vm},
@@ -55,7 +55,7 @@ enum Mode {
 fn host_requests(c: &mut Criterion) {
     let mut group = c.benchmark_group("host_requests_100");
     for bytes in [16, 4096] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let entry = builder
             .declare_function(FunctionSig {
                 arg_types: vec![],
@@ -171,7 +171,7 @@ impl Host for Rich {
     }
 }
 fn host_aggregate_results(c: &mut Criterion) {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -255,7 +255,7 @@ fn turn_round_trip(c: &mut Criterion) {
         ("resume", 1, Answer::SaveThenComplete),
         ("synchronous", 1, Answer::Complete),
     ] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let entry = builder
             .declare_function(FunctionSig {
                 arg_types: vec![ValueType::I64],

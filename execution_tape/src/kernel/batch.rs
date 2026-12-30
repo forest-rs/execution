@@ -20,7 +20,7 @@ use super::{
     KernelTrap, Scalar, ScalarType, Slot, UnaryOp,
 };
 use crate::math;
-use crate::program::Pc;
+use crate::module::Pc;
 use crate::vm::{Trap, float_to_int_trap as float_to_int};
 use crate::{float, num32};
 

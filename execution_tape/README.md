@@ -26,9 +26,9 @@ extern crate alloc;
 
 use alloc::vec;
 
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncRef, Value};
 use execution_tape::vm::{Limits, Vm};
@@ -49,8 +49,8 @@ impl Host for NoHost {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("add_one");
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("add_one");
     let entry = builder.declare_function(FunctionSig {
         arg_types: vec![ValueType::I64],
         ret_types: vec![ValueType::I64],
@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Execution always enters code installed in the VM. [`Vm::install`](vm::Vm::install) gives a
-verified program a [`UnitId`](value::UnitId) in that VM, and a [`FuncRef`](value::FuncRef)
+verified module a [`UnitId`](value::UnitId) in that VM, and a [`FuncRef`](value::FuncRef)
 names one function of one unit. Install a program once and run it as often as needed: every
 install creates a new unit, and the VM retains every installed unit until it is dropped.
 [`Vm::units`](vm::Vm::units) reports what is installed.
@@ -85,18 +85,23 @@ between runs, so nothing else needs to be kept to reuse allocations. Results app
 return-signature order; a trap preserves the buffer's original contents. Aggregate results
 belong to the VM heap and stay valid until an explicit collection.
 
+A [`module::Module`] is the portable output of one compilation. A
+[`verifier::VerifiedModule`] pairs it with prepared code. Each installation
+gives that code a separate unit identity, link table and local tags. Globals
+belong to one computation within one unit, even when units share code.
+
 ## Sharing code and binding host operations
 
 Declare each operation once as a [`host_binding::HostImport`] constant. Pass it to
-[`asm::ProgramBuilder::host_import`] in the compiler and [`host_binding::HostFunctions::implement`]
+[`asm::ModuleBuilder::host_import`] in the compiler and [`host_binding::HostFunctions::implement`]
 in the runtime. The same declaration supplies the symbol and argument and result types.
 
 Keep the result of `Arc::new(builder.build_verified()?)` with the entry function ID.
-Borrow `program.program()` for disassembly and source maps. Bind once with
+Borrow `program.module()` for disassembly and source maps. Bind once with
 [`functions.bind(&program)`](host_binding::HostFunctions::bind), then create each VM with
 [`bindings.with_state(state)`](host_binding::HostBindings::with_state). Install
 `Arc::clone(&program)` once per VM. Bindings identify the original allocation, so a deep
-clone of the verified program would need its own binding.
+clone of the verified module would need its own binding.
 
 Run `cargo run -p execution_tape_examples --bin bound_host` to see two VMs reuse the
 same code and callbacks with independent counters.
@@ -105,7 +110,7 @@ For a host that loads operation descriptions at runtime, start with
 [`HostFunctions::catalog`](host_binding::HostFunctions::catalog) or an empty
 [`HostCatalog`](host_catalog::HostCatalog). Add each advertised overload as a
 [`HostSpec`](host_catalog::HostSpec) and call
-[`VerifiedProgram::check_host_catalog`](verifier::VerifiedProgram::check_host_catalog)
+[`VerifiedModule::check_host_catalog`](verifier::VerifiedModule::check_host_catalog)
 before starting the guest. On failure, inspect `imports` for missing symbols,
 expected and available signatures and reachable call sites. An unused declaration
 can still fail validation. The separate `calls` list reports policy rejections
@@ -181,13 +186,13 @@ impl Host for Parked {
 }
 
 /// A program installed once and run for many requests.
-struct Module {
+struct Runner {
     vm: Option<Vm<Parked>>,
     entry: FuncRef,
     out: Vec<Value>,
 }
 
-impl Module {
+impl Runner {
     fn run(&mut self, request: &mut Request, args: &[Value]) -> Result<(), TrapInfo> {
         // A panic mid-run leaves `vm` empty; rebuild the module after one.
         let parked = self.vm.take().expect("the module is not running");
@@ -208,7 +213,7 @@ impl Module {
 
 let mut vm = Vm::new(Parked, Limits::default());
 let unit = vm.install(program)?;
-let mut module = Module {
+let mut module = Runner {
     vm: Some(vm),
     entry: FuncRef::new(unit, entry),
     out: Vec::new(),
@@ -232,10 +237,10 @@ for one call only outlive it. Recordings treat handles as opaque and replay with
 arguments/results need richer structure, then use the ordinary function builder and VM:
 
 ```rust
-use execution_tape::asm::{FunctionAbi, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionAbi, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
-use execution_tape::program::ValueType;
-let mut builder = ProgramBuilder::new();
+use execution_tape::module::ValueType;
+let mut builder = ModuleBuilder::new();
 let integer = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
 let inner = builder.contract(Contract::Tuple(&[Some(integer)])).unwrap();
 let outer = builder.contract(Contract::Tuple(&[Some(inner)])).unwrap();
@@ -247,7 +252,7 @@ contracts. Joins retain common structure. Opaque boundary values are checked bef
 or result installation, using a separate bounded contract-work budget. Contract inspection
 borrows definitions without expanding shared graphs. `Contract::Function` and `Contract::Closure`
 describe exact exposed signatures. Their argument/result contract IDs also author indirect calls
-through `ProgramBuilder::call_sig(FunctionAbi { ... })`. `Kind(Func)` and `Kind(Closure)` remain
+through `ModuleBuilder::call_sig(FunctionAbi { ... })`. `Kind(Func)` and `Kind(Closure)` remain
 opaque; exact callable matching implements no variance or subtyping. Closure environment layouts
 stay hidden from their exposed signature and are checked against the concrete body before use.
 
@@ -297,25 +302,25 @@ See [`vm::Limits::max_payload_work`] for exact byte/string charging rules and
 
 ## Inspecting Verifier Facts
 
-`ProgramAnalysis::new(&program, &config)` verifies a borrowed source once. When a prepared
-program already exists, `ProgramAnalysis::from(&prepared)` reuses its proof. Request one
+`ModuleAnalysis::new(&program, &config)` verifies a borrowed source once. When a prepared
+program already exists, `ModuleAnalysis::from(&prepared)` reuses its proof. Request one
 function, then query source PCs without retaining register snapshots at every instruction:
 
 ```rust
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
-use execution_tape::program::ValueType;
-use execution_tape::verifier::{ProgramAnalysis, ValueFact, VerifyConfig};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
+use execution_tape::module::ValueType;
+use execution_tape::verifier::{ModuleAnalysis, ValueFact, VerifyConfig};
 let mut body = Asm::new();
 body.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::Agg]);
 body.const_i64(Reg(1), 42).tuple_new(Reg(2), &[Reg(1)]);
 let pc = body.pc();
 body.tuple_get(Reg(1), Reg(2), 0).ret(Reg::EFFECT, &[Reg(1)]);
-let mut builder = ProgramBuilder::new();
+let mut builder = ModuleBuilder::new();
 let entry = builder.push_function_checked(body, FunctionSig {
     arg_types: vec![], ret_types: vec![ValueType::I64],
 }).unwrap();
 let program = builder.build_checked().unwrap();
-let proof = ProgramAnalysis::new(&program, &VerifyConfig::default()).unwrap();
+let proof = ModuleAnalysis::new(&program, &VerifyConfig::default()).unwrap();
 let mut function = proof.function(entry).unwrap();
 let facts = function.instruction(pc).unwrap();
 let aggregate = facts.register(Reg(2)).unwrap();
@@ -336,15 +341,15 @@ Ordinary verification, preparation and execution retain none of these facts.
 - `asm`: ergonomic builders for functions, call signatures, constants, host signatures, and
   bytecode emission.
 - `contract`: shared compositional guest value contracts, authoring and borrowed kind views.
-- `program`: serialized program model, type tables, constants, host signatures, and names.
-- `verifier`: validation and lowering into an execution-ready `VerifiedProgram`.
-- `vm`: bounded interpreter for verified programs.
+- `module`: serialized module model, type tables, constants, host signatures, and names.
+- `verifier`: validation and lowering into an execution-ready `VerifiedModule`.
+- `vm`: bounded interpreter for verified modules.
 - `host`: host-call trait, borrowed argument views, aggregate readers, and access recording
   hooks.
 - `trace`: profiling events and opt-in borrowed entry, host outcome and return-candidate
   values for recording and diagnostics.
 - `recording`: owned bounded observations, instruction histories and checked replay.
-- `disasm`: human-readable disassembly for verified programs.
+- `disasm`: human-readable disassembly for verified modules.
 - `math`: the floating-point operations the VM computes, as plain functions native code can
   call to get the same bits, including the `f32` and `f64` transcendentals pinned to `libm`.
 
@@ -470,7 +475,7 @@ make foreign handles portable. Use `retain` for results needed outside the host 
 After a turn finishes with returned values, `Vm::snapshot` copies them and what they reach,
 keeping the VM's existing raw handles valid; `Vm::into_snapshot` consumes a VM instead and
 moves the graph its values reach without copying payloads. Clone the entry program
-(`Turn::program`) before finishing to retain the exact code domain for nominal/callable
+(`Turn::module`) before finishing to retain the exact code domain for nominal/callable
 snapshot IDs, even after the original lookup handle has been dropped.
 Recordings preserve adopted node identities and all successful construction debits, so
 replay restores rich results without repeating native work or replenishing guest budgets.
@@ -620,7 +625,7 @@ Recordings retain each yielded suspension and its answer, and replay answers it 
 
 ## Owned executable callables
 
-[`callable::Callable`] retains an exact prepared program and an optional independent closure
+[`callable::Callable`] retains an exact prepared module and an optional independent closure
 environment. Callable entry retains its code and arguments independently of the lookup
 handle. Retain a closure a turn returned with `Vm::retain_callable`. That returned callable
 survives its creator's frames and VM:
@@ -628,8 +633,8 @@ survives its creator's frames and VM:
 ```rust
 use std::sync::Arc;
 use execution_tape::{callable::Callable, host::Host, value::{FuncId, Value},
-    verifier::VerifiedProgram, vm::{RunStatus, TurnOptions, TurnOutcome, Vm}};
-fn make_callback<H: Host>(vm: &mut Vm<H>, program: Arc<VerifiedProgram>, factory: FuncId,
+    verifier::VerifiedModule, vm::{RunStatus, TurnOptions, TurnOutcome, Vm}};
+fn make_callback<H: Host>(vm: &mut Vm<H>, program: Arc<VerifiedModule>, factory: FuncId,
     args: Vec<Value>) -> Result<Callable, Box<dyn std::error::Error>> {
     let unit = vm.install(Arc::clone(&program))?;
     let factory = Callable::function(program, factory)?;
@@ -654,7 +659,7 @@ A callable pins code, without replacing running code or translating IDs across p
 `current()` returns an owned `CodeVersion` snapshot. A call started from that snapshot owns
 its code, so replacement does not borrow or patch an active frame. Unchanged identities are
 explicit no-ops; rejection retains both code owners and a structured signature difference.
-Signature comparison is iterative/memoized and preserves program-local nominal identities.
+Signature comparison is iterative/memoized and preserves module-local nominal identities.
 The embedding owns class/selector lookup, synchronization, cache invalidation and host objects.
 
 ## Units and live replacement
@@ -668,7 +673,7 @@ no running or suspended frame, and new calls reach new code only through the fun
 language hands out, for example from a host-owned method table, or through links.
 
 A link is a call target each unit owns and the embedding repoints. A program declares it with
-`ProgramBuilder::declare_link(name, target)`, and `call.link` calls whatever the calling
+`ModuleBuilder::declare_link(name, target)`, and `call.link` calls whatever the calling
 unit's link names at that moment: its own `target` until [`Vm::relink`](vm::Vm::relink)
 points it at a function of any unit with exactly the link's signature. A language that has
 selected a method statically calls it directly, at about the cost of `call`, and repoints the
@@ -679,7 +684,7 @@ over the links of older units, including ones whose frames are suspended.
 [`Units::links`](vm::Units::links) shows every unit's current targets.
 
 ```rust
-use execution_tape::{host::Host, program::LinkId, value::{FuncId, FuncRef, UnitId},
+use execution_tape::{host::Host, module::LinkId, value::{FuncId, FuncRef, UnitId},
     vm::{RelinkError, Vm}};
 fn take_over<H: Host>(vm: &mut Vm<H>, caller: UnitId, link: LinkId, newer: UnitId,
     method: FuncId) -> Result<(), RelinkError> {
@@ -692,9 +697,9 @@ A method lookup can also answer a host request with a function value:
 
 ```rust
 use std::sync::Arc;
-use execution_tape::{host::Host, value::{FuncId, FuncRef, Value}, verifier::VerifiedProgram,
+use execution_tape::{host::Host, value::{FuncId, FuncRef, Value}, verifier::VerifiedModule,
     vm::Turn};
-fn answer_with_edit<H: Host>(run: &mut Turn<'_, H>, edited: Arc<VerifiedProgram>,
+fn answer_with_edit<H: Host>(run: &mut Turn<'_, H>, edited: Arc<VerifiedModule>,
     method: FuncId) -> Result<(), Box<dyn std::error::Error>> {
     let mut request = run.pending_host_call().expect("a yielded method lookup");
     // Frames already running the old method keep it; this lookup answers with the new one.
@@ -705,7 +710,7 @@ fn answer_with_edit<H: Host>(run: &mut Turn<'_, H>, edited: Arc<VerifiedProgram>
 ```
 
 Exceptions carry a VM `TagRef`. Each install of a program defines fresh tags for the tags it
-declares, while tags it imports (`ProgramBuilder::import_tag`) bind at install to the tag the
+declares, while tags it imports (`ModuleBuilder::import_tag`) bind at install to the tag the
 embedding defined under that name with `Vm::define_tag`, provided the payloads agree. A
 `catch tag` clause therefore catches every unit's throw of a tag its program imports, and a
 tag the program cannot name reaches only `catch_all`.
@@ -724,7 +729,7 @@ return explicit unavailability when initialization is not established. Source ma
 the same exact frame locations used by recording and disassembly.
 
 To inspect a paused PC or a rejected import site, select its function from the
-verified program and call [`instruction_at(pc)`](verifier::VerifiedFunction::instruction_at).
+verified module and call [`instruction_at(pc)`](verifier::VerifiedFunction::instruction_at).
 A valid instruction can have no source span. For source breakpoints, test
 [`starts_span`](verifier::InstructionInfo::starts_span) at each visited boundary.
 A jump back to the first instruction of a span hits again even on a self-loop.

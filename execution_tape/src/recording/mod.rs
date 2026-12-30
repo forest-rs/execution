@@ -7,7 +7,7 @@
 //! This module remains `no_std + alloc` and adds no dependencies. Capture is requested at runtime;
 //! ordinary VM execution retains no recordings.
 //!
-//! Share a prepared program in `Arc`, construct [`Recorder::new`], and pass [`TraceSink::mask`]
+//! Share a prepared module in `Arc`, construct [`Recorder::new`], and pass [`TraceSink::mask`]
 //! and `Some(&mut recorder)` to ordinary VM execution. Execution may enter any installed unit:
 //! the recording snapshots the VM's units, tags and link targets at entry, records installs and
 //! relinks made while the turn waits at a host request or suspension, and keeps the VM's
@@ -59,12 +59,12 @@
 //!     recording::{RecordLimits, Recorder, Recording},
 //!     trace::TraceSink,
 //!     value::{FuncId, FuncRef, Value},
-//!     verifier::VerifiedProgram,
+//!     verifier::VerifiedModule,
 //!     vm::{Limits, Vm},
 //! };
 //!
 //! fn capture<H: Host>(
-//!     program: Arc<VerifiedProgram>, entry: FuncId, host: H, args: &[Value],
+//!     program: Arc<VerifiedModule>, entry: FuncId, host: H, args: &[Value],
 //! ) -> Result<Recording, Box<dyn std::error::Error>> {
 //!     let mut recorder = Recorder::new(Arc::clone(&program), RecordLimits::default());
 //!     let mut vm = Vm::new(host, Limits::default());
@@ -84,7 +84,7 @@
 //! float bits, decimal scales, and aggregate graphs. Nodes have recording-local IDs: shared
 //! references stay shared and distinct equal nodes stay distinct. `aggregate(id)` borrows one
 //! node's immediate contents. Equal string/byte payloads share owned contents. The recorder
-//! retains only observed graph nodes and shares the immutable prepared program.
+//! retains only observed graph nodes and shares the immutable prepared module.
 //!
 //! The recommended mask also captures guest activations through `CALL`, including exact caller
 //! instruction locations. Each host observation and final outcome borrows an innermost-to-root
@@ -145,7 +145,7 @@
 //! have no output-register event. Unwatched values and non-operands remain unknown. Before/after
 //! aggregate observations preserve their separate identities, even when a destination aliases an
 //! input. The VM builds optional source-to-bank maps only for requested functions, for that run;
-//! no observation maps are retained in ordinary prepared programs. Watched values use the existing
+//! no observation maps are retained in ordinary prepared modules. Watched values use the existing
 //! value/aggregate/payload budgets; exhausting one still makes boundary capture incomplete.
 //!
 //! Trace forwarding wrappers must forward [`TraceSink::run_mask`] as well as instruction/value
@@ -161,10 +161,10 @@ mod replay;
 mod values;
 
 use crate::host::HostError;
-use crate::program::{HostSigId, LinkId, RegionId, ValueType};
+use crate::module::{HostSigId, LinkId, RegionId, ValueType};
 use crate::trace::{TraceLocation, ValueEvent};
 use crate::value::{AggHandle, FuncRef, Obj, TagRef, UnitId};
-use crate::verifier::VerifiedProgram;
+use crate::verifier::VerifiedModule;
 use crate::vm::{Limits, LinkGuard, TrapInfo};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -188,7 +188,7 @@ use crate::trace::TraceSink;
 /// Limits on capture-owned items and copied byte/string payloads.
 ///
 /// Counts bound used items; vector capacity, indexes and allocator overhead are additional.
-/// The shared prepared program and opaque custom-error payloads are not copied or charged.
+/// The shared prepared module and opaque custom-error payloads are not copied or charged.
 #[derive(Clone, Debug)]
 pub struct RecordLimits {
     /// Maximum captured value occurrences, including roots and aggregate fields.
@@ -259,7 +259,7 @@ pub enum CaptureFault {
     MissingCompletion,
     /// One recorder observed the entry of more than one computation.
     MultipleRuns,
-    /// The VM ran a different prepared program from the recorder's source.
+    /// The VM ran a different prepared module from the recorder's source.
     ProgramMismatch,
     /// A configured capture budget was exhausted.
     Budget {
@@ -313,15 +313,15 @@ impl core::error::Error for CaptureFault {}
 pub struct RecordedUnit<'a> {
     /// The unit's identity, which replay reproduces.
     pub unit: UnitId,
-    /// The installed program.
-    pub program: &'a Arc<VerifiedProgram>,
-    /// The VM tag of each program tag, in [`crate::program::TagId`] order; imports are among them.
+    /// The installed module.
+    pub program: &'a Arc<VerifiedModule>,
+    /// The VM tag of each program tag, in [`crate::module::TagId`] order; imports are among them.
     pub tags: &'a [TagRef],
     /// The function each link of the program named when the unit was recorded, in
-    /// [`crate::program::LinkId`] order: at entry for a unit installed before the turn,
+    /// [`crate::module::LinkId`] order: at entry for a unit installed before the turn,
     /// and at installation otherwise.
     pub links: &'a [FuncRef],
-    /// The guard of each link at the same point, in [`crate::program::LinkId`] order; `None`
+    /// The guard of each link at the same point, in [`crate::module::LinkId`] order; `None`
     /// for an unguarded link.
     pub guards: &'a [Option<LinkGuard>],
     /// The observation sequence before which the unit was installed while the turn was
@@ -386,7 +386,7 @@ pub enum ObjectAnswer {
     /// an object of another host type, trapped with [`crate::vm::Trap::NoObjectConversion`].
     Converted {
         /// The destination's host type.
-        to: crate::program::HostTypeId,
+        to: crate::module::HostTypeId,
         /// The host's answer.
         converted: Option<Obj>,
     },
@@ -508,7 +508,7 @@ pub enum StoreRecord<'a> {
 #[derive(Debug)]
 struct UnitRecord {
     unit: UnitId,
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     tags: Box<[TagRef]>,
     links: Box<[FuncRef]>,
     guards: Box<[Option<LinkGuard>]>,
@@ -589,7 +589,7 @@ pub struct HostCall<'a> {
     pub sequence: usize,
     /// Calling guest instruction.
     pub location: TraceLocation,
-    /// Program-local import identity.
+    /// Module-local import identity.
     pub import: HostSigId,
     /// Captured arguments.
     pub args: &'a [RecordedValue],
@@ -754,7 +754,7 @@ pub struct Recording {
     history: Option<Box<instructions::History>>,
     /// Where the recorded computation was saved and resumed, in order.
     resumptions: Vec<Resumption>,
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     units: Vec<UnitRecord>,
     store: Vec<Store>,
     arena: values::Arena,
@@ -849,7 +849,7 @@ impl Recording {
     ///
     /// Function and import IDs mean something in the program of the unit that names them; see
     /// [`Self::unit`].
-    pub fn program(&self) -> &VerifiedProgram {
+    pub fn module(&self) -> &VerifiedModule {
         &self.program
     }
 
@@ -878,8 +878,8 @@ impl Recording {
                 self.units.iter().find_map(|unit| {
                     let local = unit.tags.iter().position(|&bound| bound == tag)?;
                     unit.program
-                        .program()
-                        .tag_name(crate::program::TagId(u32::try_from(local).ok()?))
+                        .module()
+                        .tag_name(crate::module::TagId(u32::try_from(local).ok()?))
                 })
             })
     }

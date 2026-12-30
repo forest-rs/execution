@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::analysis::bitset::BitSet;
-use crate::program::Reg;
+use crate::module::Reg;
 use crate::value::Obj;
 use alloc::{collections::BTreeMap, sync::Arc};
 use core::hash::{Hash, Hasher};
@@ -400,10 +400,10 @@ impl<'a> FrameFacts<'a> {
     /// The initialization is `None` for an unstarted frame and for a PC that is not an
     /// instruction boundary.
     fn facts(&mut self, location: TraceLocation, started: bool) -> (&[VReg], Option<&BitSet>) {
-        let program: &'a VerifiedProgram = &self.units.unit(location.unit).program;
+        let program: &'a VerifiedModule = &self.units.unit(location.unit).program;
         let TraceLocation { unit, func, pc } = location;
         let registers = self.functions.entry((unit.0, func.0)).or_insert_with(|| {
-            observations::register_map(program.program(), func).expect("verified ledger")
+            observations::register_map(program.module(), func).expect("verified ledger")
         });
         if !started {
             return (registers, None);
@@ -412,7 +412,7 @@ impl<'a> FrameFacts<'a> {
             .locations
             .entry((unit.0, func.0, pc.0))
             .or_insert_with(|| {
-                let source = program.program();
+                let source = program.module();
                 let definition = &source.functions[func.0 as usize];
                 program.init_table(func).expect("verified function").before(
                     definition.bytecode(source).expect("verified bytecode"),
@@ -624,7 +624,7 @@ impl<'a> ComputationInspection<'a> {
             location,
             caller: activation.caller,
             waiting_for_return: waiting,
-            register_count: self.units.unit(frame.unit).program.program().functions
+            register_count: self.units.unit(frame.unit).program.module().functions
                 [frame.func.0 as usize]
                 .reg_count,
         }
@@ -657,7 +657,7 @@ impl<'a> ComputationInspection<'a> {
     ///
     /// Use the unit of the relevant [`PausedFrame`]. Each installed unit has a
     /// separate address space in each computation, shared by that computation's
-    /// frames across saves and resumptions. The extent is [`VerifiedProgram::global_count`].
+    /// frames across saves and resumptions. The extent is [`VerifiedModule::global_count`].
     #[must_use]
     pub fn global(&self, unit: UnitId, index: u32) -> GlobalValue<'a> {
         if !self.active {
@@ -742,8 +742,8 @@ impl<'a> ComputationInspection<'a> {
     }
 
     /// Declared register kinds of `location`'s function.
-    fn register_types(&self, location: TraceLocation) -> crate::program::RegisterTypes<'a> {
-        let program = self.units.unit(location.unit).program.program();
+    fn register_types(&self, location: TraceLocation) -> crate::module::RegisterTypes<'a> {
+        let program = self.units.unit(location.unit).program.module();
         program.functions[location.func.0 as usize].verified_register_types(program)
     }
 

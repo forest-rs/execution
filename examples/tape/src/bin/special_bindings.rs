@@ -5,12 +5,12 @@
 //! The caller chooses the slot, result count and whether to return or throw.
 
 use execution_tape::{
-    asm::{Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{Catch, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::{HostTypeId, ValueType},
+    module::{HostTypeId, ValueType},
     trace::TraceMask,
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, Vm},
 };
 
@@ -59,9 +59,9 @@ impl Host for Bindings {
     }
 }
 
-fn program() -> Result<(VerifiedProgram, FuncId)> {
+fn program() -> Result<(VerifiedModule, FuncId)> {
     use ValueType::{Agg, Bool, Exn, I64, U32};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let done = b.declare_tag("done", &[Agg.into()])?;
     let sig = FunctionSig {
         arg_types: vec![ValueType::Obj(SPECIALS.host_type), U32, U32, Bool],

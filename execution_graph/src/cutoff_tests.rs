@@ -485,9 +485,9 @@ mod tape {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-    use execution_tape::program::ValueType;
+    use execution_tape::module::ValueType;
     use execution_tape::value::Value;
     use execution_tape::vm::Limits;
 
@@ -555,7 +555,7 @@ mod tape {
 
     /// `fn constant(x: i64) -> i64 { 7 }`: re-runs on any input, output never changes.
     fn constant_program() -> TapeNode {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::I64]);
         a.const_i64(Reg(2), 7);

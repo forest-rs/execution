@@ -9,15 +9,15 @@
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{BuildError, FunctionSig, ProgramBuilder, Reg, TagBuildError},
+    asm::{BuildError, FunctionSig, ModuleBuilder, Reg, TagBuildError},
     contract::{Contract, ContractId, ContractPosition},
     disasm::disassemble,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{Pc, Program, SpanId, TagId, ValueType},
+    module::{Module, Pc, SpanId, TagId, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent},
     value::{FuncId, Value},
-    verifier::{MetadataTable, VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{MetadataTable, VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, RunStatus, Trap, TrapInfo, TurnOptions, Vm},
 };
 use std::sync::Arc;
@@ -44,7 +44,7 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     failed: TagId,
     entry: FuncId,
     raise: FuncId,
@@ -54,7 +54,7 @@ struct Fixture {
 
 /// `entry(code)` calls `raise(code, "boom")`, which throws `failed(code, "boom", (code,))`.
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let pair = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let failed = b
@@ -195,7 +195,7 @@ fn resumable_invocations_report_the_same_uncaught_trap() {
 fn an_exception_escaping_a_guest_callback_ends_the_whole_invocation() {
     // `outer` waits in a yielded host request; the embedding reenters `raise`, which throws.
     // Without a protected region the exception abandons the pending request and its callers.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let wait = b.host_sig_for(
         "wait",
@@ -251,7 +251,7 @@ impl TraceSink for Observe {
     fn mask(&self) -> TraceMask {
         TraceMask::RUN | TraceMask::CALL | TraceMask::VALUES | TraceMask::INSTR
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         if let ValueEvent::Thrown {
             location,
             tag,
@@ -275,7 +275,7 @@ impl TraceSink for Observe {
     }
     fn instr_end(
         &mut self,
-        _: &Program,
+        _: &Module,
         location: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -290,7 +290,7 @@ impl TraceSink for Observe {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         _: usize,
         location: TraceLocation,
@@ -310,7 +310,7 @@ impl TraceSink for Observe {
             frame.func.0, func.0
         ));
     }
-    fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
         assert!(
             matches!(outcome, TraceOutcome::Trap(error) if matches!(error.trap, Trap::Uncaught(_))),
             "the run ends with the uncaught exception"
@@ -380,8 +380,8 @@ fn recorded_uncaught_exceptions_replay_with_their_payload() {
     assert_uncaught(&f, &replayed, 4);
 }
 
-fn shaped_program(statically_wrong: bool) -> Result<(VerifiedProgram, TagId, Pc), BuildError> {
-    let mut b = ProgramBuilder::new();
+fn shaped_program(statically_wrong: bool) -> Result<(VerifiedModule, TagId, Pc), BuildError> {
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let pair: ContractId = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let shaped = b.declare_tag("shaped", &[pair.into()])?;
@@ -448,8 +448,8 @@ fn payload_contracts_are_checked_statically_and_where_the_exception_is_raised() 
 #[test]
 fn tags_round_trip_and_disassemble_with_their_names() {
     let f = fixture();
-    let program = f.program.program();
-    assert_eq!(&Program::decode(&program.encode()).unwrap(), program);
+    let program = f.program.module();
+    assert_eq!(&Module::decode(&program.encode()).unwrap(), program);
     assert_eq!(program.tag_name(f.failed), Some("failed"));
     let text = disassemble(program).to_string();
     assert!(
@@ -466,7 +466,7 @@ fn tags_round_trip_and_disassemble_with_their_names() {
 
 #[test]
 fn builder_rejects_invalid_tags_and_throws_without_mutation() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     assert_eq!(
         b.declare_tag("failed", &[ValueType::Bool.into()]),
@@ -517,11 +517,11 @@ fn builder_rejects_invalid_tags_and_throws_without_mutation() {
 
 #[test]
 fn verifier_names_the_tag_in_throw_diagnostics() {
-    let base = fixture().program.program().clone();
+    let base = fixture().program.module().clone();
     let cfg = VerifyConfig::default();
 
     // Raw bytecode bypasses builder checks: an unknown tag, a short payload, a wrong kind.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let function = b.declare_function(sig(&[ValueType::Bool], &[])).unwrap();
     let flag = b.argument(function, 0).unwrap();
@@ -531,7 +531,7 @@ fn verifier_names_the_tag_in_throw_diagnostics() {
         body.throw(Reg::EFFECT, tag, &payload);
         let mut builder = b.clone();
         builder.define_function(function, body).unwrap();
-        cases.push(verify_program(&builder.build(), &cfg).unwrap_err());
+        cases.push(verify_module(&builder.build(), &cfg).unwrap_err());
     }
     assert_eq!(
         cases[0],
@@ -574,7 +574,7 @@ fn verifier_names_the_tag_in_throw_diagnostics() {
     let mut copy = duplicate.tags[0].clone();
     duplicate.tags.push(copy.clone());
     assert_eq!(
-        verify_program(&duplicate, &cfg),
+        verify_module(&duplicate, &cfg),
         Err(VerifyError::DuplicateTagName {
             tag: TagId(1),
             first: TagId(0),
@@ -585,7 +585,7 @@ fn verifier_names_the_tag_in_throw_diagnostics() {
     let mut malformed = base;
     malformed.tags.push(copy);
     assert!(matches!(
-        verify_program(&malformed, &cfg),
+        verify_module(&malformed, &cfg),
         Err(VerifyError::InvalidMetadata {
             table: MetadataTable::Tags,
             entry: 1,

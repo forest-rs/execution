@@ -7,11 +7,11 @@ use execution_graph::{
     ExecutionGraph, GraphError, HostOpId, NodeId, ResourceKey, TapeError, TapeExecutor,
     TapeInvocation, TapeNode, TapeObserver, TapeValue,
 };
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{
     Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash, ValueRef,
 };
-use execution_tape::program::{Pc, SpanId, ValueType};
+use execution_tape::module::{Pc, SpanId, ValueType};
 use execution_tape::recording::{
     InstructionCapture, InstructionStatus, RecordLimits, Recorder, Recording, RegisterWatch,
     ReplayOutcome,
@@ -21,7 +21,7 @@ use execution_tape::trace::{TraceMask, TraceSink};
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::Limits;
 use std::sync::Arc;
 
@@ -102,8 +102,8 @@ impl TapeObserver for Observe {
     }
 }
 
-fn fixture() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut builder = ProgramBuilder::new();
+fn fixture() -> (Arc<VerifiedModule>, FuncId) {
+    let mut builder = ModuleBuilder::new();
     let host = builder.host_sig_for(
         "offset",
         HostSig {
@@ -270,22 +270,22 @@ impl TraceSink for RunOnly {
             TraceMask::RUN
         }
     }
-    fn run_mask(&mut self, _: &execution_tape::program::Program, mask: TraceMask) {
+    fn run_mask(&mut self, _: &execution_tape::module::Module, mask: TraceMask) {
         self.masks.push(mask);
     }
-    fn run_start(&mut self, _: &execution_tape::program::Program, _: FuncRef, _: usize) {
+    fn run_start(&mut self, _: &execution_tape::module::Module, _: FuncRef, _: usize) {
         self.starts += 1;
     }
     fn run_end(
         &mut self,
-        _: &execution_tape::program::Program,
+        _: &execution_tape::module::Module,
         _: execution_tape::trace::TraceOutcome<'_>,
     ) {
         self.ends += 1;
     }
     fn scope_enter(
         &mut self,
-        _: &execution_tape::program::Program,
+        _: &execution_tape::module::Module,
         _: execution_tape::trace::ScopeKind,
         _: usize,
         _location: execution_tape::trace::TraceLocation,

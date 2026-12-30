@@ -9,7 +9,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::program::HostTypeId;
+use crate::module::HostTypeId;
 
 /// An opaque handle to a host-owned object.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -38,7 +38,7 @@ impl core::fmt::Display for FuncId {
     }
 }
 
-/// One verified program installed in a VM store.
+/// One verified module installed in a VM store.
 ///
 /// [`crate::vm::Vm::install`] assigns these in installation order. An ID belongs to the VM that
 /// issued it: it does not retain that VM, and another VM may assign the same number to unrelated
@@ -70,7 +70,7 @@ pub struct FuncRef {
 
 /// An exception tag of one VM: the identity that `throw` raises and catch clauses compare.
 ///
-/// A program's [`crate::program::TagId`]s name tags locally; installing the program binds each
+/// A program's [`crate::module::TagId`]s name tags locally; installing the program binds each
 /// to a `TagRef`. A tag the program defines is new for every install, while an imported tag
 /// binds to a tag defined in the VM ([`crate::vm::Vm::define_tag`]), so every unit importing it
 /// throws and catches the same exception. Like a [`UnitId`], it belongs to the VM that issued it.
@@ -271,7 +271,7 @@ pub enum Value {
 /// A struct or array shape interned in one aggregate heap.
 ///
 /// Like an [`AggHandle`], it belongs to its heap: [`crate::aggregates::AggHeap::shape`] resolves
-/// it to the structural [`crate::aggregates::AggShape`]. A VM interns each installed program's
+/// it to the structural [`crate::aggregates::AggShape`]. A VM interns each installed module's
 /// struct and array types in its heap, so equal shapes from different units compare equal.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShapeId(pub u32);

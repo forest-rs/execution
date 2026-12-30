@@ -8,12 +8,12 @@
 //! Heaps and paused turns are built outside the timed region; only `collect` is timed.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{Catch, FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Catch, FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, RootedValues, RunStatus, Turn, TurnOptions, Vm};
 use std::{
     hint::black_box,
@@ -111,8 +111,8 @@ fn idle(c: &mut Criterion) {
 
 /// `descend(n, acc)` holds `acc`, a fresh `(n, acc)` and an overwritten garbage tuple in each
 /// frame, recursing until `n` is zero, where it waits at `pause`.
-fn recursion() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn recursion() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let pause = b.host_sig_for(
         "pause",
         HostSig {
@@ -159,8 +159,8 @@ fn recursion() -> (Arc<VerifiedProgram>, FuncId) {
 
 /// Like [`recursion`], but every frame also holds an owned string, an exception reference with a
 /// tuple payload, and an unstarted continuation over a closure whose environment is a tuple.
-fn rich_recursion() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn rich_recursion() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let pause = b.host_sig_for(
         "pause",
         HostSig {
@@ -260,7 +260,7 @@ fn rich_recursion() -> (Arc<VerifiedProgram>, FuncId) {
 /// Starts `entry` with `args` and returns once it waits at its host request.
 fn waiting<'vm>(
     vm: &'vm mut Vm<NoHost>,
-    program: &Arc<VerifiedProgram>,
+    program: &Arc<VerifiedModule>,
     entry: FuncId,
     args: &'vm [Value],
 ) -> Turn<'vm, NoHost> {

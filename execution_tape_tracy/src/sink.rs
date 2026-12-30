@@ -4,7 +4,7 @@
 use crate::resolver::{
     DefaultLabelResolver, LabelResolver, default_call_frame_label, default_host_call_label,
 };
-use execution_tape::program::{Program, SpanId};
+use execution_tape::module::{Module, SpanId};
 use execution_tape::source::{BoundSources, SourceError, SourceMap, SourceRange};
 use execution_tape::trace::{CodeLocation, ScopeKind, TraceLocation, TraceMask, TraceSink};
 use std::string::String;
@@ -28,7 +28,7 @@ pub struct ProfilingTraceSink<'a, R = DefaultLabelResolver> {
 }
 
 struct ProgramSources<'a> {
-    program: &'a Program,
+    program: &'a Module,
     bound: BoundSources<'a>,
 }
 
@@ -58,11 +58,7 @@ impl<'a, R: LabelResolver> ProfilingTraceSink<'a, R> {
     /// No source file is opened and no snapshot text is sent. Labels need not be filesystem paths.
     /// Reusing the sink with a different program instance falls back to bytecode locations;
     /// attach sources again for that instance. Binding is never repeated in tracing callbacks.
-    pub fn sources(
-        mut self,
-        program: &'a Program,
-        map: &'a SourceMap,
-    ) -> Result<Self, SourceError> {
+    pub fn sources(mut self, program: &'a Module, map: &'a SourceMap) -> Result<Self, SourceError> {
         self.sources = Some(ProgramSources {
             program,
             bound: map.bind(program)?,
@@ -76,7 +72,7 @@ impl<'a, R: LabelResolver> ProfilingTraceSink<'a, R> {
     /// The lookup borrows snapshot text and allocates no preview strings.
     pub fn source_location(
         &self,
-        program: &Program,
+        program: &Module,
         location: impl Into<CodeLocation>,
     ) -> Option<SourceRange<'a>> {
         let location = location.into();
@@ -89,7 +85,7 @@ impl<'a, R: LabelResolver> ProfilingTraceSink<'a, R> {
 
     fn on_scope_enter(
         &mut self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: CodeLocation,
@@ -123,7 +119,7 @@ impl<'a, R: LabelResolver> ProfilingTraceSink<'a, R> {
         self.drop_active_scopes();
     }
 
-    fn resolve_label(&mut self, program: &Program, kind: ScopeKind) -> String {
+    fn resolve_label(&mut self, program: &Module, kind: ScopeKind) -> String {
         match kind {
             ScopeKind::CallFrame { func, .. } => self
                 .resolver
@@ -138,7 +134,7 @@ impl<'a, R: LabelResolver> ProfilingTraceSink<'a, R> {
 
     fn start_scope(
         &self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         label: &str,
         location: CodeLocation,
@@ -176,7 +172,7 @@ impl<R: LabelResolver> TraceSink for ProfilingTraceSink<'_, R> {
         TraceMask::CALL | TraceMask::HOST
     }
 
-    fn attach(&mut self, _program: &Program, attachment: execution_tape::trace::Attachment<'_>) {
+    fn attach(&mut self, _program: &Module, attachment: execution_tape::trace::Attachment<'_>) {
         self.drop_active_scopes();
         for scope in attachment.scopes {
             self.on_scope_enter(
@@ -188,14 +184,14 @@ impl<R: LabelResolver> TraceSink for ProfilingTraceSink<'_, R> {
         }
     }
 
-    fn release(&mut self, _program: &Program) {
+    fn release(&mut self, _program: &Module) {
         // The computation keeps running elsewhere; its spans end here for this observer.
         self.drop_active_scopes();
     }
 
     fn scope_enter(
         &mut self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -206,7 +202,7 @@ impl<R: LabelResolver> TraceSink for ProfilingTraceSink<'_, R> {
 
     fn scope_exit(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         kind: ScopeKind,
         depth: usize,
         _location: TraceLocation,
@@ -247,14 +243,14 @@ impl<R> Drop for ProfilingTraceSink<'_, R> {
 #[cfg(test)]
 mod tests {
     use super::ProfilingTraceSink;
-    use execution_tape::program::Pc;
+    use execution_tape::module::Pc;
     use execution_tape::trace::ScopeKind;
     use execution_tape::value::{FuncId, FuncRef, UnitId};
 
     #[test]
     fn start_scope_without_tracy_client_does_not_panic() {
         let sink = ProfilingTraceSink::new();
-        let program = execution_tape::asm::ProgramBuilder::new().build();
+        let program = execution_tape::asm::ModuleBuilder::new().build();
         let _guard = sink.start_scope(
             &program,
             ScopeKind::CallFrame {

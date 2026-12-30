@@ -184,11 +184,11 @@ fn run_method(
     );
     let mut ledger = context.ledger.clone();
     let mut recorder = Recorder::new(
-        Arc::clone(publication.callable().program()),
+        Arc::clone(publication.callable().module()),
         RecordLimits::default(),
     );
     let unit = vm
-        .install(Arc::clone(publication.callable().program()))
+        .install(Arc::clone(publication.callable().module()))
         .unwrap();
     let result = match vm.start(
         publication.callable().at(unit),
@@ -447,10 +447,7 @@ impl Report {
             ("old", &self.old),
             ("new", &self.new),
         ] {
-            write(
-                &format!("{name}.tape"),
-                &compiled.program.program().encode(),
-            )?;
+            write(&format!("{name}.tape"), &compiled.program.module().encode())?;
             write(&format!("{name}.sources"), &compiled.sources.encode())?;
         }
         write("story.json", self.json(replays).as_bytes())?;

@@ -7,7 +7,7 @@
 use std::{hint::black_box, time::Duration};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use execution_tape::verifier::{VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{VerifyConfig, verify_module_owned};
 
 #[path = "../src/authoring.rs"]
 mod authoring;
@@ -24,13 +24,13 @@ fn authoring(c: &mut Criterion) {
     ] {
         for size in sizes {
             // Establish validity before measuring; construction includes destruction.
-            verify_program_owned(build(size), &VerifyConfig::default()).unwrap();
+            verify_module_owned(build(size), &VerifyConfig::default()).unwrap();
             group.bench_function(BenchmarkId::new(name, size), |b| {
                 b.iter(|| black_box(build(black_box(size))));
             });
             group.bench_function(BenchmarkId::new(format!("{name}_verified"), size), |b| {
                 b.iter(|| {
-                    verify_program_owned(build(black_box(size)), &VerifyConfig::default()).unwrap()
+                    verify_module_owned(build(black_box(size)), &VerifyConfig::default()).unwrap()
                 });
             });
         }

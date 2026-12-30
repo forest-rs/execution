@@ -19,7 +19,7 @@ pub(super) struct FunctionRegisters {
     registers: Vec<VReg>,
 }
 impl FunctionRegisters {
-    fn new(program: &Program, func: FuncId) -> Option<Self> {
+    fn new(program: &Module, func: FuncId) -> Option<Self> {
         let function = program.functions.get(func.0 as usize)?;
         let instructions = decode_instructions(function.bytecode(program).ok()?).ok()?;
         let registers = register_map(program, func)?;
@@ -33,7 +33,7 @@ impl FunctionRegisters {
 pub(super) fn emit(
     register_state: &mut RegisterState,
     trace: &mut TraceCtx<'_>,
-    program: &Program,
+    program: &Module,
     ctx: &Registers,
     location: TraceLocation,
     base: RegBase,
@@ -122,7 +122,7 @@ pub(super) fn emit(
 }
 
 /// Source-to-bank mapping requested by optional tracing or paused inspection.
-pub(super) fn register_map(program: &Program, func: FuncId) -> Option<Vec<VReg>> {
+pub(super) fn register_map(program: &Module, func: FuncId) -> Option<Vec<VReg>> {
     let function = program.functions.get(func.0 as usize)?;
     let mut counts = [0_u32; RegClass::COUNT];
     let mut registers = Vec::with_capacity(function.reg_count as usize);

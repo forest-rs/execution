@@ -8,12 +8,12 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::ValueType,
+    module::ValueType,
     trace::TraceMask,
     value::{FuncId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, Vm},
 };
 
@@ -36,8 +36,8 @@ impl Host for UnitHost {
     }
 }
 
-fn program(units: usize) -> (VerifiedProgram, FuncId) {
-    let mut builder = ProgramBuilder::new();
+fn program(units: usize) -> (VerifiedModule, FuncId) {
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Unit, ValueType::Unit, ValueType::Bool],

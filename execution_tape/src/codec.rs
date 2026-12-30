@@ -19,8 +19,8 @@ use crate::bytecode::{BytecodeError, read_opcode};
 use crate::format::{
     DecodeError as FormatDecodeError, Reader, write_sleb128_i64, write_uleb128_u64,
 };
+use crate::module::{ConstId, ElemTypeId, HostSigId, Pc, Reg, TypeId};
 use crate::opcode::{CodeBytes, Opcode, OperandEncoding, OperandKind};
-use crate::program::{ConstId, ElemTypeId, HostSigId, Pc, Reg, TypeId};
 use crate::value::{Decimal, FuncId};
 
 /// An operand value for encoding an instruction.

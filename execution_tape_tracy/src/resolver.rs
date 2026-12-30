@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use execution_tape::program::{HostSigId, Program};
+use execution_tape::module::{HostSigId, Module};
 use execution_tape::value::FuncId;
 use std::string::String;
 
@@ -10,12 +10,12 @@ use std::string::String;
 /// Return `None` to fall back to the default id-based labels.
 pub trait LabelResolver {
     /// Resolve a label for a call-frame scope.
-    fn call_frame_label(&mut self, _func: FuncId, _program: &Program) -> Option<String> {
+    fn call_frame_label(&mut self, _func: FuncId, _program: &Module) -> Option<String> {
         None
     }
 
     /// Resolve a label for a host-call scope.
-    fn host_call_label(&mut self, _host_sig: HostSigId, _program: &Program) -> Option<String> {
+    fn host_call_label(&mut self, _host_sig: HostSigId, _program: &Module) -> Option<String> {
         None
     }
 }
@@ -26,7 +26,7 @@ pub struct DefaultLabelResolver;
 
 impl LabelResolver for DefaultLabelResolver {}
 
-/// Resolver that uses `Program`-provided names when available.
+/// Resolver that uses `Module`-provided names when available.
 ///
 /// Names are resolved from the supplied program on every call. Function and host-import IDs
 /// are local to a program, so a resolver can be reused across programs without stale labels.
@@ -34,12 +34,12 @@ impl LabelResolver for DefaultLabelResolver {}
 pub struct ProgramSymbolResolver {}
 
 impl LabelResolver for ProgramSymbolResolver {
-    fn call_frame_label(&mut self, func: FuncId, program: &Program) -> Option<String> {
+    fn call_frame_label(&mut self, func: FuncId, program: &Module) -> Option<String> {
         let name = program.function_name(func)?;
         Some(format!("func:{name}"))
     }
 
-    fn host_call_label(&mut self, host_sig: HostSigId, program: &Program) -> Option<String> {
+    fn host_call_label(&mut self, host_sig: HostSigId, program: &Module) -> Option<String> {
         let entry = program.host_sig(host_sig)?;
         let symbol_str = program.symbol_str(entry.symbol).ok()?;
         Some(format!("host:{symbol_str}@{:016x}", entry.sig_hash.0))
@@ -50,7 +50,7 @@ pub(crate) fn default_call_frame_label(func: FuncId) -> String {
     format!("func:{}", func.0)
 }
 
-pub(crate) fn default_host_call_label(host_sig: HostSigId, program: &Program) -> String {
+pub(crate) fn default_host_call_label(host_sig: HostSigId, program: &Module) -> String {
     if let Some(entry) = program.host_sig(host_sig) {
         return format!(
             "host:sig={} sym={} hash={:016x}",
@@ -63,12 +63,12 @@ pub(crate) fn default_host_call_label(host_sig: HostSigId, program: &Program) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use execution_tape::host::HostSig;
-    use execution_tape::program::ValueType;
+    use execution_tape::module::ValueType;
 
-    fn named_program(name: Option<&str>, host: &str, result: ValueType) -> Program {
-        let mut builder = ProgramBuilder::new();
+    fn named_program(name: Option<&str>, host: &str, result: ValueType) -> Module {
+        let mut builder = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![ValueType::Unit]);
         body.ret(Reg::EFFECT, &[]);
@@ -123,7 +123,7 @@ mod tests {
     fn previous_labels_do_not_supply_missing_symbols() {
         let named = named_program(Some("named"), "host", ValueType::I64);
         let unnamed = named_program(None, "host", ValueType::I64);
-        let empty = ProgramBuilder::new().build();
+        let empty = ModuleBuilder::new().build();
         let mut resolver = ProgramSymbolResolver::default();
         assert!(resolver.call_frame_label(FuncId(0), &named).is_some());
         assert_eq!(resolver.call_frame_label(FuncId(0), &unnamed), None);

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::*;
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{Pc, ValueType};
+use execution_tape::module::{Pc, ValueType};
 use execution_tape::recording::{RecordLimits, RecordedValue, Recorder};
 use execution_tape::trace::CodeLocation;
 use execution_tape::trace::TraceSink;
@@ -55,7 +55,7 @@ fn recording_with_options(
     calls: bool,
     instructions: bool,
 ) -> (Recording, Arc<AtomicUsize>) {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let import = builder.host_sig_for(
         "echo",
         HostSig {
@@ -117,7 +117,7 @@ fn recording_with_options(
     let mut recorder = Recorder::new(Arc::clone(&program), limits);
     if instructions {
         let source =
-            execution_tape::disasm::disassemble_function(program.program(), FuncId(0)).unwrap();
+            execution_tape::disasm::disassemble_function(program.module(), FuncId(0)).unwrap();
         let watches = source
             .instrs()
             .map(|i| execution_tape::recording::RegisterWatch {
@@ -308,7 +308,7 @@ fn previews_and_immediate_node_rendering_stay_bounded() {
 
 #[test]
 fn wide_nodes_render_only_the_selected_viewport() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(vec![ValueType::Unit, ValueType::Agg]);
     body.ret(Reg::EFFECT, &[Reg(1)]);
@@ -419,7 +419,7 @@ fn compact_failures_keep_boundary_location_and_reason_visible() {
 
 #[test]
 fn source_register_previews_report_omissions() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let mut body = Asm::new();
     let mut kinds = vec![ValueType::Unit];
     kinds.extend([ValueType::I64; 12]);
@@ -482,7 +482,7 @@ fn scalar_previews_keep_exact_bits_lengths_and_argument_arity() {
 
 #[test]
 fn successful_void_return_is_not_presented_as_missing_capture() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(vec![ValueType::Unit]);
     body.ret(Reg::EFFECT, &[]);
@@ -544,7 +544,7 @@ fn keyboard_focus_has_a_double_border_and_explicit_target_at_compact_width() {
 
 #[test]
 fn selecting_a_caller_frame_moves_source_to_its_recorded_call_site() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let import = b.host_sig_for(
         "echo",
         HostSig {
@@ -741,12 +741,11 @@ fn recorded_instructions_follow_exact_source_snapshots_and_reject_stale_bundles(
 
     let (record, _) = recording_with_options(RecordLimits::default(), None, true, true);
     let source =
-        execution_tape::disasm::disassemble_function(record.program().program(), FuncId(0))
-            .unwrap();
+        execution_tape::disasm::disassemble_function(record.module().module(), FuncId(0)).unwrap();
     let first = source.instrs().next().unwrap().pc();
     let last = source.instrs().last().unwrap().pc();
     let map = SourceMap::new(
-        record.program().program(),
+        record.module().module(),
         vec![SourceDocument {
             name: "steps.expr".into(),
             text: "first\nlast\n".into(),
@@ -784,7 +783,7 @@ fn recorded_instructions_follow_exact_source_snapshots_and_reject_stale_bundles(
     assert!(shown.contains("VERIFIER · static"), "{shown}");
     let mut view = View::with_options(
         &record,
-        Some(map.bind(record.program().program()).unwrap()),
+        Some(map.bind(record.module().module()).unwrap()),
         true,
     );
     press(&mut view, KeyCode::End);
@@ -796,7 +795,7 @@ fn recorded_instructions_follow_exact_source_snapshots_and_reject_stale_bundles(
     press(&mut view, KeyCode::Home);
     press(&mut view, KeyCode::Down);
     assert!(view.source_lines[0].contains("no frontend mapping"));
-    let mut other = record.program().program().clone();
+    let mut other = record.module().module().clone();
     other.bytecode_data[0] ^= 1;
     let stale = SourceMap::new(&other, vec![], vec![], SourceLimits::default()).unwrap();
     assert!(matches!(
@@ -807,7 +806,7 @@ fn recorded_instructions_follow_exact_source_snapshots_and_reject_stale_bundles(
 
 #[test]
 fn branch_explanation_survives_selecting_its_suspended_caller() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let root = b
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -839,7 +838,7 @@ fn branch_explanation_survives_selecting_its_suspended_caller() {
         .ret(Reg::EFFECT, &[Reg(2)]);
     b.define_function(root, body).unwrap();
     let program = Arc::new(b.build_verified().unwrap());
-    let source = execution_tape::disasm::disassemble_function(program.program(), callee).unwrap();
+    let source = execution_tape::disasm::disassemble_function(program.module(), callee).unwrap();
     let mut recorder = Recorder::new(Arc::clone(&program), RecordLimits::default())
         .with_instructions(execution_tape::recording::InstructionCapture {
             max_steps: 100,
@@ -887,7 +886,7 @@ fn callback_recording() -> Recording {
     use execution_tape::recording::InstructionCapture;
     use execution_tape::vm::{RunStatus, TurnOptions};
     use std::{cell::RefCell, rc::Rc};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let sig = FunctionSig {
         arg_types: vec![ValueType::I64],
         ret_types: vec![ValueType::I64],

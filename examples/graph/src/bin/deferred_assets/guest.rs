@@ -75,7 +75,7 @@ impl Guest {
         snapshot: bool,
     ) -> Result<Self, SceneError> {
         let body = execution_tape::disasm::disassemble_function(
-            compiled.target.program().program(),
+            compiled.target.module().module(),
             compiled.target.function_id(),
         )
         .expect("verified guest");
@@ -90,7 +90,7 @@ impl Guest {
             })
             .collect();
         let capture = Rc::new(RefCell::new(
-            Recorder::new(compiled.target.program().clone(), RecordLimits::default())
+            Recorder::new(compiled.target.module().clone(), RecordLimits::default())
                 .with_instructions(InstructionCapture {
                     max_steps: 8,
                     watches,
@@ -98,7 +98,7 @@ impl Guest {
         ));
         let mask = capture.mask();
         let mut vm = Vm::new(NoHost, Limits::default());
-        let unit = vm.install(Arc::clone(compiled.target.program())).unwrap();
+        let unit = vm.install(Arc::clone(compiled.target.module())).unwrap();
         // Each turn borrows a handle of the shared recorder.
         let mut sink = Rc::clone(&capture);
         let turn = vm
@@ -254,7 +254,7 @@ impl Guest {
             return Err(SceneError::Expected("completed asset guest"));
         }
         let (work, fuel) = (self.spent.data, self.spent.fuel);
-        let owner = Some(Arc::clone(invocation.program()));
+        let owner = Some(Arc::clone(invocation.module()));
         let Ok(TurnOutcome::Returned(returned)) = invocation.finish() else {
             return Err(SceneError::Expected("a successful guest returns"));
         };

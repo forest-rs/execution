@@ -5,10 +5,10 @@
 
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     callable::Callable,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{ElemTypeId, StructTypeDef, TypeId, ValueType},
+    module::{ElemTypeId, StructTypeDef, TypeId, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceMask, TraceSink},
     value::{AggHandle, Value},
@@ -23,7 +23,7 @@ fn program_tail(tail: bool) -> Callable {
     program_shape(tail, false)
 }
 fn program_shape(tail: bool, two_calls: bool) -> Callable {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     b.struct_type(StructTypeDef {
         field_names: vec!["values".into()],
         field_types: vec![ValueType::Agg],
@@ -167,7 +167,7 @@ fn synchronous_and_yielded_hosts_build_shared_structures_and_replay_identically(
         let mut vm = Vm::new(Build::default(), Limits::default());
         let input = input(&mut vm);
         let capture = Rc::new(RefCell::new(Recorder::new(
-            target.program().clone(),
+            target.module().clone(),
             RecordLimits::default(),
         )));
         let mask = capture.mask();
@@ -178,7 +178,7 @@ fn synchronous_and_yielded_hosts_build_shared_structures_and_replay_identically(
         } else {
             options
         };
-        let unit = vm.install(Arc::clone(target.program())).unwrap();
+        let unit = vm.install(Arc::clone(target.module())).unwrap();
         let mut run = vm
             .start(target.at(unit), vec![Value::Agg(input)], options)
             .unwrap();
@@ -225,7 +225,7 @@ fn pending_views_share_staging_and_retention_copies_only_the_reachable_graph() {
     let target = program();
     let mut vm = Vm::new(Build::default(), Limits::default());
     let input = input(&mut vm);
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut run = vm
         .start(
             target.at(unit),
@@ -281,11 +281,11 @@ fn host_failure_discards_staging_but_replay_preserves_spent_work_and_original_er
     let mut vm = Vm::new(Build { fail: true }, Limits::default());
     let input = input(&mut vm);
     let capture = Rc::new(RefCell::new(Recorder::new(
-        target.program().clone(),
+        target.module().clone(),
         RecordLimits::default(),
     )));
     let mask = capture.mask();
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut sink_291 = capture.clone();
     let mut run = vm
         .start(
@@ -338,11 +338,11 @@ fn denied_construction_can_fall_back_without_allocating_or_spending_the_denied_d
         );
         let input = input(&mut vm);
         let capture = Rc::new(RefCell::new(Recorder::new(
-            target.program().clone(),
+            target.module().clone(),
             RecordLimits::default(),
         )));
         let mask = capture.mask();
-        let unit = vm.install(Arc::clone(target.program())).unwrap();
+        let unit = vm.install(Arc::clone(target.module())).unwrap();
         let mut sink_348 = capture.clone();
         let mut run = vm
             .start(
@@ -392,7 +392,7 @@ fn construction_rejects_invalid_nominal_shapes_and_dangling_children_before_muta
     let target = program();
     let mut vm = Vm::new(Build::default(), Limits::default());
     let input = input(&mut vm);
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut run = vm
         .start(
             target.at(unit),
@@ -428,7 +428,7 @@ fn cancelling_staged_results_preserves_only_explicitly_retained_roots() {
     let input = input(&mut vm);
     let retained;
     {
-        let unit = vm.install(Arc::clone(target.program())).unwrap();
+        let unit = vm.install(Arc::clone(target.module())).unwrap();
         let mut run = vm
             .start(
                 target.at(unit),
@@ -451,7 +451,7 @@ fn cancelling_staged_results_preserves_only_explicitly_retained_roots() {
         retained.aggregates().tuple_get(root, 0),
         Ok(Value::Bytes(vec![0; 1024]))
     );
-    let unit = vm.install(target.program().clone()).unwrap();
+    let unit = vm.install(target.module().clone()).unwrap();
     assert_eq!(
         vm.run(
             FuncRef::new(unit, target.function_id()),
@@ -477,11 +477,11 @@ fn staged_work_uses_the_guest_budget_and_replay_does_not_replenish_it() {
     );
     let input = input(&mut vm);
     let capture = Rc::new(RefCell::new(Recorder::new(
-        target.program().clone(),
+        target.module().clone(),
         RecordLimits::default(),
     )));
     let mask = capture.mask();
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut sink_483 = capture.clone();
     let mut run = vm
         .start(
@@ -518,11 +518,11 @@ fn bad_return_validation_keeps_raw_evidence_and_discards_unreturned_staging() {
         let mut vm = Vm::new(Build::default(), Limits::default());
         let input = input(&mut vm);
         let capture = Rc::new(RefCell::new(Recorder::new(
-            target.program().clone(),
+            target.module().clone(),
             RecordLimits::default(),
         )));
         let mask = capture.mask();
-        let unit = vm.install(Arc::clone(target.program())).unwrap();
+        let unit = vm.install(Arc::clone(target.module())).unwrap();
         let mut sink_524 = capture.clone();
         let mut run = vm
             .start(
@@ -575,7 +575,7 @@ fn abandoning_an_async_producer_retires_its_staging_and_never_redispatches() {
     let target = program();
     let mut vm = Vm::new(Build::default(), Limits::default());
     let input = input(&mut vm);
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut run = vm
         .start(
             target.at(unit),
@@ -628,9 +628,9 @@ fn guest_created_values_between_host_results_keep_their_identity_during_replay()
     let target = program_shape(false, true);
     let mut vm = Vm::new(Build::default(), Limits::default());
     let input = input(&mut vm);
-    let mut recorder = Recorder::new(target.program().clone(), RecordLimits::default());
+    let mut recorder = Recorder::new(target.module().clone(), RecordLimits::default());
     let mask = recorder.mask();
-    let unit = vm.install(target.program().clone()).unwrap();
+    let unit = vm.install(target.module().clone()).unwrap();
     let result = vm
         .run(
             FuncRef::new(unit, target.function_id()),
@@ -673,7 +673,7 @@ fn retiring_a_vm_moves_rich_payloads_into_its_snapshot() {
     let target = program();
     let mut vm = Vm::new(Build::default(), Limits::default());
     let input = input(&mut vm);
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut run = vm
         .start(
             target.at(unit),
@@ -716,7 +716,7 @@ fn consuming_a_borrowed_invocation_preserves_its_vms_existing_raw_handles() {
     let target = program();
     let mut vm = Vm::new(Build::default(), Limits::default());
     let input = input(&mut vm);
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut run = vm
         .start(
             target.at(unit),
@@ -734,10 +734,10 @@ fn consuming_a_borrowed_invocation_preserves_its_vms_existing_raw_handles() {
 #[test]
 fn nominal_result_code_owners_survive_dropped_lookup_handles_and_vm_retirement() {
     let target = program();
-    let expected = Arc::downgrade(target.program());
+    let expected = Arc::downgrade(target.module());
     let mut vm = Vm::new(Build::default(), Limits::default());
     let input = input(&mut vm);
-    let unit = vm.install(Arc::clone(target.program())).unwrap();
+    let unit = vm.install(Arc::clone(target.module())).unwrap();
     let mut run = vm
         .start(
             target.at(unit),
@@ -747,7 +747,7 @@ fn nominal_result_code_owners_survive_dropped_lookup_handles_and_vm_retirement()
         .unwrap();
     drop(target);
     run.drive(u64::MAX).unwrap();
-    let owner = Arc::clone(run.program());
+    let owner = Arc::clone(run.module());
     assert!(Arc::ptr_eq(&owner, &expected.upgrade().unwrap()));
     let returned = returned_values(run);
     let snapshot = vm.snapshot(&returned).unwrap();
@@ -756,7 +756,7 @@ fn nominal_result_code_owners_survive_dropped_lookup_handles_and_vm_retirement()
     let values = execution_graph::TapeValue::from_snapshot(snapshot, Some(owner)).unwrap();
     assert!(matches!(
         values[0].domain(),
-        execution_graph::TapeValueDomain::Program(_)
+        execution_graph::TapeValueDomain::Module(_)
     ));
     assert!(
         expected.upgrade().is_some(),

@@ -4,10 +4,10 @@
 //! Exact indirect dispatch and the additional cost of rich callable/value boundaries.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{Asm, FunctionAbi, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
@@ -37,7 +37,7 @@ fn callables(c: &mut Criterion) {
     ] {
         for count in [1, 1000] {
             for checked in [false, true] {
-                let mut b = ProgramBuilder::new();
+                let mut b = ModuleBuilder::new();
                 let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
                 let kind = if aggregate {
                     ValueType::Agg
@@ -132,8 +132,8 @@ fn callables(c: &mut Criterion) {
                     |b| {
                         b.iter(|| {
                             black_box(
-                                execution_tape::verifier::verify_program_owned(
-                                    p.program().clone(),
+                                execution_tape::verifier::verify_module_owned(
+                                    p.module().clone(),
                                     &execution_tape::verifier::VerifyConfig::default(),
                                 )
                                 .unwrap(),
@@ -206,7 +206,7 @@ fn retained_callables(c: &mut Criterion) {
     use std::sync::Arc;
     let mut group = c.benchmark_group("retained_callable");
     for fields in [0, 8, 1024] {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::Agg, ValueType::I64]);
         a.const_i64(Reg(2), 42).ret(Reg::EFFECT, &[Reg(2)]);
@@ -244,7 +244,7 @@ fn retained_callables(c: &mut Criterion) {
             })
         });
         let mut vm = Vm::new(NoHost, Limits::default());
-        let unit = vm.install(Arc::clone(callable.program())).unwrap();
+        let unit = vm.install(Arc::clone(callable.module())).unwrap();
         group.bench_function(BenchmarkId::new("import_and_execute", fields), |b| {
             b.iter(|| {
                 let mut invocation = vm
@@ -266,7 +266,7 @@ fn retained_callables(c: &mut Criterion) {
 fn publications(c: &mut Criterion) {
     use execution_tape::callable::{Callable, CodeSlot, CodeUpdate};
     use std::sync::Arc;
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut functions = Vec::new();
     for number in [11, 99] {
         let mut a = Asm::new();

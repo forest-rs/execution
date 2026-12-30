@@ -36,8 +36,8 @@ By default the sink uses stable id-based labels. Provide a custom resolver via
 Attach the frontend's core source map before execution:
 
 ```rust,no_run
-# use execution_tape::{program::Program, source::{SourceMap, SourceError}};
-# fn profile<'a>(program: &'a Program, sources: &'a SourceMap) -> Result<execution_tape_tracy::ProfilingTraceSink<'a>, SourceError> {
+# use execution_tape::{module::Module, source::{SourceMap, SourceError}};
+# fn profile<'a>(program: &'a Module, sources: &'a SourceMap) -> Result<execution_tape_tracy::ProfilingTraceSink<'a>, SourceError> {
 let sink = execution_tape_tracy::ProfilingTraceSink::new().sources(program, sources)?;
 # Ok(sink) }
 ```

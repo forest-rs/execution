@@ -10,7 +10,7 @@
 //! `docs/v1_spec.md`.
 
 mod calls;
-pub use crate::program::Reg;
+pub use crate::module::Reg;
 pub use calls::{CallArg, CallArgs, CallBuildError, CallTarget};
 mod closures;
 pub use closures::{ClosureBuildError, ClosureLayout};
@@ -32,21 +32,21 @@ use crate::contract::{Contract, ContractBuildError, ContractId, ContractTableBui
 use crate::format::{write_sleb128_i64, write_sleb128_i128, write_uleb128_u64};
 use crate::host::HostSig;
 use crate::host_binding::HostImport;
-use crate::opcode::Opcode;
-use crate::program::{
+use crate::module::{
     ByteRange, CallSigEntry, CallSigId, Const, ConstId, ElemTypeId, FunctionNameEntry,
     GuestFunctionDef, HostSigDef, HostSigId, HostSymbol, LabelNameEntry, LinkEntry, LinkGuardEntry,
-    LinkId, MAX_GUARD_KEYS, Pc, Program, RegionDef, RegionId, RegionRun, SpanEntry, SpanId,
+    LinkId, MAX_GUARD_KEYS, Module, Pc, RegionDef, RegionId, RegionRun, SpanEntry, SpanId,
     StructTypeDef, SymbolId, TagEntry, TagId, TypeId, TypeTableDef, ValueType,
 };
+use crate::opcode::Opcode;
 use crate::value::FuncId;
 use crate::value::{Decimal, DecimalRounding};
 use crate::verifier::{
-    RejectedProgram, VerifiedProgram, VerifyConfig, verify_program, verify_program_owned,
+    RejectedModule, VerifiedModule, VerifyConfig, verify_module, verify_module_owned,
 };
 
 #[cfg(doc)]
-use crate::{program::FunctionDef, vm::Vm};
+use crate::{module::FunctionDef, vm::Vm};
 
 /// A label for control-flow targets.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -100,8 +100,8 @@ pub enum AsmError {
     ///
     /// The rejected program holds the function alone, as function 0; its `Display` names the
     /// instruction at fault.
-    Verify(Box<RejectedProgram>),
-    /// Isolated assembly checking cannot resolve program-local contracts; use [`ProgramBuilder`].
+    Verify(Box<RejectedModule>),
+    /// Isolated assembly checking cannot resolve module-local contracts; use [`ModuleBuilder`].
     ProgramContract(ContractId),
     /// A signature references an absent contract or exceeds the table address space.
     Contract(ContractBuildError),
@@ -114,7 +114,7 @@ impl fmt::Display for AsmError {
             Self::Verify(rejected) => write!(f, "verification failed: {rejected}"),
             Self::ProgramContract(id) => write!(
                 f,
-                "contract {} needs its ProgramBuilder for verification",
+                "contract {} needs its ModuleBuilder for verification",
                 id.0
             ),
             Self::Contract(error) => error.fmt(f),
@@ -173,7 +173,7 @@ impl From<ContractBuildError> for AsmError {
     }
 }
 
-/// A [`ProgramBuilder`] error.
+/// A [`ModuleBuilder`] error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BuildError {
@@ -219,7 +219,7 @@ pub enum BuildError {
     ///
     /// The rejected program comes with the error. `Display` renders the error with the
     /// program's function names, labels and instructions.
-    Verify(Box<RejectedProgram>),
+    Verify(Box<RejectedModule>),
     /// A label was referenced but never placed.
     UnresolvedLabel,
 }
@@ -290,8 +290,8 @@ impl core::error::Error for BuildError {
     }
 }
 
-impl From<RejectedProgram> for BuildError {
-    fn from(rejected: RejectedProgram) -> Self {
+impl From<RejectedModule> for BuildError {
+    fn from(rejected: RejectedModule) -> Self {
         Self::Verify(Box::new(rejected))
     }
 }
@@ -361,12 +361,12 @@ impl FunctionSig {
     /// list unchanged.
     ///
     /// ```
-    /// # use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
-    /// # use execution_tape::program::ValueType;
+    /// # use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
+    /// # use execution_tape::module::ValueType;
     /// let call_args = [ValueType::I64];
     /// let call_rets = [ValueType::Bool];
     ///
-    /// let mut builder = ProgramBuilder::new();
+    /// let mut builder = ModuleBuilder::new();
     /// let call_sig = builder.call_sig(FunctionSig {arg_types:(&call_args).to_vec(),ret_types:(&call_rets).to_vec()}).unwrap();
     /// let body_sig = FunctionSig::closure_body(&call_args, &call_rets);
     ///
@@ -442,7 +442,7 @@ impl From<&Self> for FunctionAbi {
     }
 }
 
-/// Convenience builder for constructing small [`Program`]s.
+/// Convenience builder for constructing small [`Module`]s.
 ///
 /// Owns program tables and declared guest signatures. Frontends supply their language semantics,
 /// source spans, and lowering policy. Use [`Self::function_asm`] to seed function bodies from their
@@ -471,10 +471,10 @@ impl From<&Self> for FunctionAbi {
 ///
 /// use alloc::vec;
 ///
-/// use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
-/// use execution_tape::program::ValueType;
+/// use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
+/// use execution_tape::module::ValueType;
 ///
-/// let mut program = ProgramBuilder::new();
+/// let mut program = ModuleBuilder::new();
 /// let add_one = program.declare_function(FunctionSig {
 ///     arg_types: vec![ValueType::I64],
 ///     ret_types: vec![ValueType::I64],
@@ -489,7 +489,7 @@ impl From<&Self> for FunctionAbi {
 /// # Ok::<(), execution_tape::asm::BuildError>(())
 /// ```
 #[derive(Clone, Debug, Default)]
-pub struct ProgramBuilder {
+pub struct ModuleBuilder {
     symbols: Vec<HostSymbol>,
     const_pool: Vec<Const>,
     call_sigs: Vec<CallSigDef>,
@@ -499,7 +499,7 @@ pub struct ProgramBuilder {
     types: TypeTableDef,
     functions: Vec<GuestFunctionDef>,
     contracts: ContractTableBuilder,
-    program_name: Option<SymbolId>,
+    module_name: Option<SymbolId>,
     function_names: Vec<FunctionNameEntry>,
     labels: Vec<LabelNameEntry>,
     function_input_names: Vec<FunctionInputNameDef>,
@@ -534,7 +534,7 @@ struct TagDef {
     import: bool,
 }
 
-impl ProgramBuilder {
+impl ModuleBuilder {
     /// Creates an empty builder.
     #[must_use]
     pub fn new() -> Self {
@@ -561,9 +561,9 @@ impl ProgramBuilder {
     }
 
     /// Sets a human-readable program name (stored as a symbol id).
-    pub fn set_program_name(&mut self, name: &str) -> SymbolId {
+    pub fn set_module_name(&mut self, name: &str) -> SymbolId {
         let sym = self.symbol(name);
-        self.program_name = Some(sym);
+        self.module_name = Some(sym);
         sym
     }
 
@@ -935,9 +935,9 @@ impl ProgramBuilder {
         Ok(id)
     }
 
-    /// Builds the [`Program`].
+    /// Builds the [`Module`].
     #[must_use]
-    pub fn build(mut self) -> Program {
+    pub fn build(mut self) -> Module {
         let protection: Vec<_> = self
             .functions
             .iter_mut()
@@ -948,7 +948,7 @@ impl ProgramBuilder {
                 )
             })
             .collect();
-        let mut p = Program::new_with_contracts(
+        let mut p = Module::new_with_contracts(
             self.symbols,
             self.const_pool,
             self.host_sigs,
@@ -1000,7 +1000,7 @@ impl ProgramBuilder {
             });
         }
         p.links = self.links;
-        p.program_name = self.program_name;
+        p.module_name = self.module_name;
         p.function_names = self.function_names;
         p.labels = self.labels;
 
@@ -1069,13 +1069,13 @@ impl ProgramBuilder {
         p
     }
 
-    /// Builds the [`Program`], then verifies it.
-    pub fn build_checked(self) -> Result<Program, BuildError> {
+    /// Builds the [`Module`], then verifies it.
+    pub fn build_checked(self) -> Result<Module, BuildError> {
         self.build_checked_with(&VerifyConfig::default())
     }
 
-    /// Builds the [`Program`], then verifies it with a custom verifier config.
-    pub fn build_checked_with(self, cfg: &VerifyConfig) -> Result<Program, BuildError> {
+    /// Builds the [`Module`], then verifies it with a custom verifier config.
+    pub fn build_checked_with(self, cfg: &VerifyConfig) -> Result<Module, BuildError> {
         for (i, f) in self.functions.iter().enumerate() {
             if f.bytecode.is_empty() {
                 return Err(BuildError::MissingFunctionBody {
@@ -1084,19 +1084,19 @@ impl ProgramBuilder {
             }
         }
         let p = self.build();
-        match verify_program(&p, cfg) {
+        match verify_module(&p, cfg) {
             Ok(()) => Ok(p),
-            Err(error) => Err(RejectedProgram { error, program: p }.into()),
+            Err(error) => Err(RejectedModule { error, program: p }.into()),
         }
     }
 
-    /// Builds the [`Program`], verifies it, then wraps it as a [`VerifiedProgram`].
-    pub fn build_verified(self) -> Result<VerifiedProgram, BuildError> {
+    /// Builds the [`Module`], verifies it, then wraps it as a [`VerifiedModule`].
+    pub fn build_verified(self) -> Result<VerifiedModule, BuildError> {
         self.build_verified_with(&VerifyConfig::default())
     }
 
-    /// Builds the [`Program`], verifies it with `cfg`, then wraps it as a [`VerifiedProgram`].
-    pub fn build_verified_with(self, cfg: &VerifyConfig) -> Result<VerifiedProgram, BuildError> {
+    /// Builds the [`Module`], verifies it with `cfg`, then wraps it as a [`VerifiedModule`].
+    pub fn build_verified_with(self, cfg: &VerifyConfig) -> Result<VerifiedModule, BuildError> {
         for (i, f) in self.functions.iter().enumerate() {
             if f.bytecode.is_empty() {
                 return Err(BuildError::MissingFunctionBody {
@@ -1105,7 +1105,7 @@ impl ProgramBuilder {
             }
         }
         let p = self.build();
-        Ok(verify_program_owned(p, cfg)?)
+        Ok(verify_module_owned(p, cfg)?)
     }
 }
 
@@ -1162,14 +1162,14 @@ impl Asm {
     /// Appends one register declaration and returns its source register ID.
     ///
     /// This declares storage without initializing it. Instruction emission does not infer kinds.
-    /// Start with [`ProgramBuilder::function_asm`] to seed r0 and the arguments from a declaration.
+    /// Start with [`ModuleBuilder::function_asm`] to seed r0 and the arguments from a declaration.
     /// Frontends with pre-numbered registers can transfer their ledger with
     /// [`Self::set_register_types`] and allocate additional temporaries afterward. A raw
     /// [`Self::new`] lazily reserves r0 as `Unit` on the first allocation, returning r1 for the
     /// first value register. When arguments exist, allocate their kinds in signature order before
     /// temporaries, or transfer the known r0/argument prefix with [`Self::set_register_types`].
     /// This also supports emitters that discover return types during emission and supply the
-    /// completed signature to [`ProgramBuilder::push_function_checked`] afterward.
+    /// completed signature to [`ModuleBuilder::push_function_checked`] afterward.
     ///
     /// # Panics
     ///
@@ -1281,14 +1281,14 @@ impl Asm {
     /// next one, and the span table cannot clear it, so give shared glue code (such as a final
     /// `ret`) a span id of its own if a trap there must not be attributed to the code before it.
     /// Repeated calls at the same `pc` overwrite the previous entry. The span table travels with
-    /// the function through [`ProgramBuilder::define_function`], encoding and verification.
+    /// the function through [`ModuleBuilder::define_function`], encoding and verification.
     ///
     /// For exact byte ranges in a source document rather than opaque ids, see [`Self::source`].
     ///
     /// ```
     /// # use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-    /// use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
-    /// use execution_tape::program::{SpanId, ValueType};
+    /// use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
+    /// use execution_tape::module::{SpanId, ValueType};
     /// use execution_tape::trace::TraceMask;
     /// use execution_tape::value::{FuncRef, Value};
     /// use execution_tape::vm::{Limits, Trap, Vm};
@@ -1304,7 +1304,7 @@ impl Asm {
     /// const QUOTIENT: SpanId = SpanId::new(1);
     /// const RESULT: SpanId = SpanId::new(2);
     ///
-    /// let mut program = ProgramBuilder::new();
+    /// let mut program = ModuleBuilder::new();
     /// let divide = program.declare_function(FunctionSig {
     ///     arg_types: vec![ValueType::U32, ValueType::U32],
     ///     ret_types: vec![ValueType::U32],
@@ -1345,7 +1345,7 @@ impl Asm {
     /// Finalizes and returns only the encoded instruction bytes.
     ///
     /// This discards register declarations, spans and labels. Use [`Self::finish_parts`] to retain
-    /// the complete function body needed by [`Program`].
+    /// the complete function body needed by [`Module`].
     pub fn finish(self) -> Result<Vec<u8>, UnresolvedLabel> {
         Ok(self.finish_parts()?.bytecode)
     }
@@ -1397,17 +1397,17 @@ impl Asm {
     ///
     /// This discards the required declarations; prefer [`Self::finish_checked_parts`].
     ///
-    /// This constructs a tiny single-function [`Program`] wrapper and runs the verifier. It is
+    /// This constructs a tiny single-function [`Module`] wrapper and runs the verifier. It is
     /// intended as a quick sanity check for builder users. Only kind references are accepted;
-    /// program-local contract IDs require [`ProgramBuilder::push_function_checked`].
+    /// module-local contract IDs require [`ModuleBuilder::push_function_checked`].
     pub fn finish_checked(self, abi: impl Into<FunctionAbi>) -> Result<Vec<u8>, AsmError> {
         self.finish_checked_with(abi, &VerifyConfig::default())
     }
 
     /// Finalizes, then verifies the resulting bytecode and span table under `sig`.
     ///
-    /// Only kind references are accepted. Use [`ProgramBuilder::push_function_checked`] for
-    /// signatures containing program-local contract IDs.
+    /// Only kind references are accepted. Use [`ModuleBuilder::push_function_checked`] for
+    /// signatures containing module-local contract IDs.
     pub fn finish_checked_parts(self, abi: impl Into<FunctionAbi>) -> Result<AsmParts, AsmError> {
         self.finish_checked_parts_with(abi, &VerifyConfig::default())
     }
@@ -1443,7 +1443,7 @@ impl Asm {
             return Err(AsmError::ProgramContract(id));
         }
         let parts = self.finish_parts()?;
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let (args, rets) = builder.resolve_signature(abi)?;
         builder.functions.push(GuestFunctionDef {
             args,
@@ -1455,9 +1455,9 @@ impl Asm {
             region_runs: parts.region_runs.clone(),
         });
         let p = builder.build();
-        match verify_program(&p, cfg) {
+        match verify_module(&p, cfg) {
             Ok(()) => Ok(parts),
-            Err(error) => Err(AsmError::Verify(Box::new(RejectedProgram {
+            Err(error) => Err(AsmError::Verify(Box::new(RejectedModule {
                 error,
                 program: p,
             }))),
@@ -1487,7 +1487,7 @@ impl Asm {
 
     /// Encodes `throw eff_in, tag, payload...`.
     ///
-    /// Prefer [`ProgramBuilder::emit_throw`], which checks the payload against the tag's
+    /// Prefer [`ModuleBuilder::emit_throw`], which checks the payload against the tag's
     /// declaration before emitting.
     pub fn throw(&mut self, eff_in: Reg, tag: TagId, payload: &[Reg]) -> &mut Self {
         self.opcode(Opcode::Throw);
@@ -3853,7 +3853,7 @@ impl Asm {
     /// The call runs whatever function the calling unit's `link` names when it executes: the
     /// link's declared target until the embedding repoints it with [`Vm::relink`]. Arguments and
     /// results match the link's signature 1:1. Declare links with
-    /// [`ProgramBuilder::declare_link`].
+    /// [`ModuleBuilder::declare_link`].
     pub fn call_link(
         &mut self,
         eff_out: Reg,
@@ -3880,7 +3880,7 @@ impl Asm {
     /// Encodes `call.link.guard eff_out, link, eff_in, keyc, keys..., argc, args..., retc,
     /// rets...`.
     ///
-    /// `link` must be a guarded link ([`ProgramBuilder::declare_guarded_link`]) and `keys` as
+    /// `link` must be a guarded link ([`ModuleBuilder::declare_guarded_link`]) and `keys` as
     /// many `u64` registers as it compares. The call runs the link's target when the calling
     /// unit's guard for it holds these keys, or is megamorphic, and the link's fallback
     /// otherwise, passing the fallback the link's index and the keys before `args`. Arguments
@@ -4427,7 +4427,7 @@ fn patch_uleb128_u32(bytes: &mut [u8], at: usize, value: u32) {
 mod tests {
     #[test]
     fn declared_body_owns_argument_kinds_and_allows_further_builder_work() {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let integer = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
         let tuple = builder.contract(Contract::Tuple(&[Some(integer)])).unwrap();
         let function = builder
@@ -4451,7 +4451,7 @@ mod tests {
 
     #[test]
     fn allocated_temporary_remains_uninitialized_until_written() {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let function = builder
             .declare_function(FunctionSig {
                 arg_types: vec![],
@@ -4471,7 +4471,7 @@ mod tests {
 
     #[test]
     fn declared_body_rejects_missing_function_without_mutation() {
-        let builder = ProgramBuilder::new();
+        let builder = ModuleBuilder::new();
         assert!(matches!(
             builder.function_asm(FuncId(7)),
             Err(BuildError::BadFuncId { func: FuncId(7) })
@@ -4501,7 +4501,7 @@ mod tests {
         let result = body.alloc_register(ValueType::I64);
         assert_eq!(result, Reg(1));
         body.const_i64(result, 42).ret(Reg::EFFECT, &[result]);
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         builder
             .push_function_checked(
                 body,
@@ -4523,7 +4523,7 @@ mod tests {
         body.const_i64(one, 1)
             .i64_add(result, argument, one)
             .ret(Reg::EFFECT, &[result]);
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         builder
             .push_function_checked(
                 body,
@@ -4552,7 +4552,7 @@ mod tests {
 
     use super::*;
     use crate::bytecode::{Instr, decode_instructions};
-    use crate::program::StructTypeDef;
+    use crate::module::StructTypeDef;
     use crate::verifier::VerifyError;
     use alloc::vec;
 
@@ -4614,7 +4614,7 @@ mod tests {
 
     #[test]
     fn program_builder_can_declare_then_define_and_verify_cross_calls() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let foo = pb
             .declare_function(FunctionSig {
                 arg_types: vec![],
@@ -4647,7 +4647,7 @@ mod tests {
 
     #[test]
     fn program_builder_preserves_declared_unused_registers() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let func = pb
             .declare_function(FunctionSig {
                 arg_types: vec![],
@@ -4675,7 +4675,7 @@ mod tests {
 
     #[test]
     fn program_builder_preserves_declared_argument_registers() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64, ValueType::Bool]);
         a.ret(Reg::EFFECT, &[]);
@@ -4695,7 +4695,7 @@ mod tests {
 
     #[test]
     fn program_builder_interns_ids() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         let s0 = pb.symbol("x");
         let s1 = pb.symbol("x");
@@ -4722,7 +4722,7 @@ mod tests {
 
     #[test]
     fn program_builder_const_literal_helpers_intern_constants() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         let text = pb.const_str("hello");
         let text_again = pb.constant(Const::Str("hello".into()));
@@ -4739,7 +4739,7 @@ mod tests {
 
     #[test]
     fn program_builder_call_sig_interns_and_builds_program_table() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let s0 = pb
             .call_sig(FunctionSig {
                 arg_types: vec![ValueType::I64, ValueType::Bool],
@@ -4814,21 +4814,21 @@ mod tests {
     fn function_sig_closure_body_prepends_env_argument() {
         let sig = FunctionSig::closure_body(
             &[ValueType::I64, ValueType::Bool],
-            &[ValueType::Obj(crate::program::HostTypeId(3))],
+            &[ValueType::Obj(crate::module::HostTypeId(3))],
         );
 
         assert_eq!(
             sig,
             FunctionSig {
                 arg_types: vec![ValueType::Agg, ValueType::I64, ValueType::Bool],
-                ret_types: vec![ValueType::Obj(crate::program::HostTypeId(3))],
+                ret_types: vec![ValueType::Obj(crate::module::HostTypeId(3))],
             }
         );
     }
 
     #[test]
     fn function_abi_keeps_compositional_signature_positions() {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let integer = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
         let env = builder.contract(Contract::Tuple(&[Some(integer)])).unwrap();
         let abi = FunctionAbi {
@@ -4842,7 +4842,7 @@ mod tests {
 
     #[test]
     fn program_builder_preserves_compositional_argument_contracts() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let integer = pb.contract(Contract::Kind(ValueType::I64)).unwrap();
         let tuple = pb.contract(Contract::Tuple(&[Some(integer)])).unwrap();
         let mut a = Asm::new();
@@ -4872,7 +4872,7 @@ mod tests {
 
     #[test]
     fn program_builder_build_verified_preserves_call_sigs_for_call_indirect() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let caller = pb
             .declare_function(FunctionSig {
                 arg_types: vec![],
@@ -4919,7 +4919,7 @@ mod tests {
         pb.define_function(caller, caller_asm).unwrap();
 
         let vp = pb.build_verified().unwrap();
-        let program = vp.program();
+        let program = vp.module();
         let entry = program.call_sig(call_sig).unwrap();
         assert_eq!(program.call_sig_args(entry).unwrap(), &[ValueType::I64]);
         assert_eq!(program.call_sig_rets(entry).unwrap(), &[ValueType::I64]);
@@ -4928,9 +4928,9 @@ mod tests {
     #[test]
     fn program_builder_roundtrips_with_functions_host_sigs_and_call_sigs() {
         // Regression: builder packs the value-type arena as [host, function, call]
-        // sigs; `Program::decode` must repack in the same order, or this roundtrip
+        // sigs; `Module::decode` must repack in the same order, or this roundtrip
         // fails on `value_types` and the offsets that index into it.
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
 
         pb.host_sig_for(
             "host.do_thing",
@@ -4993,7 +4993,7 @@ mod tests {
         assert!(!program.functions.is_empty());
 
         let bytes = program.encode();
-        let back = Program::decode(&bytes).unwrap();
+        let back = Module::decode(&bytes).unwrap();
         assert_eq!(back, program);
     }
 

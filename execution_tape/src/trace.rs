@@ -16,12 +16,12 @@ use crate::vm::Vm;
 
 use crate::aggregates::AggHeap;
 use crate::host::{HostError, SigHash, ValueRef};
-use crate::program::Program;
-use crate::program::{HostSigId, Pc, Reg, RegionId, SymbolId, TagId};
+use crate::module::Module;
+use crate::module::{HostSigId, Pc, Reg, RegionId, SymbolId, TagId};
 use crate::value::{FuncId, FuncRef, Obj, TagRef, UnitId, Value};
 use crate::vm::{DataWork, Limits, TrapInfo, Units};
 
-pub use crate::program::SpanId;
+pub use crate::module::SpanId;
 
 /// A set of trace events requested by a [`TraceSink`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -169,8 +169,8 @@ pub enum ScopeKind {
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
 pub struct OpenScope<'a> {
-    /// Program of the scope's unit.
-    pub program: &'a Program,
+    /// Module of the scope's unit.
+    pub program: &'a Module,
     /// The scope.
     pub kind: ScopeKind,
     /// Stack depth the scope was entered at; the root frame is at depth one.
@@ -187,7 +187,7 @@ impl<'a> OpenScope<'a> {
     /// An open scope, for sinks to test their [`TraceSink::attach`] handling.
     #[must_use]
     pub fn new(
-        program: &'a Program,
+        program: &'a Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -286,7 +286,7 @@ impl TraceLocation {
 
 /// An instruction boundary within one program, independent of any installed unit.
 ///
-/// Program artifacts such as source maps describe code this way; every unit installed from that
+/// Module artifacts such as source maps describe code this way; every unit installed from that
 /// program shares them.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CodeLocation {
@@ -435,7 +435,7 @@ pub enum ValueEvent<'a> {
         /// The unit whose link changed.
         unit: UnitId,
         /// The link of that unit's program.
-        link: crate::program::LinkId,
+        link: crate::module::LinkId,
         /// The function the link names from now on.
         target: FuncRef,
         /// The guard of a guarded link from now on ([`crate::vm::Vm::relink_guarded`]);
@@ -508,7 +508,7 @@ pub enum ValueEvent<'a> {
     HostCall {
         /// Calling guest instruction.
         location: TraceLocation,
-        /// Program-local import identity.
+        /// Module-local import identity.
         host_sig: HostSigId,
         /// Borrowed arguments supplied to the host.
         args: &'a [ValueRef<'a>],
@@ -546,7 +546,7 @@ pub enum ValueEvent<'a> {
         /// The object.
         object: Obj,
         /// The destination's host type.
-        to: crate::program::HostTypeId,
+        to: crate::module::HostTypeId,
         /// The host's answer.
         converted: Option<Obj>,
     },
@@ -981,7 +981,7 @@ pub trait TraceSink {
     /// Reports the actual event subscription once before any events for a traced turn.
     /// This is independent of [`TraceMask::RUN`]; [`TraceMask::NONE`] emits no callbacks.
     /// The recommended [`Self::mask`] does not prove which mask the caller passed to the VM.
-    fn run_mask(&mut self, _program: &Program, _mask: TraceMask) {}
+    fn run_mask(&mut self, _program: &Module, _mask: TraceMask) {}
 
     /// Selects register observations before decoding/mapping a function. Called only with
     /// [`TraceMask::REGISTERS`]. Returning false avoids constructing the event.
@@ -992,7 +992,7 @@ pub trait TraceSink {
     /// Borrows the selected instruction's inputs or successful local writes. Enabled by
     /// [`TraceMask::REGISTERS`] independently of instruction/boundary tracing.
     /// No outputs are emitted for a trapping instruction, call dispatch or guest return.
-    fn registers(&mut self, _program: &Program, _event: RegisterEvent<'_>) {}
+    fn registers(&mut self, _program: &Module, _event: RegisterEvent<'_>) {}
 
     /// Returns the recommended event mask for callers to pass to the VM.
     /// The explicit mask passed to the run controls delivery.
@@ -1007,7 +1007,7 @@ pub trait TraceSink {
     /// - `program`: program being executed (unverified container data)
     /// - `entry`: entry function and its unit
     /// - `arg_count`: number of value arguments passed (not including the effect token)
-    fn run_start(&mut self, _program: &Program, _entry: FuncRef, _arg_count: usize) {}
+    fn run_start(&mut self, _program: &Module, _entry: FuncRef, _arg_count: usize) {}
 
     /// Borrows values at an execution boundary without changing execution or retaining data.
     ///
@@ -1019,7 +1019,7 @@ pub trait TraceSink {
     /// These events supply recording primitives, not a replay guarantee. A recorder owns program
     /// identity, exact values, run-local aggregate sharing, host outcomes and its completeness
     /// policy. Invalid graphs and opaque host state/errors require explicit handling.
-    fn values(&mut self, _program: &Program, _event: ValueEvent<'_>) {}
+    fn values(&mut self, _program: &Module, _event: ValueEvent<'_>) {}
 
     /// Called before each attempted instruction, before any of its effects.
     ///
@@ -1032,12 +1032,12 @@ pub trait TraceSink {
     /// - `opcode`: opcode code (see [`Opcode::code`](crate::opcode::Opcode::code))
     ///
     /// For coverage, count attempts by unit and instruction. After the run, iterate
-    /// [`VerifiedProgram::functions`](crate::verifier::VerifiedProgram::functions) and
+    /// [`VerifiedModule::functions`](crate::verifier::VerifiedModule::functions) and
     /// each function's instructions to include locations with zero hits. Resolve them
     /// against the [`SourceMap`](crate::source::SourceMap) for that unit's program.
     ///
     /// ```
-    /// use execution_tape::program::{Pc, Program};
+    /// use execution_tape::module::{Pc, Module};
     /// use execution_tape::trace::{CodeLocation, SpanId, TraceLocation, TraceMask, TraceSink};
     /// use execution_tape::value::UnitId;
     /// use std::collections::BTreeMap;
@@ -1048,14 +1048,14 @@ pub trait TraceSink {
     /// impl TraceSink for Hits {
     ///     fn mask(&self) -> TraceMask { TraceMask::INSTR }
     ///
-    ///     fn instr(&mut self, _: &Program, at: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
+    ///     fn instr(&mut self, _: &Module, at: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
     ///         *self.0.entry((at.unit, at.code())).or_default() += 1;
     ///     }
     /// }
     /// ```
     fn instr(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         _location: TraceLocation,
         _next_pc: Pc,
         _span_id: Option<SpanId>,
@@ -1076,7 +1076,7 @@ pub trait TraceSink {
     /// reports whether that turn eventually returned or trapped.
     fn instr_end(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         _location: TraceLocation,
         _next: Option<TraceLocation>,
         _outcome: TraceOutcome<'_>,
@@ -1096,7 +1096,7 @@ pub trait TraceSink {
     /// - `span_id`: best-effort span id at the scope boundary
     fn scope_enter(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         _kind: ScopeKind,
         _depth: usize,
         _location: TraceLocation,
@@ -1122,7 +1122,7 @@ pub trait TraceSink {
     /// - `span_id`: best-effort span id at the scope boundary
     fn scope_exit(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         _kind: ScopeKind,
         _depth: usize,
         _location: TraceLocation,
@@ -1137,7 +1137,7 @@ pub trait TraceSink {
     ///
     /// - `program`: program being executed (unverified container data)
     /// - `outcome`: whether the run ended successfully or trapped
-    fn run_end(&mut self, _program: &Program, _outcome: TraceOutcome<'_>) {}
+    fn run_end(&mut self, _program: &Module, _outcome: TraceOutcome<'_>) {}
 
     /// Called instead of [`Self::run_start`] when the observer joins a computation that is
     /// already running: one resumed with [`crate::vm::Vm::resume`].
@@ -1149,7 +1149,7 @@ pub trait TraceSink {
     /// events are invented for activations that began before the observer joined.
     ///
     /// - `program`: the entry unit's program
-    fn attach(&mut self, _program: &Program, _attachment: Attachment<'_>) {}
+    fn attach(&mut self, _program: &Module, _attachment: Attachment<'_>) {}
 
     /// Called instead of [`Self::run_end`] when the observer stops observing a computation that
     /// keeps running: one saved with [`crate::vm::Turn::finish`].
@@ -1159,35 +1159,35 @@ pub trait TraceSink {
     /// it: close any physical intervals without treating them as returns.
     ///
     /// - `program`: the entry unit's program
-    fn release(&mut self, _program: &Program) {}
+    fn release(&mut self, _program: &Module) {}
 }
 
 // Shared ownership keeps observations available after the turns that fed them end.
 // Borrow only between execution calls: reentrant RefCell borrows intentionally panic.
 impl<S: TraceSink + ?Sized> TraceSink for alloc::rc::Rc<core::cell::RefCell<S>> {
-    fn run_mask(&mut self, program: &Program, mask: TraceMask) {
+    fn run_mask(&mut self, program: &Module, mask: TraceMask) {
         self.as_ref().borrow_mut().run_mask(program, mask);
     }
     fn wants_registers(&self, location: TraceLocation, phase: RegisterPhase) -> bool {
         self.as_ref().borrow().wants_registers(location, phase)
     }
-    fn registers(&mut self, program: &Program, event: RegisterEvent<'_>) {
+    fn registers(&mut self, program: &Module, event: RegisterEvent<'_>) {
         self.as_ref().borrow_mut().registers(program, event);
     }
     fn mask(&self) -> TraceMask {
         self.as_ref().borrow().mask()
     }
-    fn run_start(&mut self, program: &Program, entry: FuncRef, arg_count: usize) {
+    fn run_start(&mut self, program: &Module, entry: FuncRef, arg_count: usize) {
         self.as_ref()
             .borrow_mut()
             .run_start(program, entry, arg_count);
     }
-    fn values(&mut self, program: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, program: &Module, event: ValueEvent<'_>) {
         self.as_ref().borrow_mut().values(program, event);
     }
     fn instr(
         &mut self,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         next_pc: Pc,
         span_id: Option<SpanId>,
@@ -1199,7 +1199,7 @@ impl<S: TraceSink + ?Sized> TraceSink for alloc::rc::Rc<core::cell::RefCell<S>> 
     }
     fn instr_end(
         &mut self,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -1210,7 +1210,7 @@ impl<S: TraceSink + ?Sized> TraceSink for alloc::rc::Rc<core::cell::RefCell<S>> 
     }
     fn scope_enter(
         &mut self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -1222,7 +1222,7 @@ impl<S: TraceSink + ?Sized> TraceSink for alloc::rc::Rc<core::cell::RefCell<S>> 
     }
     fn scope_exit(
         &mut self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -1233,13 +1233,13 @@ impl<S: TraceSink + ?Sized> TraceSink for alloc::rc::Rc<core::cell::RefCell<S>> 
             .borrow_mut()
             .scope_exit(program, kind, depth, location, span_id, outcome);
     }
-    fn run_end(&mut self, program: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, program: &Module, outcome: TraceOutcome<'_>) {
         self.as_ref().borrow_mut().run_end(program, outcome);
     }
-    fn attach(&mut self, program: &Program, attachment: Attachment<'_>) {
+    fn attach(&mut self, program: &Module, attachment: Attachment<'_>) {
         self.as_ref().borrow_mut().attach(program, attachment);
     }
-    fn release(&mut self, program: &Program) {
+    fn release(&mut self, program: &Module) {
         self.as_ref().borrow_mut().release(program);
     }
 }

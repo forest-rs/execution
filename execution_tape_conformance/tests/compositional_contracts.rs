@@ -3,15 +3,15 @@
 
 //! Public consumer checks for compositional guest contracts.
 
-use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::{Contract, ContractId, ContractMismatch, ContractPosition};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{Program, SpanId, ValueType};
+use execution_tape::module::{Module, SpanId, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::value::Value;
-use execution_tape::verifier::{VerifyConfig, VerifyError, verify_program_owned};
+use execution_tape::verifier::{VerifyConfig, VerifyError, verify_module_owned};
 use execution_tape::vm::{Limits, RunStatus, Trap, TurnOptions, Vm};
 
 struct TestHost(Value);
@@ -28,10 +28,10 @@ impl Host for TestHost {
         Ok(0)
     }
 }
-fn integer(builder: &mut ProgramBuilder) -> ContractId {
+fn integer(builder: &mut ModuleBuilder) -> ContractId {
     builder.contract(Contract::Kind(ValueType::I64)).unwrap()
 }
-fn tuple(builder: &mut ProgramBuilder, fields: &[Option<ContractId>]) -> ContractId {
+fn tuple(builder: &mut ModuleBuilder, fields: &[Option<ContractId>]) -> ContractId {
     builder.contract(Contract::Tuple(fields)).unwrap()
 }
 fn body(types: &[ValueType]) -> Asm {
@@ -42,7 +42,7 @@ fn body(types: &[ValueType]) -> Asm {
 
 #[test]
 fn nested_result_survives_codec_call_and_aliased_projections() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let i64_type = integer(&mut builder);
     let inner = tuple(&mut builder, &[Some(i64_type)]);
     let outer = tuple(&mut builder, &[Some(inner)]);
@@ -81,9 +81,9 @@ fn nested_result_survives_codec_call_and_aliased_projections() {
         .unwrap();
     let source = builder.build_checked().unwrap();
     let encoded = source.encode();
-    let decoded = Program::decode(&encoded).unwrap();
+    let decoded = Module::decode(&encoded).unwrap();
     assert_eq!(source, decoded);
-    let prepared = verify_program_owned(decoded, &VerifyConfig::default()).unwrap();
+    let prepared = verify_module_owned(decoded, &VerifyConfig::default()).unwrap();
     assert_eq!(prepared.function(make).unwrap().ret_contracts(), &[outer]);
     assert_eq!(
         prepared.function(make).unwrap().ret_types(),
@@ -100,7 +100,7 @@ fn nested_result_survives_codec_call_and_aliased_projections() {
 
 #[test]
 fn local_nested_values_need_no_extra_annotations() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let mut main = body(&[
         ValueType::Unit,
         ValueType::I64,
@@ -135,7 +135,7 @@ fn local_nested_values_need_no_extra_annotations() {
 
 #[test]
 fn statically_wrong_nested_result_reports_member_path() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let i64_type = integer(&mut builder);
     let inner = tuple(&mut builder, &[Some(i64_type)]);
     let outer = tuple(&mut builder, &[Some(inner)]);
@@ -189,7 +189,7 @@ fn statically_wrong_nested_result_reports_member_path() {
 
 #[test]
 fn opaque_host_result_is_checked_before_return_and_rolls_back_outputs() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let i64_type = integer(&mut builder);
     let inner = tuple(&mut builder, &[Some(i64_type)]);
     let outer = tuple(&mut builder, &[Some(inner)]);
@@ -274,7 +274,7 @@ fn opaque_host_result_is_checked_before_return_and_rolls_back_outputs() {
 
 #[test]
 fn deep_shared_graph_check_is_bounded_and_nonrecursive() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let mut contract = integer(&mut builder);
     for _ in 0..2048 {
         contract = tuple(&mut builder, &[Some(contract), Some(contract)]);
@@ -332,7 +332,7 @@ fn absent_signature_ids_are_rejected_before_any_kind_is_interned() {
     use execution_tape::asm::{AsmError, ContractRef, Reg};
     use execution_tape::contract::ContractBuildError;
     for position in 0..3 {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let (args, rets) = match position {
             0 => (vec![], vec![ContractRef::Id(ContractId(0))]),
             1 => (vec![ContractRef::Id(ContractId(0))], vec![]),
@@ -375,7 +375,7 @@ fn absent_signature_ids_are_rejected_before_any_kind_is_interned() {
 #[test]
 fn branches_and_aliased_selects_keep_common_nested_structure() {
     for select in [false, true] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let mut asm = body(&[
             ValueType::Unit,
             ValueType::Bool,
@@ -431,7 +431,7 @@ fn branches_and_aliased_selects_keep_common_nested_structure() {
 
 #[test]
 fn one_handle_must_satisfy_each_distinct_contract() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let integer = integer(&mut builder);
     let boolean = builder.contract(Contract::Kind(ValueType::Bool)).unwrap();
     let ints = tuple(&mut builder, &[Some(integer)]);
@@ -470,7 +470,7 @@ fn one_handle_must_satisfy_each_distinct_contract() {
 
 #[test]
 fn successful_proofs_do_not_survive_reset_and_numeric_handle_reuse() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let integer = integer(&mut builder);
     let tuple = tuple(&mut builder, &[Some(integer)]);
     let mut asm = body(&[ValueType::Unit, ValueType::Agg]);
@@ -520,9 +520,9 @@ fn successful_proofs_do_not_survive_reset_and_numeric_handle_reuse() {
 #[test]
 fn even_unused_nominal_refinements_must_match_the_schema() {
     use execution_tape::contract::ContractDefinitionError;
-    use execution_tape::program::{StructTypeDef, TypeId};
+    use execution_tape::module::{StructTypeDef, TypeId};
     for mode in 0..4 {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let integer = integer(&mut builder);
         let boolean = builder.contract(Contract::Kind(ValueType::Bool)).unwrap();
         let schema = builder.struct_type(StructTypeDef {
@@ -561,7 +561,7 @@ fn rejected_root_candidate_is_retained_and_checked_during_replay() {
     use execution_tape::recording::{RecordLimits, Recorder, ReplayOutcome};
     use execution_tape::trace::TraceSink;
     use std::sync::Arc;
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let integer = integer(&mut builder);
     let inner = tuple(&mut builder, &[Some(integer)]);
     let outer = tuple(&mut builder, &[Some(inner)]);
@@ -628,7 +628,7 @@ fn opaque_results_fail_at_the_callee_return_for_all_call_forms() {
     impl TraceSink for Completions {
         fn instr_end(
             &mut self,
-            _: &Program,
+            _: &Module,
             location: TraceLocation,
             _: Option<TraceLocation>,
             outcome: TraceOutcome<'_>,
@@ -639,7 +639,7 @@ fn opaque_results_fail_at_the_callee_return_for_all_call_forms() {
         }
         fn scope_exit(
             &mut self,
-            _: &Program,
+            _: &Module,
             kind: ScopeKind,
             _: usize,
             _location: TraceLocation,
@@ -652,7 +652,7 @@ fn opaque_results_fail_at_the_callee_return_for_all_call_forms() {
         }
     }
     for mode in 0..3 {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let integer = integer(&mut builder);
         let required = tuple(&mut builder, &[Some(integer)]);
         let import = builder.host_sig_for(
@@ -795,7 +795,7 @@ fn opaque_results_fail_at_the_callee_return_for_all_call_forms() {
 
 #[test]
 fn contract_work_limit_has_exact_accounting_and_boundary_context() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let integer = integer(&mut builder);
     let required = tuple(&mut builder, &[Some(integer)]);
     let mut asm = body(&[ValueType::Unit, ValueType::Agg, ValueType::Agg]);
@@ -856,7 +856,7 @@ fn replace_wire_section(bytes: &[u8], tag: u8, replacement: &[u8]) -> Vec<u8> {
 
 #[test]
 fn wire_contracts_normalize_duplicates_and_reject_invalid_topology() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let integer = integer(&mut builder);
     let required = tuple(&mut builder, &[Some(integer)]);
     let mut asm = body(&[ValueType::Unit, ValueType::Agg]);
@@ -875,7 +875,7 @@ fn wire_contracts_normalize_duplicates_and_reject_invalid_topology() {
     // Two equivalent I64 nodes followed by tuple[second I64]. Signature references raw node 2.
     let duplicate = replace_wire_section(&bytes, 12, &[3, 0, 2, 0, 2, 1, 1, 1, 1]);
     let duplicate = replace_wire_section(&duplicate, 7, &[1, 1, 2, 0, 0, 0]);
-    let decoded = Program::decode(&duplicate).unwrap();
+    let decoded = Module::decode(&duplicate).unwrap();
     assert_eq!(decoded, source);
     assert_eq!(decoded.encode(), bytes);
     for bad in [
@@ -885,20 +885,17 @@ fn wire_contracts_normalize_duplicates_and_reject_invalid_topology() {
         vec![1, 9],
     ] {
         let bad = replace_wire_section(&bytes, 12, &bad);
-        assert!(Program::decode(&bad).is_err());
+        assert!(Module::decode(&bad).is_err());
     }
     for prefix in 0..bytes.len() {
-        assert!(
-            Program::decode(&bytes[..prefix]).is_err(),
-            "prefix {prefix}"
-        );
+        assert!(Module::decode(&bytes[..prefix]).is_err(), "prefix {prefix}");
     }
 }
 
 #[test]
 fn nested_struct_and_array_results_propagate_without_retaining_temporaries() {
-    use execution_tape::program::StructTypeDef;
-    let mut b = ProgramBuilder::new();
+    use execution_tape::module::StructTypeDef;
+    let mut b = ModuleBuilder::new();
     let integer = integer(&mut b);
     let leaf = tuple(&mut b, &[Some(integer)]);
     let struct_id = b.struct_type(StructTypeDef {
@@ -955,8 +952,8 @@ fn nested_struct_and_array_results_propagate_without_retaining_temporaries() {
         )
         .unwrap();
     let source = b.build_checked().unwrap();
-    let program = verify_program_owned(
-        Program::decode(&source.encode()).unwrap(),
+    let program = verify_module_owned(
+        Module::decode(&source.encode()).unwrap(),
         &VerifyConfig::default(),
     )
     .unwrap();
@@ -972,7 +969,7 @@ fn nested_struct_and_array_results_propagate_without_retaining_temporaries() {
 
 #[test]
 fn recursive_functions_use_declared_finite_result_contracts() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = integer(&mut b);
     let result = tuple(&mut b, &[Some(integer)]);
     let entry = b
@@ -1025,8 +1022,8 @@ fn recursive_functions_use_declared_finite_result_contracts() {
 #[test]
 fn struct_and_array_identity_is_structural_and_empty_arrays_are_vacuous() {
     use execution_tape::aggregates::AggShape;
-    use execution_tape::program::StructTypeDef;
-    let mut b = ProgramBuilder::new();
+    use execution_tape::module::StructTypeDef;
+    let mut b = ModuleBuilder::new();
     let integer = integer(&mut b);
     let leaf = tuple(&mut b, &[Some(integer)]);
     let schema = b.struct_type(StructTypeDef {
@@ -1070,7 +1067,7 @@ fn struct_and_array_identity_is_structural_and_empty_arrays_are_vacuous() {
     let mut source = b.build();
     source.types.structs.push(source.types.structs[0].clone());
     source.types.array_elems.push(ValueType::Agg);
-    let program = verify_program_owned(source, &VerifyConfig::default()).unwrap();
+    let program = verify_module_owned(source, &VerifyConfig::default()).unwrap();
     let mut vm = Vm::new(TestHost(Value::Unit), Limits::default());
     let unit = vm.install(program).unwrap();
     let run = |vm: &mut Vm<TestHost>, entry, value| {
@@ -1128,7 +1125,7 @@ fn struct_and_array_identity_is_structural_and_empty_arrays_are_vacuous() {
 #[test]
 fn opaque_calls_erase_previous_projection_facts() {
     for mode in 0..3 {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let mut producer = body(&[ValueType::Unit, ValueType::Agg]);
         producer.tuple_new(Reg(1), &[]).ret(Reg::EFFECT, &[Reg(1)]);
         let target = b
@@ -1198,7 +1195,7 @@ fn opaque_calls_erase_previous_projection_facts() {
 
 #[test]
 fn aliased_opaque_member_does_not_inherit_its_containers_shape() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let opaque = b.contract(Contract::Kind(ValueType::Agg)).unwrap();
     let outer = tuple(&mut b, &[Some(opaque)]);
     let mut main = body(&[ValueType::Unit, ValueType::Agg, ValueType::I64]);
@@ -1226,7 +1223,7 @@ fn aliased_opaque_member_does_not_inherit_its_containers_shape() {
 
 #[test]
 fn a_turns_contract_allowance_replaces_the_vms_limit() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let integer = integer(&mut builder);
     let required = tuple(&mut builder, &[Some(integer)]);
     let mut asm = body(&[ValueType::Unit, ValueType::Agg, ValueType::Agg]);

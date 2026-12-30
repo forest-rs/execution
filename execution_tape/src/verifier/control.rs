@@ -12,15 +12,10 @@
 use super::{VerifyError, check_expected, tags};
 use crate::bytecode::Instr;
 use crate::contract::ContractKinds;
-use crate::program::{CallSigId, Pc, Program, Reg, RegisterTypes, TagId, ValueType};
+use crate::module::{CallSigId, Module, Pc, Reg, RegisterTypes, TagId, ValueType};
 use crate::value::FuncId;
 
-fn call_sig_in_bounds(
-    program: &Program,
-    func: FuncId,
-    pc: u32,
-    id: u32,
-) -> Result<(), VerifyError> {
+fn call_sig_in_bounds(program: &Module, func: FuncId, pc: u32, id: u32) -> Result<(), VerifyError> {
     if program.call_sig(CallSigId(id)).is_none() {
         return Err(VerifyError::CallSigOutOfBounds {
             func,
@@ -31,7 +26,7 @@ fn call_sig_in_bounds(
     Ok(())
 }
 
-fn tag_in_bounds(program: &Program, func: FuncId, pc: u32, tag: u32) -> Result<(), VerifyError> {
+fn tag_in_bounds(program: &Module, func: FuncId, pc: u32, tag: u32) -> Result<(), VerifyError> {
     if program.tag(TagId(tag)).is_none() {
         return Err(VerifyError::TagOutOfBounds {
             func,
@@ -44,7 +39,7 @@ fn tag_in_bounds(program: &Program, func: FuncId, pc: u32, tag: u32) -> Result<(
 
 /// Checks that every call signature and tag an instruction names exists.
 pub(super) fn check_ids(
-    program: &Program,
+    program: &Module,
     func: FuncId,
     pc: u32,
     instr: &Instr,
@@ -69,7 +64,7 @@ pub(super) fn check_ids(
 }
 
 /// Argument and result contract counts of a verified call signature.
-fn sig_arity(program: &Program, call_sig: u32) -> (usize, usize) {
+fn sig_arity(program: &Module, call_sig: u32) -> (usize, usize) {
     let entry = program
         .call_sig(CallSigId(call_sig))
         .expect("checked call signature");
@@ -80,7 +75,7 @@ fn sig_arity(program: &Program, call_sig: u32) -> (usize, usize) {
 ///
 /// `require_r0` rejects an effect operand other than `r0`, as for calls.
 pub(super) fn check_structure(
-    program: &Program,
+    program: &Module,
     func: FuncId,
     pc: u32,
     instr: &Instr,
@@ -169,7 +164,7 @@ pub(super) fn check_structure(
 
 /// Checks each register's declared kind against the instruction's signature or tag.
 pub(super) fn check_types(
-    program: &Program,
+    program: &Module,
     func: FuncId,
     pc: u32,
     instr: &Instr,

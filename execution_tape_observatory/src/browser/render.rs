@@ -11,8 +11,8 @@ use crate::{
 use execution_tape::disasm::{
     CallTarget, FunctionDisassembly, InputIndex, InstrView, Operands, RegList,
 };
+use execution_tape::module::{ConstEntry, ConstId, HostSigId, Module, Pc, Reg};
 use execution_tape::opcode::Opcode;
-use execution_tape::program::{ConstEntry, ConstId, HostSigId, Pc, Program, Reg};
 use execution_tape::verifier::{FactOrigin, InstructionFacts, ValueFact};
 use ratatui::{
     Frame,
@@ -22,7 +22,7 @@ use ratatui::{
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
 
-pub(super) fn constant(program: &Program, index: usize) -> String {
+pub(super) fn constant(program: &Module, index: usize) -> String {
     let id = ConstId(u32::try_from(index).unwrap_or(u32::MAX));
     match program.const_pool.get(index) {
         Some(ConstEntry::Unit) => "()".into(),
@@ -222,7 +222,7 @@ pub(super) fn details(view: &Browser<'_>) -> Vec<String> {
                     program,
                     HostSigId(u32::try_from(index).unwrap_or(u32::MAX)),
                 ));
-                lines.push(format!("Program-local import #{index}"));
+                lines.push(format!("Module-local import #{index}"));
                 lines.push("Host implementation is not loaded or called.".into());
             }
         }
@@ -296,7 +296,7 @@ fn value_fact(table: &execution_tape::contract::ContractTable, fact: ValueFact) 
         ValueFact::Contract(id) => {
             if table.get(id)
                 == Some(execution_tape::contract::Contract::Kind(
-                    execution_tape::program::ValueType::Agg,
+                    execution_tape::module::ValueType::Agg,
                 ))
             {
                 "aggregate (shape unknown)".into()
@@ -311,7 +311,7 @@ fn value_fact(table: &execution_tape::contract::ContractTable, fact: ValueFact) 
 pub(super) fn facts(
     facts: &InstructionFacts<'_>,
     instruction: InstrView<'_>,
-    program: &Program,
+    program: &Module,
     source: &FunctionDisassembly<'_>,
 ) -> Vec<String> {
     if !facts.reachable() {
@@ -456,9 +456,9 @@ pub(super) fn facts(
 
 fn result_contracts(
     lines: &mut Vec<String>,
-    program: &Program,
+    program: &Module,
     registers: RegList<'_>,
-    range: execution_tape::program::ByteRange,
+    range: execution_tape::module::ByteRange,
     title: &str,
 ) {
     if registers.is_empty() && range.len == 0 {
@@ -538,7 +538,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, view: &mut Browser<'_>) {
             Line::from(format!(
                 " {}",
                 view.program
-                    .program_name
+                    .module_name
                     .and_then(|id| view.program.symbol_str(id).ok())
                     .map_or_else(
                         || "Unnamed compiled program".into(),

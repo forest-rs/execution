@@ -3,7 +3,7 @@
 
 //! The private ABI conventions shared by the example frontend and its language runtime.
 
-use execution_tape::program::HostTypeId;
+use execution_tape::module::HostTypeId;
 
 pub(super) const RESTART_TOKEN: HostTypeId = HostTypeId(1);
 

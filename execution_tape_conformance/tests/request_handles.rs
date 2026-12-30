@@ -4,10 +4,10 @@
 //! Handles read from a yielded request stay valid until the turn commits or rolls back.
 
 use execution_tape::{
-    asm::{FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     contract::Contract,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::ValueType,
+    module::ValueType,
     value::{FuncId, FuncRef, Value},
     vm::{Limits, RunStatus, TurnOptions, Vm},
 };
@@ -34,7 +34,7 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 struct Fixture {
-    program: execution_tape::verifier::VerifiedProgram,
+    program: execution_tape::verifier::VerifiedModule,
     entry: FuncId,
     make: FuncId,
     nested: FuncId,
@@ -43,7 +43,7 @@ struct Fixture {
 /// `entry` passes a fresh tuple and a function to `ask`; `make` allocates a closure and `nested`
 /// yields an `inner` request from inside a callback. `wrap` boxes an aggregate.
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {

@@ -3,7 +3,7 @@
 
 use super::flow::Flow;
 use execution_tape::disasm::{FunctionDisassembly, disassemble_function};
-use execution_tape::program::{Pc, Program, Reg};
+use execution_tape::module::{Module, Pc, Reg};
 use execution_tape::recording::{
     AggregateId, CallStack, ControlAction, ControlCommand, GuestReturn, HostCall, HostOutcome,
     Outcome, RecordedValue, Recording, ReplayOutcome,
@@ -56,24 +56,24 @@ pub(super) struct View<'a> {
 
 impl<'a> View<'a> {
     /// The program a recorded unit runs; locations of any unit resolve through it.
-    pub(super) fn code(&self, unit: UnitId) -> &'a Program {
+    pub(super) fn code(&self, unit: UnitId) -> &'a Module {
         let record = self.record;
         record
             .unit(unit)
-            .map_or_else(|| record.program().program(), |unit| unit.program.program())
+            .map_or_else(|| record.module().module(), |unit| unit.program.module())
     }
 
     /// The program [`Self::source`] disassembles.
-    pub(super) fn source_code(&self) -> &'a Program {
+    pub(super) fn source_code(&self) -> &'a Module {
         match self.source_unit {
             Some(unit) => self.code(unit),
-            None => self.record.program().program(),
+            None => self.record.module().module(),
         }
     }
 
     /// Whether the bound source map describes `unit`'s program: it maps the entry program only.
     fn mapped(&self, unit: UnitId) -> bool {
-        core::ptr::eq(self.code(unit), self.record.program().program())
+        core::ptr::eq(self.code(unit), self.record.module().module())
     }
 
     #[cfg(test)]
@@ -300,9 +300,9 @@ impl<'a> View<'a> {
             let code = self
                 .record
                 .unit(location.unit)
-                .map_or_else(|| self.record.program(), |unit| &**unit.program);
+                .map_or_else(|| self.record.module(), |unit| &**unit.program);
             self.fact_analysis =
-                execution_tape::verifier::ProgramAnalysis::from(code).function(location.func);
+                execution_tape::verifier::ModuleAnalysis::from(code).function(location.func);
             self.fact_function = Some((location.unit, location.func));
         }
         let Some(facts) = self

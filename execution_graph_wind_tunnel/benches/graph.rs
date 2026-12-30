@@ -12,13 +12,13 @@ use execution_graph::{ExecutionGraph, HostOpId, ResourceKey, TapeExecutor};
 
 /// Graph whose nodes are tape programs calling into host `H`.
 type TapeGraph<H> = ExecutionGraph<TapeExecutor<H>>;
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{
     Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash, ValueRef, sig_hash,
 };
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::Limits;
 
 /// Entry point for `execution_graph` wind-tunnel benchmarks.
@@ -55,8 +55,8 @@ impl Host for NopHost {
     }
 }
 
-fn build_identity_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
-    let mut pb = ProgramBuilder::new();
+fn build_identity_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
+    let mut pb = ModuleBuilder::new();
     let mut a = Asm::new();
     a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
     a.ret(Reg::EFFECT, &[Reg(1)]);
@@ -98,9 +98,9 @@ fn build_chain_graph(len: usize) -> (TapeGraph<NopHost>, execution_graph::NodeId
 fn build_wide_input_program(
     input_count: usize,
     output_name: &str,
-) -> (Arc<VerifiedProgram>, FuncId) {
+) -> (Arc<VerifiedModule>, FuncId) {
     // fn wide(in0, in1, ..., inN) -> i64 { in0 }
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let mut a = Asm::new();
     let mut kinds = vec![ValueType::I64; input_count + 1];
     kinds[0] = ValueType::Unit;
@@ -294,14 +294,14 @@ impl Host for FlappingOrderHost {
     }
 }
 
-fn build_flap_reads_program() -> (Arc<VerifiedProgram>, FuncId, HostOpId) {
+fn build_flap_reads_program() -> (Arc<VerifiedModule>, FuncId, HostOpId) {
     let host_sig = HostSig {
         args: vec![],
         rets: vec![ValueType::I64],
     };
     let op = HostOpId::new(sig_hash(&host_sig).0);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let host_sig_id = pb.host_sig_for("flap_reads_i64", host_sig);
 
     let mut a = Asm::new();
@@ -447,14 +447,14 @@ impl Host for ParamHost {
     }
 }
 
-fn build_param_program() -> (Arc<VerifiedProgram>, FuncId, HostOpId) {
+fn build_param_program() -> (Arc<VerifiedModule>, FuncId, HostOpId) {
     let host_sig = HostSig {
         args: vec![ValueType::U64],
         rets: vec![ValueType::I64],
     };
     let op = HostOpId::new(sig_hash(&host_sig).0);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let host_sig_id = pb.host_sig_for("param_i64", host_sig);
 
     let mut a = Asm::new();
@@ -558,9 +558,9 @@ fn bench_disjoint_chains_host_key(c: &mut Criterion) {
     group.finish();
 }
 
-fn build_add2_program(output_name: &str) -> (Arc<VerifiedProgram>, FuncId) {
+fn build_add2_program(output_name: &str) -> (Arc<VerifiedModule>, FuncId) {
     // fn add2(a: i64, b: i64) -> i64 { a + b }
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let mut a = Asm::new();
     a.set_register_types(vec![
         ValueType::Unit,

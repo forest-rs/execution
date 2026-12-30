@@ -5,12 +5,12 @@
 
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{Asm, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::{Program, ValueType},
+    module::{Module, ValueType},
     trace::TraceMask,
     value::{FuncId, Value},
-    verifier::{ProgramAnalysis, ValueFact, VerifyConfig, verify_program_owned},
+    verifier::{ModuleAnalysis, ValueFact, VerifyConfig, verify_module_owned},
     vm::{Limits, RunStatus, TurnOptions, Vm},
 };
 
@@ -205,8 +205,8 @@ fn emit(expr: &Expr, body: &mut Asm, helper: FuncId) -> Reg {
     dst
 }
 
-fn compile(expr: &Expr) -> (Program, Reg) {
-    let mut builder = ProgramBuilder::new();
+fn compile(expr: &Expr) -> (Module, Reg) {
+    let mut builder = ModuleBuilder::new();
     let sig = FunctionSig {
         arg_types: vec![ValueType::I64],
         ret_types: vec![ValueType::I64],
@@ -247,9 +247,9 @@ impl Host for NoHost {
 fn check(expr: &Expr, input: i64) -> Result<(), String> {
     let (program, _) = compile(expr);
     // Execute both the authored program and its actual wire roundtrip.
-    let decoded = Program::decode(&program.encode()).map_err(|e| format!("decode: {e:?}"))?;
+    let decoded = Module::decode(&program.encode()).map_err(|e| format!("decode: {e:?}"))?;
     for program in [program, decoded] {
-        let verified = verify_program_owned(program, &VerifyConfig::default())
+        let verified = verify_module_owned(program, &VerifyConfig::default())
             .map_err(|e| format!("verify: {e:?}"))?;
         let output = {
             let mut vm = Vm::new(NoHost, Limits::default());
@@ -309,13 +309,13 @@ fn generated_guests_match_model_and_reject_corrupted_declarations() {
         let offset = malformed.functions[0].register_types.offset as usize + result.0 as usize;
         malformed.register_type_ids[offset] = wrong_kind;
         assert!(
-            verify_program_owned(malformed, &VerifyConfig::default()).is_err(),
+            verify_module_owned(malformed, &VerifyConfig::default()).is_err(),
             "seed={seed}"
         );
         let (mut truncated, _) = compile(&expr);
         truncated.functions[0].bytecode.len -= 1;
         assert!(
-            verify_program_owned(truncated, &VerifyConfig::default()).is_err(),
+            verify_module_owned(truncated, &VerifyConfig::default()).is_err(),
             "truncated return, seed={seed}"
         );
     }
@@ -351,8 +351,8 @@ fn shrinker_preserves_failure_and_reaches_a_local_minimum() {
 fn paused_registers_match_the_function_analysis_at_every_step() {
     for seed in 0..64 {
         let (program, _) = compile(&Random(seed).expr(4));
-        let verified = verify_program_owned(program, &VerifyConfig::default()).unwrap();
-        let analysis = ProgramAnalysis::from(&verified);
+        let verified = verify_module_owned(program, &VerifyConfig::default()).unwrap();
+        let analysis = ModuleAnalysis::from(&verified);
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(verified.clone()).unwrap();
         let args = [Value::I64(seed as i64)];

@@ -18,13 +18,13 @@ use execution_graph::{
     ExecutionGraph, GraphError, ReportDetailMask, ResourceKey, RunDetailReport, TapeError,
     TapeExecutor,
 };
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{
     Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash, ValueRef, sig_hash,
 };
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::Limits;
 
 type TaxGraph = ExecutionGraph<TapeExecutor<TaxHost>>;
@@ -61,10 +61,10 @@ impl Host for TaxHost {
     }
 }
 
-fn program_price_subtotal() -> (Arc<VerifiedProgram>, FuncId) {
+fn program_price_subtotal() -> (Arc<VerifiedModule>, FuncId) {
     // fn price_subtotal(qty: i64, unit_price: i64) -> i64 { qty * unit_price }
-    let mut pb = ProgramBuilder::new();
-    pb.set_program_name("tax_price_subtotal_program");
+    let mut pb = ModuleBuilder::new();
+    pb.set_module_name("tax_price_subtotal_program");
     let mut a = Asm::new();
     let mut kinds = vec![ValueType::I64; 4];
     kinds[0] = ValueType::Unit;
@@ -86,10 +86,10 @@ fn program_price_subtotal() -> (Arc<VerifiedProgram>, FuncId) {
     (Arc::new(pb.build_verified().unwrap()), f)
 }
 
-fn program_tax_amount() -> (Arc<VerifiedProgram>, FuncId) {
+fn program_tax_amount() -> (Arc<VerifiedModule>, FuncId) {
     // fn tax_amount(subtotal: i64) -> i64 { subtotal * host.tax_rate_bp() / 10000 }
-    let mut pb = ProgramBuilder::new();
-    pb.set_program_name("tax_amount_program");
+    let mut pb = ModuleBuilder::new();
+    pb.set_module_name("tax_amount_program");
     let sig = HostSig {
         args: vec![],
         rets: vec![ValueType::I64],
@@ -120,10 +120,10 @@ fn program_tax_amount() -> (Arc<VerifiedProgram>, FuncId) {
     (Arc::new(pb.build_verified().unwrap()), f)
 }
 
-fn program_total() -> (Arc<VerifiedProgram>, FuncId) {
+fn program_total() -> (Arc<VerifiedModule>, FuncId) {
     // fn total(subtotal: i64, tax: i64) -> i64 { subtotal + tax }
-    let mut pb = ProgramBuilder::new();
-    pb.set_program_name("tax_total_program");
+    let mut pb = ModuleBuilder::new();
+    pb.set_module_name("tax_total_program");
     let mut a = Asm::new();
     let mut kinds = vec![ValueType::I64; 4];
     kinds[0] = ValueType::Unit;

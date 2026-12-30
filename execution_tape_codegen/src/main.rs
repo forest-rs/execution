@@ -1398,7 +1398,7 @@ fn generate_instr_operands(spec: Spec, src: &Path) -> Result<String> {
     out.push('\n');
 
     out.push_str("use crate::bytecode::Instr;\n");
-    out.push_str("use crate::program::{ConstId, ElemTypeId, HostSigId, TypeId};\n");
+    out.push_str("use crate::module::{ConstId, ElemTypeId, HostSigId, TypeId};\n");
     out.push_str("use crate::value::FuncId;\n\n");
 
     out.push_str("#[rustfmt::skip]\n");
@@ -1768,7 +1768,7 @@ mod tests {
             #[allow(dead_code, reason="fixture tests generated iteration")]
             #[path={iterator:?}] mod register_operands;
             #[allow(dead_code, reason="the iterator names registers by this type")]
-            mod program {{
+            mod module {{
                 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
                 pub struct Reg(pub u32);
             }}

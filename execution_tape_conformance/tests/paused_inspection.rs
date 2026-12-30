@@ -7,13 +7,13 @@ use execution_tape::trace::CodeLocation;
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{HostTypeId, Pc, ValueType},
+    module::{HostTypeId, Pc, ValueType},
     source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping},
     trace::TraceLocation,
     value::{FuncId, Obj, ObjHandle, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, ObjectRootOrigin, RunStatus, TurnOptions, Vm},
 };
 
@@ -38,8 +38,8 @@ impl Host for NoHost {
     }
 }
 
-fn calls() -> (VerifiedProgram, FuncId, Pc, Pc) {
-    let mut b = ProgramBuilder::new();
+fn calls() -> (VerifiedModule, FuncId, Pc, Pc) {
+    let mut b = ModuleBuilder::new();
     let child = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(OBJECT)],
@@ -203,7 +203,7 @@ fn paused_call_sites_resolve_to_exact_authored_source() {
     let (p, entry, first, _) = calls();
     let text = "first(receiver)\nsecond(receiver)\n";
     let map = SourceMap::new(
-        p.program(),
+        p.module(),
         vec![SourceDocument {
             name: "methods.expr".into(),
             text: text.into(),
@@ -219,7 +219,7 @@ fn paused_call_sites_resolve_to_exact_authored_source() {
         SourceLimits::default(),
     )
     .unwrap();
-    let bound = map.bind(p.program()).unwrap();
+    let bound = map.bind(p.module()).unwrap();
     let args = [Value::Obj(object(42))];
     let mut vm = Vm::new(NoHost, Limits::default());
     let unit = vm.install(p.clone()).unwrap();
@@ -263,7 +263,7 @@ impl Host for Store {
 
 #[test]
 fn conservative_roots_support_a_real_host_collection_between_quanta() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let new = b.host_sig_for(
         "new",
         HostSig {
@@ -352,7 +352,7 @@ fn conservative_roots_support_a_real_host_collection_between_quanta() {
 #[test]
 fn indirect_functions_and_closures_keep_real_activation_and_environment_roots() {
     for closure in [false, true] {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let child = b
             .declare_function(FunctionSig {
                 arg_types: vec![if closure {

@@ -5,16 +5,16 @@
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use execution_tape::disasm::disassemble_function;
-use execution_tape::program::{Program, Reg};
+use execution_tape::module::{Module, Reg};
 use execution_tape::value::FuncId;
-use execution_tape::verifier::{ProgramAnalysis, ValueFact, VerifyConfig};
+use execution_tape::verifier::{ModuleAnalysis, ValueFact, VerifyConfig};
 use std::{hint::black_box, time::Duration};
 
 #[path = "support/programs.rs"]
 mod programs;
 
 fn inspect(c: &mut Criterion) {
-    let cases: [(&str, Program); 3] = [
+    let cases: [(&str, Module); 3] = [
         ("straight256", programs::straight_line(256)),
         ("diamonds16x64", programs::diamonds(16, 64)),
         ("tuples64", programs::tuples(64)),
@@ -22,7 +22,7 @@ fn inspect(c: &mut Criterion) {
     let mut group = c.benchmark_group("optional_inspection");
     for (name, program) in cases {
         // The borrowed proof is constructed once. Normal verification is measured by `verifier`.
-        let proof = ProgramAnalysis::new(&program, &VerifyConfig::default()).unwrap();
+        let proof = ModuleAnalysis::new(&program, &VerifyConfig::default()).unwrap();
         let pcs: Vec<_> = disassemble_function(&program, FuncId(0))
             .unwrap()
             .instrs()

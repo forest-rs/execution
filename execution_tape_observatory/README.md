@@ -108,7 +108,7 @@ cargo run -p execution_tape_examples --bin observatory -- --program .local/demo.
 
 The file browser verifies the decoded program once. Rejected programs remain inspectable and
 open at the reported function/instruction when one is available; `d` returns to that diagnostic.
-Program-wide failures do not invent an instruction location. A file that cannot be decoded reports
+Module-wide failures do not invent an instruction location. A file that cannot be decoded reports
 an error before terminal mode starts. Files are limited to 64 MiB of encoded input; decoded data and
 verification use additional memory. Successfully displaying a rejected program is a successful
 browser turn; both the program header and the Details panel title explicitly say
@@ -231,7 +231,7 @@ The built-in recording demo enables a bounded history and explicit operand watch
 Use one configured browser for interactive and headless views:
 
 ```rust,no_run
-# fn example(program: &execution_tape::program::Program, sources: &execution_tape::source::SourceMap) -> Result<(), Box<dyn std::error::Error>> {
+# fn example(program: &execution_tape::module::Module, sources: &execution_tape::source::SourceMap) -> Result<(), Box<dyn std::error::Error>> {
 use execution_tape_observatory::ProgramBrowser;
 let browser = ProgramBrowser::new(program).sources(sources)?;
 let text = browser.render_text(120, 36)?;
@@ -256,7 +256,7 @@ Frontends can construct/export maps and headless tools can bind/query them using
 `byte_column` fields. Observatory consumes the same map and adds terminal-cell layout.
 
 `SourceMap::new` validates documents/ranges, duplicate locations and exact instruction boundaries.
-`bind` compares the full canonical `Program::encode()` bytes, including constants, imports and
+`bind` compares the full canonical `Module::encode()` bytes, including constants, imports and
 contracts. Equal decoded programs can share a map; a changed program is rejected before terminal
 modes begin. Snapshots are the exact text supplied by the frontend, with no automatic reload from
 possibly changed files. Source correctness remains the frontend's responsibility.

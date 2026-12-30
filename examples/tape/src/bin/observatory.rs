@@ -6,10 +6,10 @@
 #[path = "observatory/cli.rs"]
 mod cli;
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{HostContext, HostError, HostSig, ValueRef};
 use execution_tape::host_binding::HostFunctions;
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::recording::{
     InstructionCapture, RecordLimits, Recorder, Recording, RegisterWatch,
 };
@@ -79,8 +79,8 @@ fn demo_recording() -> Result<Recording, Box<dyn std::error::Error>> {
     let mut functions = HostFunctions::new();
     functions.register("read_sample", read.clone(), read_sample)?;
     functions.register("store_result", store.clone(), store_result)?;
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("Double and sum three samples");
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("Double and sum three samples");
     let read = builder.host_sig_for("read_sample", read);
     let store = builder.host_sig_for("store_result", store);
     let mut sample = Asm::new();
@@ -157,11 +157,11 @@ fn demo_recording() -> Result<Recording, Box<dyn std::error::Error>> {
     let program = Arc::new(builder.build_verified()?);
     let bindings = functions.bind(&program)?;
     let mut vm = Vm::new(bindings.with_state(Stored::new()), Limits::default());
-    let watches = (0..program.program().functions.len())
+    let watches = (0..program.module().functions.len())
         .flat_map(|index| {
             let func =
                 execution_tape::value::FuncId(u32::try_from(index).expect("demo function count"));
-            let source = execution_tape::disasm::disassemble_function(program.program(), func)
+            let source = execution_tape::disasm::disassemble_function(program.module(), func)
                 .expect("demo source");
             source
                 .instrs()
@@ -206,7 +206,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     match options.action {
         Action::Help => print!("{}", cli::HELP),
-        Action::Program(path) => {
+        Action::Module(path) => {
             let program = cli::load_program(&path)?;
             let sources = options
                 .sources
@@ -230,7 +230,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         Action::WriteDemo(path) => {
             let record = demo_recording()?;
-            let bytes = record.program().program().encode();
+            let bytes = record.module().module().encode();
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

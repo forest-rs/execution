@@ -5,17 +5,17 @@
 
 use std::sync::Arc;
 
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{
     Host, HostContext, HostError, HostSig, SigHash, ValueRef, sig_hash_slices,
 };
-use execution_tape::program::{Program, ValueType};
+use execution_tape::module::{Module, ValueType};
 use execution_tape::recording::{
     HostOutcome, RecordLimits, RecordedValue, Recorder, ReplayOutcome,
 };
 use execution_tape::trace::TraceSink;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::{VerifiedProgram, VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{VerifiedModule, VerifyConfig, verify_module_owned};
 use execution_tape::vm::{Limits, Vm};
 
 const W32: [ValueType; 3] = [ValueType::I32, ValueType::U32, ValueType::F32];
@@ -42,8 +42,8 @@ impl Host for Echo {
 
 /// `f(cond, i, u, f)` passes the 32-bit values through a host call, a tuple, `select` and `mov`,
 /// and returns them in their original order. Round-tripped through the wire format.
-fn program() -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+fn program() -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let echo = builder.host_sig_for(
         "echo",
         HostSig {
@@ -84,8 +84,8 @@ fn program() -> Arc<VerifiedProgram> {
     body.ret(Reg::EFFECT, &moved);
     builder.define_function(id, body).unwrap();
     let bytes = builder.build().encode();
-    let program = Program::decode(&bytes).unwrap();
-    Arc::new(verify_program_owned(program, &VerifyConfig::default()).unwrap())
+    let program = Module::decode(&bytes).unwrap();
+    Arc::new(verify_module_owned(program, &VerifyConfig::default()).unwrap())
 }
 
 fn args(cond: bool, i: i32, u: u32, f: f32) -> Vec<Value> {

@@ -6,10 +6,10 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     callable::Callable,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{HostTypeId, ValueType},
+    module::{HostTypeId, ValueType},
     trace::TraceMask,
     value::{FuncId, Obj, ObjHandle, Value},
     vm::{Limits, RunStatus, TurnOptions, Vm},
@@ -30,7 +30,7 @@ impl Host for NoHost {
     }
 }
 fn stepping(c: &mut Criterion) {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(HostTypeId(1))],
@@ -113,7 +113,7 @@ fn stepping(c: &mut Criterion) {
         group.bench_function(if saved { "saved_once" } else { "unsaved" }, |b| {
             b.iter(|| {
                 let mut fresh = Vm::new(NoHost, Limits::default());
-                let unit = fresh.install(Arc::clone(callable.program())).unwrap();
+                let unit = fresh.install(Arc::clone(callable.module())).unwrap();
                 let mut invocation = fresh
                     .start(
                         callable.at(unit),
@@ -173,7 +173,7 @@ fn stepping(c: &mut Criterion) {
 }
 
 fn callback_free_calls(c: &mut Criterion) {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let caller = b
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -225,8 +225,8 @@ fn callback_free_calls(c: &mut Criterion) {
 ///
 /// Every function has `padding + 9` registers of mixed kinds, a branch diamond before its call and
 /// one register first written after it, so frames have both initialized and unavailable values.
-fn call_chain(depth: u32, padding: usize) -> execution_tape::verifier::VerifiedProgram {
-    let mut b = ProgramBuilder::new();
+fn call_chain(depth: u32, padding: usize) -> execution_tape::verifier::VerifiedModule {
+    let mut b = ModuleBuilder::new();
     let sig = FunctionSig {
         arg_types: vec![ValueType::I64],
         ret_types: vec![ValueType::I64],

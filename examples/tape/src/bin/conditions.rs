@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if static_view {
-        let viewer = execution_tape_observatory::ProgramBrowser::new(fixture.program.program())
+        let viewer = execution_tape_observatory::ProgramBrowser::new(fixture.program.module())
             .sources(&fixture.sources)?;
         if explore {
             viewer.run()?;
@@ -92,11 +92,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = runtime.into_session();
     println!("language policy end: {:?}", session.policy_end);
     let record = &session.recording;
-    let code = record.program();
-    let sources = fixture.sources.bind(code.program())?;
+    let code = record.module();
+    let sources = fixture.sources.bind(code.module())?;
     for event in &session.policy {
         let name = code
-            .program()
+            .module()
             .function_name(event.location.func)
             .unwrap_or("unnamed");
         let source = sources.lookup(event.location);

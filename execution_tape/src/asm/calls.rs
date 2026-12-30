@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// A declared direct, host, indirect or linked call in one [`ProgramBuilder`].
+/// A declared direct, host, indirect or linked call in one [`ModuleBuilder`].
 ///
 /// IDs and registers retain their ordinary program/function-local meaning. This authoring
 /// descriptor does not import code or make a raw ID valid in another builder.
@@ -17,7 +17,7 @@ pub enum CallTarget {
     Host(HostSigId),
     /// A function/closure register with its declared caller-visible signature.
     Indirect {
-        /// Program-local exposed signature; excludes a closure's environment.
+        /// Module-local exposed signature; excludes a closure's environment.
         signature: CallSigId,
         /// Function-local register containing a function or closure.
         callee: Reg,
@@ -93,12 +93,12 @@ pub enum CallBuildError {
     },
     /// An indirect target register contains neither a function nor a closure.
     CalleeKind(ValueType),
-    /// r0 must be declared as Unit; start with [`ProgramBuilder::function_asm`].
+    /// r0 must be declared as Unit; start with [`ModuleBuilder::function_asm`].
     EffectRegister,
     /// Allocating the results would exceed the source register address space.
     RegisterSpace,
     /// A call passes another number of guard keys than its link compares: a guarded link is
-    /// called with [`ProgramBuilder::emit_guarded_call`] and its keys, any other target
+    /// called with [`ModuleBuilder::emit_guarded_call`] and its keys, any other target
     /// without keys.
     GuardKeys {
         /// The link, or `None` when the target is not a link.
@@ -161,7 +161,7 @@ impl fmt::Display for CallBuildError {
                 "indirect call requires Func or Closure, register declares {actual:?}"
             ),
             Self::EffectRegister => f.write_str(
-                "call requires r0 declared as Unit; start with ProgramBuilder::function_asm",
+                "call requires r0 declared as Unit; start with ModuleBuilder::function_asm",
             ),
             Self::RegisterSpace => {
                 f.write_str("call results exceed the u32 register address space")
@@ -190,7 +190,7 @@ impl fmt::Display for CallBuildError {
 }
 impl core::error::Error for CallBuildError {}
 
-/// One argument of [`ProgramBuilder::emit_call_with`]: a register, or a constant that the call
+/// One argument of [`ModuleBuilder::emit_call_with`]: a register, or a constant that the call
 /// loads into a fresh register of its kind immediately before it.
 ///
 /// A [`Reg`] converts to [`Self::Register`]. Strings, `f32`, `f64`, `bool` and [`Decimal`]
@@ -277,17 +277,17 @@ impl From<Decimal> for CallArg<'_> {
     }
 }
 
-/// The arguments of [`ProgramBuilder::emit_call_with`]: a tuple of up to twelve values that
+/// The arguments of [`ModuleBuilder::emit_call_with`]: a tuple of up to twelve values that
 /// convert into [`CallArg`], such as `(handle, "name", 0.5_f32)` where `handle` is a [`Reg`], or
 /// a slice of [`CallArg`].
 ///
 /// A bare integer is neither a register nor a constant, so it does not compile:
 ///
 /// ```compile_fail
-/// # use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+/// # use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 /// # use execution_tape::host::HostSig;
-/// # use execution_tape::program::ValueType;
-/// # let mut program = ProgramBuilder::new();
+/// # use execution_tape::module::ValueType;
+/// # let mut program = ModuleBuilder::new();
 /// # let set = program.host_sig_for("set", HostSig { args: vec![ValueType::Str, ValueType::U32], rets: vec![] });
 /// # let entry = program.declare_function(FunctionSig { arg_types: vec![], ret_types: vec![] }).unwrap();
 /// # let mut body = program.function_asm(entry).unwrap();
@@ -352,7 +352,7 @@ impl Kinds<'_> {
     }
 }
 
-impl ProgramBuilder {
+impl ModuleBuilder {
     /// Returns the source register for one declared function argument, excluding r0.
     ///
     /// Use the returned register in this function's [`Self::function_asm`] body. A closure
@@ -386,8 +386,8 @@ impl ProgramBuilder {
     /// No signatures, authoring state or additional instructions enter the executable format.
     ///
     /// ```
-    /// use execution_tape::{asm::{FunctionSig, ProgramBuilder, Reg}, program::ValueType};
-    /// let mut program = ProgramBuilder::new();
+    /// use execution_tape::{asm::{FunctionSig, ModuleBuilder, Reg}, module::ValueType};
+    /// let mut program = ModuleBuilder::new();
     /// let signature = FunctionSig { arg_types: vec![ValueType::I64], ret_types: vec![ValueType::I64] };
     /// let identity = program.declare_function(&signature)?;
     /// let mut body = program.function_asm(identity)?;
@@ -447,10 +447,10 @@ impl ProgramBuilder {
     /// calls, use [`Self::emit_const`] and pass its register.
     ///
     /// ```
-    /// use execution_tape::asm::{CallArg, FunctionSig, ProgramBuilder, Reg};
+    /// use execution_tape::asm::{CallArg, FunctionSig, ModuleBuilder, Reg};
     /// use execution_tape::host::HostSig;
-    /// use execution_tape::program::ValueType;
-    /// let mut program = ProgramBuilder::new();
+    /// use execution_tape::module::ValueType;
+    /// let mut program = ModuleBuilder::new();
     /// let set = program.host_sig_for(
     ///     "settings.set",
     ///     HostSig { args: vec![ValueType::Str, ValueType::U32, ValueType::F32], rets: vec![] },
@@ -530,10 +530,10 @@ impl ProgramBuilder {
     /// returned as is, without emitting anything.
     ///
     /// ```
-    /// use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+    /// use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
     /// use execution_tape::host::HostSig;
-    /// use execution_tape::program::ValueType;
-    /// let mut program = ProgramBuilder::new();
+    /// use execution_tape::module::ValueType;
+    /// let mut program = ModuleBuilder::new();
     /// let set = program.host_sig_for(
     ///     "settings.set",
     ///     HostSig { args: vec![ValueType::Str, ValueType::F32], rets: vec![] },
@@ -767,7 +767,7 @@ mod tests {
 
     #[test]
     fn declared_calls_execute_with_multiple_empty_and_indirect_results() {
-        let mut program = ProgramBuilder::new();
+        let mut program = ModuleBuilder::new();
         let signature = FunctionSig {
             arg_types: vec![ValueType::I64],
             ret_types: vec![ValueType::I64, ValueType::Bool],
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn denied_call_requests_preserve_bytes_and_register_declarations() {
-        let mut program = ProgramBuilder::new();
+        let mut program = ModuleBuilder::new();
         let signature = FunctionSig {
             arg_types: vec![ValueType::I64],
             ret_types: vec![ValueType::Bool],
@@ -900,7 +900,7 @@ mod tests {
 
     #[test]
     fn authoring_checks_do_not_replace_initialization_or_contract_verification() {
-        let mut program = ProgramBuilder::new();
+        let mut program = ModuleBuilder::new();
         let function = program
             .declare_function(FunctionSig {
                 arg_types: vec![],
@@ -927,8 +927,8 @@ mod tests {
     }
 
     /// Declares `f(f32)` importing `h(str, u32, f32, bool, i64, bytes, str) -> u32`.
-    fn constant_program() -> (ProgramBuilder, Asm, HostSigId, Reg) {
-        let mut program = ProgramBuilder::new();
+    fn constant_program() -> (ModuleBuilder, Asm, HostSigId, Reg) {
+        let mut program = ModuleBuilder::new();
         let h = program.host_sig_for(
             "h",
             HostSig {
@@ -955,7 +955,7 @@ mod tests {
         (program, body, h, argument)
     }
 
-    fn finish(mut program: ProgramBuilder, mut body: Asm) -> Program {
+    fn finish(mut program: ModuleBuilder, mut body: Asm) -> Module {
         body.ret(Reg::EFFECT, &[]);
         program.define_function(FuncId(0), body).unwrap();
         program.build_checked().unwrap()
@@ -1042,8 +1042,8 @@ mod tests {
     }
 
     /// Declares `f(bool)` importing `set(str)`, with its argument and three labels.
-    fn branching_program() -> (ProgramBuilder, Asm, HostSigId, Reg, [Label; 3]) {
-        let mut program = ProgramBuilder::new();
+    fn branching_program() -> (ModuleBuilder, Asm, HostSigId, Reg, [Label; 3]) {
+        let mut program = ModuleBuilder::new();
         let set = program.host_sig_for(
             "set",
             HostSig {
@@ -1080,7 +1080,7 @@ mod tests {
         }
         body.place(done).unwrap();
         let shared = finish(program, body);
-        let loads = |p: &Program| {
+        let loads = |p: &Module| {
             crate::disasm::disassemble_function(p, FuncId(0))
                 .unwrap()
                 .instrs()

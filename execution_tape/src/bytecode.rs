@@ -11,9 +11,9 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::format::{DecodeError, Reader};
+use crate::module::{ConstId, HostSigId};
+use crate::module::{ElemTypeId, TypeId};
 use crate::opcode::{Opcode, OpcodePrefix};
-use crate::program::{ConstId, HostSigId};
-use crate::program::{ElemTypeId, TypeId};
 use crate::register_operands::OperandIter;
 use crate::value::FuncId;
 
@@ -1059,9 +1059,9 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
+    use crate::module::HostSigId;
+    use crate::module::{ConstId, ElemTypeId, TypeId};
     use crate::opcode::Opcode;
-    use crate::program::HostSigId;
-    use crate::program::{ConstId, ElemTypeId, TypeId};
     use crate::value::FuncId;
 
     #[test]

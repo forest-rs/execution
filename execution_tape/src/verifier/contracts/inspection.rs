@@ -8,22 +8,22 @@ use crate::analysis::{bitset::BitSet, cfg, protection::Protection};
 use crate::contract::{ContractTable, ContractTableBuilder};
 use crate::opcode::Opcode;
 use crate::verifier::{
-    VerifiedProgram, VerifyConfig, compute_must_init, initial_init, verify_program,
+    VerifiedModule, VerifyConfig, compute_must_init, initial_init, verify_module,
 };
 use core::ops::Range;
 
-/// A borrowed, verified program from which optional function analyses can be requested.
+/// A borrowed, verified module from which optional function analyses can be requested.
 ///
-/// Construction verifies once without cloning the `Program`. Only the selected function's optional
-/// analysis is retained by [`Self::function`]. A prepared program can instead lend its existing
-/// verification proof through `ProgramAnalysis::from(&prepared)`.
-pub struct ProgramAnalysis<'a> {
-    program: &'a Program,
+/// Construction verifies once without cloning the `Module`. Only the selected function's optional
+/// analysis is retained by [`Self::function`]. A prepared module can instead lend its existing
+/// verification proof through `ModuleAnalysis::from(&prepared)`.
+pub struct ModuleAnalysis<'a> {
+    program: &'a Module,
 }
-impl<'a> ProgramAnalysis<'a> {
+impl<'a> ModuleAnalysis<'a> {
     /// Verifies all of `program`. Rejected programs produce no inferred facts.
-    pub fn new(program: &'a Program, config: &VerifyConfig) -> Result<Self, VerifyError> {
-        verify_program(program, config)?;
+    pub fn new(program: &'a Module, config: &VerifyConfig) -> Result<Self, VerifyError> {
+        verify_module(program, config)?;
         Ok(Self { program })
     }
 
@@ -37,10 +37,10 @@ impl<'a> ProgramAnalysis<'a> {
         Some(FunctionAnalysis::new(self.program, function))
     }
 }
-impl<'a> From<&'a VerifiedProgram> for ProgramAnalysis<'a> {
-    fn from(program: &'a VerifiedProgram) -> Self {
+impl<'a> From<&'a VerifiedModule> for ModuleAnalysis<'a> {
+    fn from(program: &'a VerifiedModule) -> Self {
         Self {
-            program: program.program(),
+            program: program.module(),
         }
     }
 }
@@ -158,7 +158,7 @@ struct Cursor {
 /// register at every instruction. Sequential queries reuse a cursor; backwards queries reconstruct
 /// from the containing block's entry. Contract definitions are shared and never unfolded as trees.
 pub struct FunctionAnalysis<'a> {
-    program: &'a Program,
+    program: &'a Module,
     function: FuncId,
     decoded: Vec<DecodedInstr>,
     blocks: Vec<BasicBlock>,
@@ -177,7 +177,7 @@ pub struct FunctionAnalysis<'a> {
 }
 
 impl<'a> FunctionAnalysis<'a> {
-    fn new(program: &'a Program, function: FuncId) -> Self {
+    fn new(program: &'a Module, function: FuncId) -> Self {
         let definition = &program.functions[function.0 as usize];
         let bytes = definition.bytecode(program).expect("verified bytecode");
         let decoded = decode_instructions(bytes).expect("verified instructions");
@@ -663,9 +663,9 @@ fn freeze(
     (builder.finish(), ids, kinds)
 }
 
-impl fmt::Debug for ProgramAnalysis<'_> {
+impl fmt::Debug for ModuleAnalysis<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ProgramAnalysis")
+        f.debug_struct("ModuleAnalysis")
             .field("functions", &self.program.functions.len())
             .finish_non_exhaustive()
     }

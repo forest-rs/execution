@@ -5,12 +5,12 @@
 
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{HostTypeId, ValueType},
+    module::{HostTypeId, ValueType},
     source::{SourceDocument, SourceId, SourceLimits, SourceMap},
     value::{FuncId, Obj, ObjHandle, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, TurnOptions, Vm},
 };
 use execution_tape_observatory::LiveExplorer;
@@ -65,11 +65,11 @@ fn source(text: &str) -> std::ops::Range<usize> {
     let start = SOURCE.find(text).expect("demo source fragment");
     start..start + text.len()
 }
-fn program() -> Result<(VerifiedProgram, FuncId, SourceMap), Box<dyn std::error::Error>> {
+fn program() -> Result<(VerifiedModule, FuncId, SourceMap), Box<dyn std::error::Error>> {
     // This example assembles its tiny source directly; it is not a language compiler.
     // A real frontend supplies the same exact instruction-to-source mappings as a sidecar.
-    let mut b = ProgramBuilder::new();
-    b.set_program_name("Live receiver workflow");
+    let mut b = ModuleBuilder::new();
+    b.set_module_name("Live receiver workflow");
     let read = b.host_sig_for(
         "Counter.read",
         HostSig {
@@ -120,7 +120,7 @@ fn program() -> Result<(VerifiedProgram, FuncId, SourceMap), Box<dyn std::error:
     b.set_function_name(main, "main")?;
     let program = b.build_verified()?;
     let sources = SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: "receiver.expr".into(),
             text: SOURCE.into(),

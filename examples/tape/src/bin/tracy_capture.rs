@@ -6,14 +6,14 @@
 //! Run with:
 //! `cargo run -p execution_tape_examples --bin tracy_capture`
 
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef, sig_hash};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::CodeLocation;
 use execution_tape::trace::TraceSink;
 use execution_tape::value::FuncRef;
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 
 use execution_tape_tracy::{ProfilingTraceSink, ProgramSymbolResolver};
@@ -45,9 +45,9 @@ impl Host for EchoHost {
     }
 }
 
-fn build_program() -> (VerifiedProgram, FuncId, SigHash) {
-    let mut pb = ProgramBuilder::new();
-    pb.set_program_name("tracy_example");
+fn build_program() -> (VerifiedModule, FuncId, SigHash) {
+    let mut pb = ModuleBuilder::new();
+    pb.set_module_name("tracy_example");
     let host_sig = HostSig {
         args: vec![ValueType::I64],
         rets: vec![ValueType::I64],
@@ -155,7 +155,7 @@ fn main() {
     let mut vm = Vm::new(host, Limits::default());
 
     let mut sink = ProfilingTraceSink::with_resolver(ProgramSymbolResolver::default())
-        .sources(program.program(), &sources)
+        .sources(program.module(), &sources)
         .expect("matching source map");
     let mask = sink.mask();
     let unit = vm.install(program.clone()).unwrap();
@@ -167,7 +167,7 @@ fn main() {
 }
 
 // The demo maps explicit Rust construction statements, not inferred language spans.
-fn source_map(program: &VerifiedProgram) -> execution_tape::source::SourceMap {
+fn source_map(program: &VerifiedModule) -> execution_tape::source::SourceMap {
     use execution_tape::source::{
         SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping,
     };
@@ -216,7 +216,7 @@ fn source_map(program: &VerifiedProgram) -> execution_tape::source::SourceMap {
         }
     }
     SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: file!().into(),
             text: text.into(),
@@ -236,8 +236,8 @@ mod tests {
     fn demo_executes_and_maps_every_instruction_without_a_tracy_client() {
         let (program, entry, expected_sig) = build_program();
         let sources = source_map(&program);
-        let bound = sources.bind(program.program()).unwrap();
-        for index in 0..program.program().functions.len() {
+        let bound = sources.bind(program.module()).unwrap();
+        for index in 0..program.module().functions.len() {
             let func = FuncId(u32::try_from(index).unwrap());
             for instruction in program.function(func).unwrap().instructions() {
                 assert!(

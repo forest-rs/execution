@@ -6,14 +6,14 @@
 
 use execution_tape::{
     aggregates::{AggError, AggHeap, AggShape},
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::LinkId,
-    program::{Pc, Program, SpanId, StructTypeDef, ValueType},
+    module::LinkId,
+    module::{Module, Pc, SpanId, StructTypeDef, ValueType},
     recording::{CaptureFault, RecordLimits, Recorder, ReplayOutcome},
     trace::{Attachment, ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink},
     value::{AggHandle, AggType, FuncId, FuncRef, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{
         CollectError, ComputationError, ComputationId, Limits, RequestError, RunStatus, Trap,
         TurnOptions, Vm,
@@ -48,8 +48,8 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 /// `entry(text)` boxes `text`, asks the host for a number, and returns `((text,), number)`.
-fn asks() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn asks() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -225,8 +225,8 @@ fn a_forgotten_resumed_invocation_never_frees_its_id() {
 }
 
 /// `entry()` adds one twenty times and returns the sum: 22 instructions.
-fn counts() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn counts() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let entry = b.declare_function(sig(&[], &[ValueType::I64])).unwrap();
     let mut a = b.function_asm(entry).unwrap();
     let (sum, one) = (
@@ -264,8 +264,8 @@ fn each_resumed_invocation_starts_a_fresh_allowance() {
 }
 
 /// `entry()` calls `mid`, which asks the host and then calls `leaf`.
-fn nested() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn nested() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -343,10 +343,10 @@ struct Balanced {
     attached: Vec<(ScopeKind, usize, TraceLocation, Option<SpanId>)>,
 }
 impl TraceSink for Balanced {
-    fn run_start(&mut self, _: &Program, _: FuncRef, _: usize) {
+    fn run_start(&mut self, _: &Module, _: FuncRef, _: usize) {
         self.events.push("start");
     }
-    fn attach(&mut self, _: &Program, attachment: Attachment<'_>) {
+    fn attach(&mut self, _: &Module, attachment: Attachment<'_>) {
         self.events.push("attach");
         assert!(
             self.open.is_empty() && self.attempt.is_none(),
@@ -360,13 +360,13 @@ impl TraceSink for Balanced {
         self.attached.clone_from(&self.open);
         self.attempt = attachment.attempt;
     }
-    fn instr(&mut self, _: &Program, location: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
+    fn instr(&mut self, _: &Module, location: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
         assert!(self.attempt.is_none(), "one attempt at a time");
         self.attempt = Some(location);
     }
     fn instr_end(
         &mut self,
-        _: &Program,
+        _: &Module,
         location: TraceLocation,
         _: Option<TraceLocation>,
         _: TraceOutcome<'_>,
@@ -375,7 +375,7 @@ impl TraceSink for Balanced {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -385,7 +385,7 @@ impl TraceSink for Balanced {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         _: TraceLocation,
@@ -398,10 +398,10 @@ impl TraceSink for Balanced {
             "exits the innermost scope"
         );
     }
-    fn release(&mut self, _: &Program) {
+    fn release(&mut self, _: &Module) {
         self.events.push("release");
     }
-    fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
         assert!(matches!(outcome, TraceOutcome::Ok), "{outcome:?}");
         assert!(self.open.is_empty(), "every scope closed: {:?}", self.open);
         assert!(self.attempt.is_none(), "every attempt ended");
@@ -662,8 +662,8 @@ fn a_recorder_cannot_join_a_computation_it_did_not_see_start() {
 
 /// `scale(x) = x * factor` and `entry(x)`, which asks the host, then calls `scale` through link
 /// `"scale"`.
-fn asks_then_links(factor: i64) -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn asks_then_links(factor: i64) -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -700,8 +700,8 @@ fn asks_then_links(factor: i64) -> (Arc<VerifiedProgram>, FuncId) {
 }
 
 /// `entry()` asks the host; `spin()` adds twice and returns, for the host to call back.
-fn calls_back() -> (Arc<VerifiedProgram>, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn calls_back() -> (Arc<VerifiedModule>, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -782,8 +782,8 @@ fn a_returned_computation_finishes_with_its_values_and_is_not_saved() {
 
 /// `entry()` asks the host to `make` a tuple and returns it; `spin()` returns 4, for the host
 /// to call back.
-fn makes() -> (Arc<VerifiedProgram>, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn makes() -> (Arc<VerifiedModule>, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let make = b.host_sig_for(
         "make",
         HostSig {
@@ -949,8 +949,8 @@ fn another_vms_id_is_refused() {
 }
 
 /// `entry()` suspends with `need` to its embedding and returns the answer plus one.
-fn suspends() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn suspends() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let need = b
         .declare_tag_with_results("need", &[], &[ValueType::I64.into()])
         .unwrap();
@@ -1004,8 +1004,8 @@ fn a_computation_saved_at_a_yielded_suspension_is_answered_later() {
 }
 
 /// `entry(text)` asks the host twice, boxing as it goes: `((((text,), x),), y)`.
-fn asks_twice() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn asks_twice() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -1130,7 +1130,7 @@ impl Strict {
     }
 }
 impl TraceSink for Strict {
-    fn attach(&mut self, _: &Program, attachment: Attachment<'_>) {
+    fn attach(&mut self, _: &Module, attachment: Attachment<'_>) {
         self.event();
         assert!(
             self.scopes.is_empty() && self.attempts.is_empty(),
@@ -1143,13 +1143,13 @@ impl TraceSink for Strict {
             .collect();
         self.attempts = attachment.attempt.into_iter().collect();
     }
-    fn instr(&mut self, _: &Program, location: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
+    fn instr(&mut self, _: &Module, location: TraceLocation, _: Pc, _: Option<SpanId>, _: u16) {
         self.event();
         self.attempts.push(location);
     }
     fn instr_end(
         &mut self,
-        _: &Program,
+        _: &Module,
         location: TraceLocation,
         _: Option<TraceLocation>,
         _: TraceOutcome<'_>,
@@ -1163,7 +1163,7 @@ impl TraceSink for Strict {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         _: TraceLocation,
@@ -1174,7 +1174,7 @@ impl TraceSink for Strict {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         _: TraceLocation,
@@ -1188,12 +1188,12 @@ impl TraceSink for Strict {
             "exits the innermost scope"
         );
     }
-    fn release(&mut self, _: &Program) {
+    fn release(&mut self, _: &Module) {
         self.event();
         self.done = Some("release");
         assert!(!self.panic_on_release, "injected release panic");
     }
-    fn run_end(&mut self, _: &Program, _: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, _: TraceOutcome<'_>) {
         self.event();
         assert!(
             self.scopes.is_empty(),
@@ -1208,10 +1208,10 @@ impl TraceSink for Strict {
 /// `body()` catches `failed((7,))` as a reference and parks to `entry`, which handles `park`,
 /// asks the host to `pause`, resumes the parked continuation, and returns what `body` rethrew
 /// and caught: 7.
-fn throws_and_parks() -> (Arc<VerifiedProgram>, FuncId) {
+fn throws_and_parks() -> (Arc<VerifiedModule>, FuncId) {
     use execution_tape::asm::Catch;
     use execution_tape::contract::Contract;
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let pause = b.host_sig_for(
         "pause",
         HostSig {
@@ -1276,7 +1276,7 @@ fn throws_and_parks() -> (Arc<VerifiedProgram>, FuncId) {
 /// every instruction and resumed under the next of several trace masks, each with a fresh
 /// [`Strict`] observer.
 fn drive_rotating(
-    program: &Arc<VerifiedProgram>,
+    program: &Arc<VerifiedModule>,
     entry: FuncId,
     args: &[Value],
     callback: Option<FuncId>,
@@ -1369,12 +1369,7 @@ fn saving_after_every_instruction_under_rotating_observers_keeps_every_trace_bal
     let (throwing, throwing_entry) = throws_and_parks();
     let text = [Value::Str("text".into())];
     /// A program, its entry, the entry's arguments and a function to call back, if any.
-    type Case<'a> = (
-        &'a Arc<VerifiedProgram>,
-        FuncId,
-        &'a [Value],
-        Option<FuncId>,
-    );
+    type Case<'a> = (&'a Arc<VerifiedModule>, FuncId, &'a [Value], Option<FuncId>);
     let cases: [Case<'_>; 5] = [
         (&nested, nested_entry, &[], None),
         (&calls, calls_entry, &[], Some(spin)),
@@ -1455,8 +1450,8 @@ fn release_is_the_last_event_even_when_it_panics() {
 
 /// `entry()` waits, by asking the host or suspending with `need`, then adds one twenty times to
 /// the answer: about 23 instructions.
-fn waits_then_counts(suspend: bool) -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn waits_then_counts(suspend: bool) -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -1593,8 +1588,8 @@ fn replay_repeats_every_save_of_a_computation_saved_many_times() {
 }
 
 /// `fwd(x)` calls `scale` (`x * factor`) through link `"scale"`; `fwd` is function 1.
-fn forwards(factor: i64) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn forwards(factor: i64) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let scale = b
         .declare_function(sig(&[ValueType::I64], &[ValueType::I64]))
         .unwrap();
@@ -1728,8 +1723,8 @@ fn an_invocation_run_without_the_recorder_makes_the_capture_incomplete() {
 }
 
 /// `entry(x)` returns `x + x`, one addition at a time.
-fn doubles() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn doubles() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let entry = b
         .declare_function(sig(&[ValueType::I64], &[ValueType::I64]))
         .unwrap();
@@ -1910,8 +1905,8 @@ fn a_computation_saved_where_its_callback_returned_replays_under_tight_fuel() {
 }
 
 /// `entry(n)` asks the host, then calls `make(n)` through a link; `make` boxes `n` in a tuple.
-fn asks_then_makes() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn asks_then_makes() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -1941,8 +1936,8 @@ fn asks_then_makes() -> (Arc<VerifiedProgram>, FuncId) {
 }
 
 /// `make(n)` builds the struct `{ x: n, y: n }`.
-fn makes_structs() -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn makes_structs() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let point = b.struct_type(StructTypeDef {
         field_names: vec!["x".into(), "y".into()],
         field_types: vec![ValueType::I64, ValueType::I64],
@@ -2220,7 +2215,7 @@ fn an_argument_naming_no_aggregate_is_refused_at_entry() {
     let mut vm = Vm::new(Answers, Limits::default());
     let unit = vm.install(program).unwrap();
     // `asks` takes a string; a closure-taking entry would do as well: any aggregate handle.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let keeps = b
         .declare_function(sig(&[ValueType::Agg], &[ValueType::Agg]))
         .unwrap();
@@ -2437,8 +2432,8 @@ fn ids_from_a_dropped_vm_name_nothing_in_a_later_one() {
 }
 
 /// `entry()` asks the host; `inner()` asks too, for the host to call back while it waits.
-fn asks_from_callbacks() -> (Arc<VerifiedProgram>, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn asks_from_callbacks() -> (Arc<VerifiedModule>, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let ask = b.host_sig_for(
         "ask",
         HostSig {
@@ -2648,8 +2643,8 @@ fn returned_values<H: Host>(turn: execution_tape::vm::Turn<'_, H>) -> Vec<Value>
 }
 
 /// `entry()` suspends `need` twice and returns the sum of the answers.
-fn suspends_twice() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn suspends_twice() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let need = b
         .declare_tag_with_results("need", &[], &[ValueType::I64.into()])
         .unwrap();
@@ -2813,10 +2808,10 @@ struct Counted {
     releases: usize,
 }
 impl TraceSink for Counted {
-    fn values(&mut self, _: &Program, _: execution_tape::trace::ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, _: execution_tape::trace::ValueEvent<'_>) {
         self.events += 1;
     }
-    fn release(&mut self, _: &Program) {
+    fn release(&mut self, _: &Module) {
         self.releases += 1;
     }
 }

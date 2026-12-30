@@ -5,13 +5,13 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use execution_tape::value::FuncRef;
 use std::{hint::black_box, sync::Arc};
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{
     Host, HostContext, HostError, HostSig, SigHash, ValueRef, sig_hash as sig_hash_fn,
 };
-use execution_tape::program::Pc;
-use execution_tape::program::Program;
-use execution_tape::program::{Const, SpanId, ValueType};
+use execution_tape::module::Module;
+use execution_tape::module::Pc;
+use execution_tape::module::{Const, SpanId, ValueType};
 use execution_tape::trace::{ScopeKind, TraceMask, TraceOutcome, TraceSink};
 use execution_tape::value::{FuncId, Value};
 use execution_tape::vm::{Limits, Vm};
@@ -46,7 +46,7 @@ fn bench_run_memory(c: &mut Criterion) {
             "run_memory"
         });
         for mode in ["scalar", "retained_input", "trap", "new_root", "new_chain"] {
-            let mut pb = ProgramBuilder::new();
+            let mut pb = ModuleBuilder::new();
             let mut asm = Asm::new();
             asm.set_register_types(vec![
                 ValueType::Unit,
@@ -145,7 +145,7 @@ fn bench_payloads(c: &mut Criterion) {
             };
             for source in ["constant", "input", "tuple", "host"] {
                 for length_only in [false, true] {
-                    let mut pb = ProgramBuilder::new();
+                    let mut pb = ModuleBuilder::new();
                     let mut asm = Asm::new();
                     let mut inputs = Vec::new();
                     let mut arg_types = Vec::new();
@@ -272,7 +272,7 @@ fn bench_run_results(c: &mut Criterion) {
         }
         let regs: Vec<_> = (1..=count).map(Reg).collect();
         asm.ret(Reg::EFFECT, &regs);
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         pb.push_function_checked(
             asm,
             FunctionSig {
@@ -638,7 +638,7 @@ fn bench_host_call_traced_host(c: &mut Criterion) {
     });
 }
 
-fn build_i64_add_chain(chain_len: u32) -> execution_tape::verifier::VerifiedProgram {
+fn build_i64_add_chain(chain_len: u32) -> execution_tape::verifier::VerifiedModule {
     let mut a = Asm::new();
     let mut kinds = vec![ValueType::I64; chain_len as usize + 3];
     kinds[0] = ValueType::Unit;
@@ -652,7 +652,7 @@ fn build_i64_add_chain(chain_len: u32) -> execution_tape::verifier::VerifiedProg
     }
     a.ret(Reg::EFFECT, &[Reg(cur - 1)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -667,7 +667,7 @@ fn build_i64_add_chain(chain_len: u32) -> execution_tape::verifier::VerifiedProg
 fn build_i64_add_chain_with_spans(
     chain_len: u32,
     span_every: u32,
-) -> execution_tape::verifier::VerifiedProgram {
+) -> execution_tape::verifier::VerifiedModule {
     assert_ne!(span_every, 0, "span_every must be non-zero");
 
     let mut a = Asm::new();
@@ -688,7 +688,7 @@ fn build_i64_add_chain_with_spans(
     }
     a.ret(Reg::EFFECT, &[Reg(cur - 1)]);
 
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     pb.push_function_checked(
         a,
         FunctionSig {
@@ -700,8 +700,8 @@ fn build_i64_add_chain_with_spans(
     pb.build_verified().unwrap()
 }
 
-fn build_bytes_const_len(n: usize) -> execution_tape::verifier::VerifiedProgram {
-    let mut pb = ProgramBuilder::new();
+fn build_bytes_const_len(n: usize) -> execution_tape::verifier::VerifiedModule {
+    let mut pb = ModuleBuilder::new();
     let bytes = pb.constant(Const::Bytes(vec![0_u8; n]));
 
     let mut a = Asm::new();
@@ -721,8 +721,8 @@ fn build_bytes_const_len(n: usize) -> execution_tape::verifier::VerifiedProgram 
     pb.build_verified().unwrap()
 }
 
-fn build_str_const_len(n: usize) -> execution_tape::verifier::VerifiedProgram {
-    let mut pb = ProgramBuilder::new();
+fn build_str_const_len(n: usize) -> execution_tape::verifier::VerifiedModule {
+    let mut pb = ModuleBuilder::new();
     let s = pb.constant(Const::Str("a".repeat(n)));
 
     let mut a = Asm::new();
@@ -742,8 +742,8 @@ fn build_str_const_len(n: usize) -> execution_tape::verifier::VerifiedProgram {
     pb.build_verified().unwrap()
 }
 
-fn build_call_overhead() -> execution_tape::verifier::VerifiedProgram {
-    let mut pb = ProgramBuilder::new();
+fn build_call_overhead() -> execution_tape::verifier::VerifiedModule {
+    let mut pb = ModuleBuilder::new();
     let f0 = pb
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -779,8 +779,8 @@ fn build_call_overhead() -> execution_tape::verifier::VerifiedProgram {
     pb.build_verified().unwrap()
 }
 
-fn build_call_loop(iters: u64) -> execution_tape::verifier::VerifiedProgram {
-    let mut pb = ProgramBuilder::new();
+fn build_call_loop(iters: u64) -> execution_tape::verifier::VerifiedModule {
+    let mut pb = ModuleBuilder::new();
     let f0 = pb
         .declare_function(FunctionSig {
             arg_types: vec![],
@@ -849,8 +849,8 @@ fn build_call_loop(iters: u64) -> execution_tape::verifier::VerifiedProgram {
 fn build_call_indirect_loop(
     iters: u64,
     closure_target: bool,
-) -> execution_tape::verifier::VerifiedProgram {
-    let mut pb = ProgramBuilder::new();
+) -> execution_tape::verifier::VerifiedModule {
+    let mut pb = ModuleBuilder::new();
     let call_sig = pb
         .call_sig(execution_tape::asm::FunctionSig {
             arg_types: vec![],
@@ -950,8 +950,8 @@ fn build_call_indirect_loop(
     pb.build_verified().unwrap()
 }
 
-fn build_branch_hot_loop(iters: u64) -> execution_tape::verifier::VerifiedProgram {
-    let mut pb = ProgramBuilder::new();
+fn build_branch_hot_loop(iters: u64) -> execution_tape::verifier::VerifiedModule {
+    let mut pb = ModuleBuilder::new();
 
     // r1: counter, r2: limit, r3: one, r4: zero
     // r5: done?, r6: parity, r7: even?, r8: accumulator
@@ -1015,12 +1015,12 @@ fn build_branch_hot_loop(iters: u64) -> execution_tape::verifier::VerifiedProgra
     pb.build_verified().unwrap()
 }
 
-fn build_host_call_overhead() -> execution_tape::verifier::VerifiedProgram {
+fn build_host_call_overhead() -> execution_tape::verifier::VerifiedModule {
     let sig = HostSig {
         args: vec![ValueType::I64],
         rets: vec![ValueType::I64],
     };
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let host_sig = pb.host_sig_for("id", sig);
 
     let mut a = Asm::new();
@@ -1039,12 +1039,12 @@ fn build_host_call_overhead() -> execution_tape::verifier::VerifiedProgram {
     pb.build_verified().unwrap()
 }
 
-fn build_host_call_loop(iters: u64) -> execution_tape::verifier::VerifiedProgram {
+fn build_host_call_loop(iters: u64) -> execution_tape::verifier::VerifiedModule {
     let sig = HostSig {
         args: vec![ValueType::I64],
         rets: vec![ValueType::I64],
     };
-    let mut pb = ProgramBuilder::new();
+    let mut pb = ModuleBuilder::new();
     let host_sig = pb.host_sig_for("id", sig);
 
     // r1: counter, r2: limit, r3: one, r4: arg, r5: ret, r6: cond
@@ -1163,12 +1163,12 @@ impl TraceSink for CountingTrace {
         TraceMask::RUN
     }
 
-    fn run_start(&mut self, _program: &Program, _entry: FuncRef, _arg_count: usize) {
+    fn run_start(&mut self, _program: &Module, _entry: FuncRef, _arg_count: usize) {
         // Intentionally minimal: we want to measure VM overhead, not sink work.
         self._count = self._count.wrapping_add(1);
     }
 
-    fn run_end(&mut self, _program: &Program, _outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _program: &Module, _outcome: TraceOutcome<'_>) {
         self._count = self._count.wrapping_add(1);
     }
 }
@@ -1185,7 +1185,7 @@ impl TraceSink for CountingHostScopes {
 
     fn scope_enter(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         _kind: ScopeKind,
         _depth: usize,
         _location: execution_tape::trace::TraceLocation,
@@ -1196,7 +1196,7 @@ impl TraceSink for CountingHostScopes {
 
     fn scope_exit(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         _kind: ScopeKind,
         _depth: usize,
         _location: execution_tape::trace::TraceLocation,
@@ -1219,7 +1219,7 @@ impl TraceSink for CountingInstr {
 
     fn instr(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         _location: execution_tape::trace::TraceLocation,
         _next_pc: Pc,
         _span_id: Option<SpanId>,

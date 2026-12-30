@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::*;
-use crate::asm::{Catch, FunctionSig, ProgramBuilder, Reg};
+use crate::asm::{Catch, FunctionSig, ModuleBuilder, Reg};
 use crate::contract::Contract;
 use crate::host::{HostError, HostSig, SigHash, ValueRef};
 use alloc::vec;
@@ -31,8 +31,8 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 /// `entry()` catches `failed((7,))` as a reference, copies the reference into a second
 /// register, overwrites the tuple register, and waits at `pause(text)`. It then rethrows the
 /// copy into a handler that returns the payload's integer.
-fn shared_exception() -> VerifiedProgram {
-    let mut b = ProgramBuilder::new();
+fn shared_exception() -> VerifiedModule {
+    let mut b = ModuleBuilder::new();
     let pause = b.host_sig_for(
         "pause",
         HostSig {
@@ -143,8 +143,8 @@ fn registers_that_shared_an_exception_still_share_its_relocated_copy() {
 /// `body()` catches `failed((7,))` as a reference, copies it into a second register and parks
 /// to `entry`, which handles `park` and then waits at `pause` holding the parked continuation.
 /// Resumed, `body` rethrows the copy into a handler returning the payload's integer.
-fn held_shared_exception() -> VerifiedProgram {
-    let mut b = ProgramBuilder::new();
+fn held_shared_exception() -> VerifiedModule {
+    let mut b = ModuleBuilder::new();
     let pause = b.host_sig_for(
         "pause",
         HostSig {
@@ -276,8 +276,8 @@ fn a_dangling_register_refuses_collection_without_moving_anything() {
 
 /// `entry()` returns what `outer()` returns. `ticking()` waits at `tick` three times, keeping
 /// one more tuple and leaving one unreachable before each, and returns `(42,)`.
-fn ticking() -> (VerifiedProgram, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn ticking() -> (VerifiedModule, FuncId) {
+    let mut b = ModuleBuilder::new();
     let outer = b.host_sig_for(
         "outer",
         HostSig {
@@ -391,8 +391,8 @@ fn collections_wrap_their_window_without_changing_what_the_run_returns() {
 
 /// `body()` catches `failed((7,))` as a reference and parks to `entry`, which handles `park`,
 /// waits at `pause` holding the parked continuation, and returns without resuming it.
-fn abandoned_exception() -> VerifiedProgram {
-    let mut b = ProgramBuilder::new();
+fn abandoned_exception() -> VerifiedModule {
+    let mut b = ModuleBuilder::new();
     let pause = b.host_sig_for(
         "pause",
         HostSig {

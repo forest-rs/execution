@@ -41,7 +41,7 @@ Closures capture a verified four-integer environment. Restart functions return `
 handler functions return `(accepted: bool, value: i64, flag: bool)`; cleanup functions return no
 values. The acceptance flag is separate from the user's secondary result.
 
-The frontend uses `ProgramBuilder::declare_closure` to describe the captured context and exposed
+The frontend uses `ModuleBuilder::declare_closure` to describe the captured context and exposed
 signature once. `load_captures` gives the body meaningful local names, `argument` excludes the
 hidden environment, and `instantiate` emits the matching closure construction. These helpers
 generate ordinary tape instructions; the language runtime still supplies handler and restart policy.

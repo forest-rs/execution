@@ -3,7 +3,7 @@
 
 //! Executable functions and closures with explicit code and capture ownership.
 //!
-//! [`Callable`] retains one exact prepared program and, for a closure, an independent immutable
+//! [`Callable`] retains one exact prepared module and, for a closure, an independent immutable
 //! capture snapshot. It survives the original VM, its frames and later lookup changes. Host object
 //! tokens remain host-owned; retaining a callable does not retain external objects or their state.
 //! Class/selector lookup and publication policy belong to the embedding language.
@@ -20,9 +20,9 @@ use crate::{
     aggregates::{AggError, AggHeap, ValueSnapshot},
     contract::{ContractId, ContractKinds},
     host::ValueRef,
-    program::{Program, ValueType},
+    module::{Module, ValueType},
     value::{AggHandle, FuncId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
 };
 
 /// Why an executable callable could not be retained.
@@ -42,9 +42,9 @@ pub enum CallableError {
         /// Number of supplied snapshot roots.
         actual: usize,
     },
-    /// The target is absent from the supplied prepared program.
+    /// The target is absent from the supplied prepared module.
     MissingFunction {
-        /// Program-local target.
+        /// Module-local target.
         function: FuncId,
     },
     /// A closure body must accept an aggregate environment as its first argument.
@@ -66,7 +66,7 @@ pub enum CallableError {
 impl fmt::Display for CallableError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingCodeOwner => f.write_str("callable value has no retained code owner; retain its original prepared program before exporting it"),
+            Self::MissingCodeOwner => f.write_str("callable value has no retained code owner; retain its original prepared module before exporting it"),
             Self::NotCallable { actual } => {
                 write!(f, "expected a function or closure, got {actual:?}")
             }
@@ -75,7 +75,7 @@ impl fmt::Display for CallableError {
             }
             Self::MissingFunction { function } => write!(
                 f,
-                "callable target f{} is absent from its prepared program",
+                "callable target f{} is absent from its prepared module",
                 function.0
             ),
             Self::EnvironmentArgument { function, actual } => write!(
@@ -119,9 +119,9 @@ pub(crate) struct Capture {
 /// A function or closure retaining the code and immutable captures needed to execute it.
 ///
 /// Cloning shares code/captures; it does not copy an environment. Function IDs are interpreted
-/// only in this exact prepared program. Captures use the core's ordinary [`ValueSnapshot`]
+/// only in this exact prepared module. Captures use the core's ordinary [`ValueSnapshot`]
 /// representation rather than borrowing a VM heap. Source snapshots can be bound to
-/// [`Self::program`] in the same way as any verified program.
+/// [`Self::module`] in the same way as any verified module.
 ///
 /// [`Vm::start`](crate::vm::Vm::start) with [`Self::at`] starts the ordinary resumable turn with
 /// this target. A closure's hidden environment is imported into that turn's heap transaction. Existing turns and
@@ -134,13 +134,13 @@ pub(crate) struct Capture {
 /// for closures. Clones compare equal; independently retained closure snapshots remain distinct.
 #[derive(Clone)]
 pub struct Callable {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     target: Target,
 }
 impl fmt::Debug for Callable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Callable")
-            .field("program", &self.program.program().name())
+            .field("program", &self.program.module().name())
             .field("function", &self.function_id())
             .field("closure", &self.capture().is_some())
             .field(
@@ -167,10 +167,10 @@ impl Eq for Callable {}
 /// Borrowed caller-visible contracts for a retained callable.
 ///
 /// The closure's environment and the implicit effect token are excluded. Contract IDs belong
-/// to [`Self::program`]; numeric IDs from different programs cannot be compared as identities.
+/// to [`Self::module`]; numeric IDs from different programs cannot be compared as identities.
 #[derive(Clone, Copy)]
 pub struct CallableSignature<'a> {
-    program: &'a Program,
+    program: &'a Module,
     args: &'a [ContractId],
     rets: &'a [ContractId],
 }
@@ -183,9 +183,9 @@ impl fmt::Debug for CallableSignature<'_> {
     }
 }
 impl<'a> CallableSignature<'a> {
-    /// Program whose contract table interprets this signature.
+    /// Module whose contract table interprets this signature.
     #[must_use]
-    pub fn program(self) -> &'a Program {
+    pub fn module(self) -> &'a Module {
         self.program
     }
     /// Caller-visible argument contracts, excluding the captured environment.
@@ -212,10 +212,7 @@ impl<'a> CallableSignature<'a> {
 
 impl Callable {
     /// Retains a verified function's exact code owner without capturing a VM heap.
-    pub fn function(
-        program: Arc<VerifiedProgram>,
-        function: FuncId,
-    ) -> Result<Self, CallableError> {
+    pub fn function(program: Arc<VerifiedModule>, function: FuncId) -> Result<Self, CallableError> {
         if program.function(function).is_none() {
             return Err(CallableError::MissingFunction { function });
         }
@@ -233,7 +230,7 @@ impl Callable {
     /// Retention is explicit preparation outside guest fuel/work limits; start-time copies are
     /// separately charged before import. Concrete environment contracts are checked on start.
     pub fn retain(
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
         heap: &AggHeap,
         value: ValueRef<'_>,
     ) -> Result<Self, CallableError> {
@@ -252,12 +249,12 @@ impl Callable {
 
     /// Adopts exactly one retained function/closure root, without recopying its environment.
     ///
-    /// Supply its actual prepared program. This declares the identity domain of all captured
+    /// Supply its actual prepared module. This declares the identity domain of all captured
     /// function/nominal type IDs; it does not relocate them to another program. Invalid target
     /// IDs and bodies without an environment argument are rejected. Value contracts are checked
     /// when execution starts, with that turn's normal contract-work budget.
     pub fn from_snapshot(
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
         snapshot: ValueSnapshot,
     ) -> Result<Self, CallableError> {
         let [value] = snapshot.values() else {
@@ -330,10 +327,10 @@ impl Callable {
 
     /// Exact code owner retained by this callable, including after lookup replacement.
     #[must_use]
-    pub fn program(&self) -> &Arc<VerifiedProgram> {
+    pub fn module(&self) -> &Arc<VerifiedModule> {
         &self.program
     }
-    /// Program-local body identifier. A closure body includes its hidden environment argument.
+    /// Module-local body identifier. A closure body includes its hidden environment argument.
     #[must_use]
     pub fn function_id(&self) -> FuncId {
         match &self.target {
@@ -350,7 +347,7 @@ impl Callable {
             .expect("retained target");
         let args = body.arg_contracts();
         CallableSignature {
-            program: self.program.program(),
+            program: self.program.module(),
             args: if self.capture().is_some() {
                 &args[1..]
             } else {

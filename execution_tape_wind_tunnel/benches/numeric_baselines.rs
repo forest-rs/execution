@@ -8,9 +8,9 @@ use std::{hint::black_box, time::Duration};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use execution_tape::{
-    asm::{Asm, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{Const, ValueType},
+    module::{Const, ValueType},
     trace::TraceMask,
     value::{Decimal, Value},
     vm::{Limits, Vm},
@@ -81,7 +81,7 @@ fn numeric(c: &mut Criterion) {
                 }
             }
             body.ret(Reg::EFFECT, &[Reg(1)]);
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let entry = builder
                 .push_function_checked(
                     body,
@@ -146,7 +146,7 @@ fn boundaries(c: &mut Criterion) {
             } else {
                 Value::Decimal(decimal)
             };
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let literal = builder.constant(if kind == ValueType::I64 {
                 Const::I64(12345)
             } else {

@@ -6,15 +6,15 @@
 //! trap when the host has no bytes for the object or the index is out of bounds.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
     host_binding::{HostFunctions, HostImport},
+    module::{HostTypeId, Module, Pc, ValueType},
     opcode::{Opcode, OpcodePrefix},
-    program::{HostTypeId, Pc, Program, ValueType},
     recording::{ObjectAnswer, RecordLimits, Recorder, ReplayOutcome},
     trace::{ScopeKind, TraceLocation, TraceMask, TraceSink, ValueEvent},
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::{VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, RunStatus, Trap, TurnOptions, TurnOutcome, Vm},
 };
 use std::sync::Arc;
@@ -87,7 +87,7 @@ fn text(handle: u64) -> Value {
 }
 
 struct Functions {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     /// `len(obj) -> u64`.
     len: FuncId,
     /// `get(obj, index) -> u64`.
@@ -102,7 +102,7 @@ struct Functions {
 
 fn program() -> Functions {
     let text = ValueType::Obj(TEXTS);
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let reuse = b.host_sig_for(
         "reuse",
         HostSig {
@@ -379,7 +379,7 @@ fn offsets_survive_a_host_moving_its_buffers() {
 #[test]
 fn the_verifier_requires_an_object_and_u64_index_and_destination() {
     let build = |object: ValueType, index: ValueType, dst: ValueType| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![object, index],
@@ -392,7 +392,7 @@ fn the_verifier_requires_an_object_and_u64_index_and_destination() {
         b.define_function(f, a).unwrap();
         b.build()
     };
-    let verify = |program: &Program| verify_program(program, &VerifyConfig::default());
+    let verify = |program: &Module| verify_module(program, &VerifyConfig::default());
 
     // Any host type will do.
     assert!(
@@ -406,7 +406,7 @@ fn the_verifier_requires_an_object_and_u64_index_and_destination() {
 
     // `obj.bytes_len` checks its object and destination the same way.
     let build_len = |object: ValueType, dst: ValueType| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![object],
@@ -484,7 +484,7 @@ fn byte_reads_are_prefixed_opcodes_with_a_disassembly() {
     }
     let f = program();
     let disassemble = |func| {
-        execution_tape::disasm::disassemble_function(f.program.program(), func)
+        execution_tape::disasm::disassemble_function(f.program.module(), func)
             .unwrap()
             .instrs()
             .next()
@@ -507,7 +507,7 @@ impl TraceSink for Answers {
     fn mask(&self) -> TraceMask {
         TraceMask::VALUES | TraceMask::HOST
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         if let ValueEvent::ObjectBytes {
             location,
             object,
@@ -520,11 +520,11 @@ impl TraceSink for Answers {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         _: usize,
         _: TraceLocation,
-        _: Option<execution_tape::program::SpanId>,
+        _: Option<execution_tape::module::SpanId>,
     ) {
         if matches!(kind, ScopeKind::HostCall { .. }) {
             self.host_scopes += 1;
@@ -728,8 +728,8 @@ fn bound_hosts_answer_bytes_from_their_state() {
 }
 
 /// `outer() -> u64` is a yielded host request; `callback(obj)` reads a length.
-fn program_with_requests() -> (Arc<VerifiedProgram>, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn program_with_requests() -> (Arc<VerifiedModule>, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let text = ValueType::Obj(TEXTS);
     let outer = b.host_sig_for(
         "outer",

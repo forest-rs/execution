@@ -3,18 +3,18 @@
 
 //! Decimal range, representation, codec, and ABI boundaries through the public API.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::codec::{self, DecodedOperand, Operand};
 use execution_tape::disasm::{ConstValue, InputIndex};
 use execution_tape::format::DecodeError;
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
+use execution_tape::module::{ByteRange, Const, ConstEntry, ConstId, Module, Pc, ValueType};
 use execution_tape::opcode::Opcode;
-use execution_tape::program::{ByteRange, Const, ConstEntry, ConstId, Pc, Program, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::FuncRef;
 use execution_tape::value::{Decimal, DecimalRounding, FuncId, Value};
 use execution_tape::verifier::{
-    MetadataTable, VerifiedProgram, VerifyConfig, VerifyError, verify_program, verify_program_owned,
+    MetadataTable, VerifiedModule, VerifyConfig, VerifyError, verify_module, verify_module_owned,
 };
 use execution_tape::vm::{Limits, RunStatus, Trap, TrapInfo, TurnOptions, Vm};
 
@@ -32,17 +32,17 @@ impl Host for NoHost {
     }
 }
 
-fn verified(builder: ProgramBuilder) -> VerifiedProgram {
+fn verified(builder: ModuleBuilder) -> VerifiedModule {
     let bytes = builder.build().encode();
-    verify_program_owned(Program::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
+    verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 
 fn function(
     args: &[ValueType],
     rets: &[ValueType],
-    emit: impl FnOnce(&mut Asm, &mut ProgramBuilder),
-) -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+    emit: impl FnOnce(&mut Asm, &mut ModuleBuilder),
+) -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let id = builder
         .declare_function(FunctionSig {
             arg_types: args.into(),
@@ -55,7 +55,7 @@ fn function(
     verified(builder)
 }
 
-fn run(program: &VerifiedProgram, args: &[Value]) -> Result<Vec<Value>, TrapInfo> {
+fn run(program: &VerifiedModule, args: &[Value]) -> Result<Vec<Value>, TrapInfo> {
     {
         let mut vm = Vm::new(NoHost, Limits::default());
         let unit = vm.install(program.clone()).unwrap();
@@ -89,17 +89,14 @@ fn wide_literals_roundtrip_inline_pool_and_disassembly() {
                         .ret(Reg::EFFECT, &[inline, pooled]);
                 },
             );
-            assert_eq!(
-                program.program().const_decimal(ConstId(0)).unwrap(),
-                decimal
-            );
-            assert_eq!(program.program().const_bytes_data.len(), 17);
+            assert_eq!(program.module().const_decimal(ConstId(0)).unwrap(), decimal);
+            assert_eq!(program.module().const_bytes_data.len(), 17);
             assert_eq!(
                 run(&program, &[]).unwrap(),
                 [Value::Decimal(decimal), Value::Decimal(decimal)]
             );
             let disassembly =
-                execution_tape::disasm::disassemble_function(program.program(), FuncId(0)).unwrap();
+                execution_tape::disasm::disassemble_function(program.module(), FuncId(0)).unwrap();
             let literals: Vec<_> = disassembly
                 .instrs()
                 .filter_map(|instruction| instruction.const_value())
@@ -192,7 +189,7 @@ fn dec(mantissa: i128, scale: u8) -> Value {
 }
 
 /// `f(a, b) -> (a + b, a - b)`.
-fn add_sub_program() -> VerifiedProgram {
+fn add_sub_program() -> VerifiedModule {
     function(
         &[ValueType::Decimal, ValueType::Decimal],
         &[ValueType::Decimal, ValueType::Decimal],
@@ -229,7 +226,7 @@ fn addition_aligns_differing_scales_exactly() {
 }
 
 /// `f(a, b, scale) -> (cmp(a, b), a.scale, rescale(a, scale), a / b at scale)` for one mode.
-fn decimal_ops_program(rounding: DecimalRounding) -> VerifiedProgram {
+fn decimal_ops_program(rounding: DecimalRounding) -> VerifiedModule {
     let program = function(
         &[ValueType::Decimal, ValueType::Decimal, ValueType::U64],
         &[
@@ -251,8 +248,8 @@ fn decimal_ops_program(rounding: DecimalRounding) -> VerifiedProgram {
         },
     );
     // Roundtrip through the wire format.
-    let bytes = program.program().encode();
-    verify_program_owned(Program::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
+    let bytes = program.module().encode();
+    verify_module_owned(Module::decode(&bytes).unwrap(), &VerifyConfig::default()).unwrap()
 }
 
 #[test]
@@ -460,7 +457,7 @@ fn decimal_rounding_bytes_names_and_disassembly_are_stable() {
 
     let program = decimal_ops_program(DecimalRounding::HalfAwayFromZero);
     let disassembly =
-        execution_tape::disasm::disassemble_function(program.program(), FuncId(0)).unwrap();
+        execution_tape::disasm::disassemble_function(program.module(), FuncId(0)).unwrap();
     let lines: Vec<_> = disassembly
         .instrs()
         .map(|instruction| {
@@ -495,7 +492,7 @@ fn decimal_rounding_bytes_names_and_disassembly_are_stable() {
 #[test]
 fn verifier_rejects_unknown_rounding_modes_and_mistyped_scales() {
     let build = |scale_type: ValueType| {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let id = builder
             .declare_function(FunctionSig {
                 arg_types: vec![ValueType::Decimal, scale_type],
@@ -518,7 +515,7 @@ fn verifier_rejects_unknown_rounding_modes_and_mistyped_scales() {
         DecimalRounding::Ceiling.byte()
     );
     program.bytecode_data[at + 4] = 5;
-    let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
     assert_eq!(
         error,
         VerifyError::InvalidDecimalRounding {
@@ -535,7 +532,7 @@ fn verifier_rejects_unknown_rounding_modes_and_mistyped_scales() {
     let text = execution_tape::disasm::disassemble(&program).to_string();
     assert!(text.contains("rounding=<invalid 5>"), "{text}");
 
-    let error = verify_program(&build(ValueType::I64), &VerifyConfig::default()).unwrap_err();
+    let error = verify_module(&build(ValueType::I64), &VerifyConfig::default()).unwrap_err();
     assert!(
         matches!(
             error,
@@ -669,7 +666,7 @@ fn malformed_unused_decimal_ranges_are_rejected_before_preparation() {
             len: 17,
         },
     ] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         builder.constant(Const::Decimal(Decimal::new(i128::MAX, 12)));
         let mut program = builder.build();
         program.const_pool[0] = ConstEntry::Decimal(range);
@@ -678,7 +675,7 @@ fn malformed_unused_decimal_ranges_are_rejected_before_preparation() {
             Err(DecodeError::OutOfBounds)
         );
         assert!(matches!(
-            verify_program(&program, &VerifyConfig::default()),
+            verify_module(&program, &VerifyConfig::default()),
             Err(VerifyError::InvalidMetadata {
                 table: MetadataTable::Constants,
                 entry: 0,
@@ -690,12 +687,12 @@ fn malformed_unused_decimal_ranges_are_rejected_before_preparation() {
 
 #[test]
 fn previous_wire_version_is_rejected_explicitly() {
-    let mut bytes = ProgramBuilder::new().build().encode();
+    let mut bytes = ModuleBuilder::new().build().encode();
     for minor in [4_u16, 5, 6] {
         bytes[10..12].copy_from_slice(&minor.to_le_bytes());
         assert!(
             matches!(
-                Program::decode(&bytes),
+                Module::decode(&bytes),
                 Err(DecodeError::UnsupportedVersion { major: 0, minor: m }) if m == minor
             ),
             "wire version 0.{minor} must be rejected"

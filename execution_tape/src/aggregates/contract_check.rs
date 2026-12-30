@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::contract::{Contract, ContractId, ContractMismatch, ContractPath, ContractViolation};
-use crate::program::ValueType;
+use crate::module::ValueType;
 use crate::value::FuncRef;
 use crate::vm::UnitTable;
 use alloc::collections::BTreeSet;
@@ -128,7 +128,7 @@ impl ContractScratch {
         limit: u64,
     ) -> Result<(), CheckError> {
         let root = unit;
-        let program = units.unit(root).program.program();
+        let program = units.unit(root).program.module();
         self.frames.clear();
         // A kind obligation needs no graph traversal or successful-proof entry. In particular,
         // opaque closure environments must resolve, but do not need a traversal frame to do so.
@@ -176,7 +176,7 @@ impl ContractScratch {
         });
         while let Some(frame) = self.frames.last().cloned() {
             let unit = units.unit(frame.unit);
-            let program = unit.program.program();
+            let program = unit.program.module();
             let contract = program
                 .contracts
                 .get(frame.contract)
@@ -230,7 +230,7 @@ impl ContractScratch {
                     };
                     // The callable may belong to another unit; compare canonical contracts.
                     let target = units.get(function.unit).ok_or_else(|| mismatch(self))?;
-                    let target_program = target.program.program();
+                    let target_program = target.program.module();
                     let actual = target_program
                         .functions
                         .get(function.func.0 as usize)
@@ -394,14 +394,14 @@ impl ContractScratch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asm::ProgramBuilder;
+    use crate::asm::ModuleBuilder;
     use crate::value::Closure;
     use crate::value::{FuncId, UnitId};
     use alloc::vec;
 
     #[test]
     fn kind_checks_preserve_budget_and_opaque_semantics_without_graph_scratch() {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let integer = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
         let aggregate = builder.contract(Contract::Kind(ValueType::Agg)).unwrap();
         let function = builder.contract(Contract::Kind(ValueType::Func)).unwrap();

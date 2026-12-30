@@ -5,12 +5,12 @@
 
 use super::*;
 use execution_tape::{
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{ComputationInspection, PendingHostCall},
 };
 
 pub(super) struct RequestOrigin<'a> {
-    pub(super) program: &'a VerifiedProgram,
+    pub(super) program: &'a VerifiedModule,
     pub(super) location: TraceLocation,
     pub(super) symbol: String,
     pub(super) arguments: Vec<String>,
@@ -22,7 +22,7 @@ impl<'a> RequestOrigin<'a> {
         request: &'a PendingHostCall<'_, '_, P>,
         sources: Option<&'a SourceMap>,
     ) -> Result<Self, SourceError> {
-        let program = request.program();
+        let program = request.module();
         let mut arguments: Vec<_> = request
             .arguments()
             .take(32)
@@ -41,7 +41,7 @@ impl<'a> RequestOrigin<'a> {
             symbol: describe::preview(request.symbol(), 80),
             arguments,
             inspection: request.inspect(),
-            sources: sources.map(|map| map.bind(program.program())).transpose()?,
+            sources: sources.map(|map| map.bind(program.module())).transpose()?,
         })
     }
 
@@ -49,7 +49,7 @@ impl<'a> RequestOrigin<'a> {
         let mut values = vec![
             format!(
                 "External caller: {} · byte {}",
-                describe::function(self.program.program(), self.location.func),
+                describe::function(self.program.module(), self.location.func),
                 self.location.pc
             ),
             format!("Awaiting host {}", self.symbol),
@@ -136,14 +136,14 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
     }
 
     /// The program shown for `unit`: the external caller's, or that unit's in this VM.
-    pub(super) fn code_program(&self, unit: UnitId) -> &VerifiedProgram {
+    pub(super) fn code_program(&self, unit: UnitId) -> &VerifiedModule {
         if self.showing_origin {
             self.origin.as_ref().expect("caller code").program
         } else {
             self.turn
                 .units()
-                .program(unit)
-                .map_or_else(|| &**self.turn.program(), |program| &**program)
+                .module(unit)
+                .map_or_else(|| &**self.turn.module(), |program| &**program)
         }
     }
 
@@ -151,7 +151,7 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
     pub(super) fn entry_code(&self, unit: UnitId) -> bool {
         self.turn
             .units()
-            .program(unit)
-            .is_some_and(|program| std::sync::Arc::ptr_eq(program, self.turn.program()))
+            .module(unit)
+            .is_some_and(|program| std::sync::Arc::ptr_eq(program, self.turn.module()))
     }
 }

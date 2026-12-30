@@ -10,9 +10,9 @@
 
 use alloc::vec::Vec;
 
-use crate::program::{CallSigId, HostSigId, HostTypeId, LinkId, RegionId, TagId};
-use crate::program::{ConstId, ValueType};
-use crate::program::{ElemTypeId, SpanId, TypeId};
+use crate::module::{CallSigId, HostSigId, HostTypeId, LinkId, RegionId, TagId};
+use crate::module::{ConstId, ValueType};
+use crate::module::{ElemTypeId, SpanId, TypeId};
 use crate::value::{Decimal, DecimalRounding, FuncId};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

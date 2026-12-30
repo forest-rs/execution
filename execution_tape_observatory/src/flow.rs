@@ -5,7 +5,7 @@
 
 use super::palette::LANES;
 use execution_tape::disasm::FunctionDisassembly;
-use execution_tape::program::Pc;
+use execution_tape::module::Pc;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
@@ -223,9 +223,9 @@ mod tests {
         assert_eq!(row(&f, Pc(25_000), Pc(0), Pc(30_000)), "│ │ │ │ ");
     }
 
-    use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+    use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
     use execution_tape::disasm::disassemble_function;
-    use execution_tape::program::ValueType;
+    use execution_tape::module::ValueType;
 
     fn text(flow: &Flow, pc: Pc) -> String {
         flow.gutter(pc, Pc(0), Pc(u32::MAX))
@@ -241,7 +241,7 @@ mod tests {
         let head = a.label();
         a.place(head).unwrap();
         a.br(Reg(1), head, head);
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .push_function_checked(
                 a,
@@ -252,7 +252,7 @@ mod tests {
             )
             .unwrap();
         let p = b.build_verified().unwrap();
-        let source = disassemble_function(p.program(), f).unwrap();
+        let source = disassemble_function(p.module(), f).unwrap();
         assert_eq!(text(&Flow::new(&source), Pc(0)), "↺F↺T");
     }
 
@@ -270,7 +270,7 @@ mod tests {
             .br(Reg(1), join.with_args(&[Reg(2)]), join.with_args(&[Reg(2)]));
         a.place(join).unwrap();
         a.ret(Reg::EFFECT, &[Reg(3)]);
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .push_function_checked(
                 a,
@@ -281,7 +281,7 @@ mod tests {
             )
             .unwrap();
         let p = b.build_verified().unwrap();
-        let source = disassemble_function(p.program(), f).unwrap();
+        let source = disassemble_function(p.module(), f).unwrap();
         let branch = source.instrs().find(|i| i.edge(1).is_some()).unwrap();
         let target = branch.edge(0).unwrap().target;
         assert_eq!(branch.edge(1).unwrap().target, target);

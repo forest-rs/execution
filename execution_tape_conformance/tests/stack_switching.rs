@@ -4,11 +4,11 @@
 //! Stack switching: `cont.new`, `resume`, `suspend` and `on` clauses.
 
 use execution_tape::{
-    asm::{Asm, Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, Catch, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::{CallSigId, HostSigId, Pc, SpanId, TagId, ValueType},
+    module::{CallSigId, HostSigId, Pc, SpanId, TagId, ValueType},
     value::{FuncId, FuncRef, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, Trap, Vm},
 };
 use std::sync::Arc;
@@ -35,7 +35,7 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 /// `gen(n)` suspends `yield(i)` for `i` in `0..n`, then returns.
-fn emit_generator(b: &mut ProgramBuilder, yield_tag: TagId) -> FuncId {
+fn emit_generator(b: &mut ModuleBuilder, yield_tag: TagId) -> FuncId {
     let generator = b.declare_function(sig(&[ValueType::I64], &[])).unwrap();
     let mut asm = b.function_asm(generator).unwrap();
     let n = b.argument(generator, 0).unwrap();
@@ -74,13 +74,13 @@ fn protected_resume(
 }
 
 struct Generators {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     sum: FuncId,
 }
 
 /// `sum(n)` drives `gen(n)` to completion, adding every yielded value.
 fn generators() -> Generators {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let yield_tag = b.declare_tag("yield", &[ValueType::I64.into()]).unwrap();
     let generator = emit_generator(&mut b, yield_tag);
     let start = b.call_sig(sig(&[ValueType::I64], &[])).unwrap();
@@ -129,7 +129,7 @@ fn generators() -> Generators {
 }
 
 fn run(
-    program: &Arc<VerifiedProgram>,
+    program: &Arc<VerifiedModule>,
     func: FuncId,
     args: &[Value],
     limits: Limits,
@@ -162,7 +162,7 @@ fn a_generator_suspends_each_value_to_its_resumer() {
 #[test]
 fn disassembly_names_continuation_operands() {
     let fixture = generators();
-    let text = execution_tape::disasm::disassemble(fixture.program.program()).to_string();
+    let text = execution_tape::disasm::disassemble(fixture.program.module()).to_string();
     for line in [
         "suspend eff_out=r0, tag#0(\"yield\"), eff_in=r0, payload=[r2], rets=[] ; payload=[I64]",
         "on tag#0(\"yield\") -> @L1",
@@ -175,7 +175,7 @@ fn disassembly_names_continuation_operands() {
 }
 
 struct Effects {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     body: FuncId,
     run: FuncId,
     stale: FuncId,
@@ -189,7 +189,7 @@ struct Effects {
 /// `outer(answer, x)` handles `ask` around `middle(x)`, which only handles `log` around
 /// `logged(x)`: its `ask` suspension passes through `middle`'s `resume`.
 fn effects() -> Effects {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b
         .declare_tag_with_results("ask", &[], &[ValueType::I64.into()])
         .unwrap();
@@ -224,7 +224,7 @@ fn effects() -> Effects {
     b.define_function(body, asm).unwrap();
 
     // `driver(answer, x)` runs `target(x)` as a continuation, answering every `ask`.
-    let driver = |b: &mut ProgramBuilder, target: FuncId, stale: bool, call_sig: CallSigId| {
+    let driver = |b: &mut ModuleBuilder, target: FuncId, stale: bool, call_sig: CallSigId| {
         let driver = b
             .declare_function(sig(&[ValueType::I64, ValueType::I64], &[ValueType::I64]))
             .unwrap();
@@ -428,7 +428,7 @@ fn suspended_frames_count_against_the_frame_budget() {
 #[test]
 fn a_continuation_of_one_unit_suspends_to_a_handler_in_another() {
     // Unit A asks through an imported tag; unit B handles it around A's function.
-    let mut a = ProgramBuilder::new();
+    let mut a = ModuleBuilder::new();
     let ask = a
         .import_tag_with_results("ask", &[], &[ValueType::I64.into()])
         .unwrap();
@@ -444,7 +444,7 @@ fn a_continuation_of_one_unit_suspends_to_a_handler_in_another() {
     a.define_function(asker, asm).unwrap();
     let a = Arc::new(a.build_verified().unwrap());
 
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b
         .import_tag_with_results("ask", &[], &[ValueType::I64.into()])
         .unwrap();
@@ -535,7 +535,7 @@ impl execution_tape::trace::TraceSink for Scopes {
     }
     fn instr(
         &mut self,
-        _: &execution_tape::program::Program,
+        _: &execution_tape::module::Module,
         _: execution_tape::trace::TraceLocation,
         _: Pc,
         _: Option<SpanId>,
@@ -545,7 +545,7 @@ impl execution_tape::trace::TraceSink for Scopes {
     }
     fn instr_end(
         &mut self,
-        _: &execution_tape::program::Program,
+        _: &execution_tape::module::Module,
         _: execution_tape::trace::TraceLocation,
         _: Option<execution_tape::trace::TraceLocation>,
         _: execution_tape::trace::TraceOutcome<'_>,
@@ -554,7 +554,7 @@ impl execution_tape::trace::TraceSink for Scopes {
     }
     fn scope_enter(
         &mut self,
-        _: &execution_tape::program::Program,
+        _: &execution_tape::module::Module,
         _: execution_tape::trace::ScopeKind,
         depth: usize,
         _: execution_tape::trace::TraceLocation,
@@ -566,7 +566,7 @@ impl execution_tape::trace::TraceSink for Scopes {
     }
     fn scope_exit(
         &mut self,
-        _: &execution_tape::program::Program,
+        _: &execution_tape::module::Module,
         _: execution_tape::trace::ScopeKind,
         depth: usize,
         _: execution_tape::trace::TraceLocation,
@@ -633,7 +633,7 @@ fn recordings_replay_suspensions_and_resumptions() {
 }
 
 struct Exceptional {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     thrower: FuncId,
     throw_into: FuncId,
     escape: FuncId,
@@ -646,7 +646,7 @@ struct Exceptional {
 /// exception arrives at its suspension and `n` when resumed normally. `thrower(x)` throws
 /// `stop(x)`. Each driver adds 1000 to a `stop` it catches itself.
 fn exceptional() -> Exceptional {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let stop = b.declare_tag("stop", &[ValueType::I64.into()]).unwrap();
     let yield_tag = b.declare_tag("yield", &[ValueType::I64.into()]).unwrap();
     let i64_to_i64 = b
@@ -680,7 +680,7 @@ fn exceptional() -> Exceptional {
         Throw,
         Bind,
     }
-    let driver = |b: &mut ProgramBuilder, target: FuncId, start: Start, catch: bool| {
+    let driver = |b: &mut ModuleBuilder, target: FuncId, start: Start, catch: bool| {
         let driver = b.declare_function(&one_to_one).unwrap();
         let mut asm = b.function_asm(driver).unwrap();
         let x = b.argument(driver, 0).unwrap();
@@ -860,7 +860,7 @@ fn invocations_pause_and_resume_at_every_boundary_inside_continuations() {
 fn a_guest_callback_cannot_suspend_its_pending_host_request() {
     use execution_tape::host::HostSig;
     use execution_tape::vm::{RunStatus, TurnOptions};
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b
         .declare_tag_with_results("ask", &[], &[ValueType::I64.into()])
         .unwrap();
@@ -927,10 +927,10 @@ fn a_guest_callback_cannot_suspend_its_pending_host_request() {
     );
 }
 
-fn rejected(edit: impl FnOnce(&mut ProgramBuilder)) -> execution_tape::verifier::VerifyError {
-    let mut b = ProgramBuilder::new();
+fn rejected(edit: impl FnOnce(&mut ModuleBuilder)) -> execution_tape::verifier::VerifyError {
+    let mut b = ModuleBuilder::new();
     edit(&mut b);
-    execution_tape::verifier::verify_program(
+    execution_tape::verifier::verify_module(
         &b.build(),
         &execution_tape::verifier::VerifyConfig::default(),
     )
@@ -1040,8 +1040,8 @@ fn programs_with_continuations_round_trip_through_the_wire_format() {
         effects().program,
         exceptional().program,
     ] {
-        let program = program.program();
-        let decoded = execution_tape::program::Program::decode(&program.encode()).unwrap();
+        let program = program.module();
+        let decoded = execution_tape::module::Module::decode(&program.encode()).unwrap();
         assert_eq!(&decoded, program);
     }
 }
@@ -1050,7 +1050,7 @@ fn programs_with_continuations_round_trip_through_the_wire_format() {
 fn suspended_registers_survive_resumption_at_another_depth() {
     // `holder(x)` keeps an `I32` and an unstarted continuation live across a suspension;
     // `drive` resumes it from inside `helper`, one frame deeper than where it suspended.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let tick = b.declare_tag("tick", &[]).unwrap();
     let unit_to_i64 = b.call_sig(sig(&[], &[ValueType::I64])).unwrap();
     let held = sig(&[], &[ValueType::I32, ValueType::I64]);
@@ -1144,7 +1144,7 @@ fn suspended_registers_survive_resumption_at_another_depth() {
 
 #[test]
 fn a_closure_continuation_receives_its_environment_first() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let i64_to_i64 = b
         .call_sig(sig(&[ValueType::I64], &[ValueType::I64]))
         .unwrap();
@@ -1202,7 +1202,7 @@ fn a_closure_continuation_receives_its_environment_first() {
 
 #[test]
 fn continuations_cannot_cross_the_invocation_boundary() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let takes = b.declare_function(sig(&[ValueType::Cont], &[])).unwrap();
     let mut asm = b.function_asm(takes).unwrap();
     asm.ret(Reg::EFFECT, &[]);
@@ -1225,7 +1225,7 @@ fn abandoned_continuations_hold_their_frames_until_the_invocation_ends() {
     // A continuation that is never resumed or dropped keeps its frames charged against
     // `max_call_depth` until the turn ends. `take_first(n)` starts `n` generators, takes
     // one value from each and abandons it; `cont.drop` would release it instead.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let yield_tag = b.declare_tag("yield", &[ValueType::I64.into()]).unwrap();
     let generator = emit_generator(&mut b, yield_tag);
     let start = b.call_sig(sig(&[ValueType::I64], &[])).unwrap();
@@ -1317,7 +1317,7 @@ fn abandoned_continuations_hold_their_frames_until_the_invocation_ends() {
 fn recordings_replay_continuation_traps() {
     use execution_tape::recording::{RecordLimits, Recorder, ReplayOutcome};
     use execution_tape::trace::TraceSink as _;
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b.declare_tag("ask", &[]).unwrap();
     let f = b.declare_function(sig(&[], &[])).unwrap();
     let mut asm = b.function_asm(f).unwrap();
@@ -1446,7 +1446,7 @@ fn exceptional_switching_records_replays_and_pauses_anywhere() {
 
 #[test]
 fn resume_throw_consumes_its_continuation() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let stop = b.declare_tag("stop", &[]).unwrap();
     let unit_to_unit = b.call_sig(sig(&[], &[])).unwrap();
     let f = b.declare_function(sig(&[], &[])).unwrap();
@@ -1478,7 +1478,7 @@ fn resume_throw_consumes_its_continuation() {
 fn bind_to_suspension(bound: impl FnOnce(&mut Asm, Reg, Reg)) -> Result<Vec<Value>, String> {
     use execution_tape::asm::{ContractRef, FunctionAbi, Reg};
     use execution_tape::contract::Contract;
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let int = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let single = b.contract(Contract::Tuple(&[Some(int)])).unwrap();
     let ask = b
@@ -1566,7 +1566,7 @@ fn values_bound_to_a_suspension_satisfy_the_tags_result_contracts() {
 
 #[test]
 fn cont_bind_consumes_its_continuation() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let i64_to_i64 = b
         .call_sig(sig(&[ValueType::I64], &[ValueType::I64]))
         .unwrap();
@@ -1596,7 +1596,7 @@ fn cont_bind_consumes_its_continuation() {
 }
 
 struct Droppers {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     take_and_drop: FuncId,
     drop_unstarted: FuncId,
     drop_twice: FuncId,
@@ -1614,7 +1614,7 @@ struct Droppers {
 /// - `reuse(stale)` drops `first`, creates `second` in its slot, and resumes `first` when
 ///   `stale`, else `second`, which returns seven.
 fn droppers() -> Droppers {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let yield_tag = b.declare_tag("yield", &[ValueType::I64.into()]).unwrap();
     let generator = emit_generator(&mut b, yield_tag);
     let start = b.call_sig(sig(&[ValueType::I64], &[])).unwrap();
@@ -1630,7 +1630,7 @@ fn droppers() -> Droppers {
 
     // Both loops count `n` down to zero around `body`, which may use `f` and `cont`.
     let counted =
-        |b: &mut ProgramBuilder,
+        |b: &mut ModuleBuilder,
          body: &dyn Fn(&mut Asm, Reg, Reg, Reg, execution_tape::asm::Label)| {
             let func = b.declare_function(&count).unwrap();
             let mut asm = b.function_asm(func).unwrap();
@@ -1687,7 +1687,7 @@ fn droppers() -> Droppers {
     });
 
     // `misuse(edit)` creates a continuation of `seven` and then applies `edit` to it.
-    let misuse = |b: &mut ProgramBuilder, edit: &dyn Fn(&mut Asm, Reg, Reg)| {
+    let misuse = |b: &mut ModuleBuilder, edit: &dyn Fn(&mut Asm, Reg, Reg)| {
         let func = b.declare_function(sig(&[], &[ValueType::I64])).unwrap();
         let mut asm = b.function_asm(func).unwrap();
         let f = asm.alloc_register(ValueType::Func);
@@ -1813,10 +1813,10 @@ fn cont_drop_is_verified_disassembled_encoded_and_recorded() {
     use execution_tape::trace::TraceSink as _;
     use execution_tape::verifier::VerifyError;
     let fixture = droppers();
-    let program = fixture.program.program();
+    let program = fixture.program.module();
     let text = execution_tape::disasm::disassemble(program).to_string();
     assert!(text.contains("cont.drop cont=r"), "{text}");
-    let decoded = execution_tape::program::Program::decode(&program.encode()).unwrap();
+    let decoded = execution_tape::module::Module::decode(&program.encode()).unwrap();
     assert_eq!(&decoded, program);
 
     // Only an initialized `Cont` register can be dropped.

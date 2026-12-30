@@ -11,7 +11,7 @@
 //! code by `execution_tape_jit` for coordinate columns and uniform parameters. `native` is the Rust reference, which computes the same bits;
 //! `native_hardware_floor` is that reference rounding down with the hardware instruction.
 //! `procedural_compile` measures compiling each kernel and freeing its code.
-//! Program construction, installation, kernel preparation and compilation, and tile coordinates
+//! Module construction, installation, kernel preparation and compilation, and tile coordinates
 //! are outside the tile cases' timing; every tile case checks its tile against the reference before it
 //! is timed.
 
@@ -23,7 +23,7 @@ use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
 use execution_tape::kernel::{Column, ColumnMut, Kernel, KernelScratch, Scalar};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use execution_tape_jit::{InputKind, Jit};
 
@@ -46,7 +46,7 @@ impl Host for NoHost {
     }
 }
 
-fn parked(program: Arc<VerifiedProgram>) -> (Vm<NoHost>, FuncRef) {
+fn parked(program: Arc<VerifiedModule>) -> (Vm<NoHost>, FuncRef) {
     let mut vm = Vm::new(
         NoHost,
         Limits {

@@ -6,7 +6,7 @@
 //! Contracts refine storage and host ABI kinds without changing their representation. References
 //! are local to one table and point only to earlier entries; contract graphs are finite DAGs.
 //!
-//! Most frontends use [`crate::asm::ProgramBuilder::contract`]. Low-level authors can construct
+//! Most frontends use [`crate::asm::ModuleBuilder::contract`]. Low-level authors can construct
 //! the same table explicitly, then install it in a raw program before ordinary verification:
 //!
 //! ```
@@ -14,8 +14,8 @@
 //! use alloc::vec;
 //! use execution_tape::asm::{Asm, Reg};
 //! use execution_tape::contract::{Contract, ContractTableBuilder};
-//! use execution_tape::program::{ByteRange, FunctionDef, Program, TypeTableDef, ValueType};
-//! use execution_tape::verifier::{VerifyConfig, verify_program_owned};
+//! use execution_tape::module::{ByteRange, FunctionDef, Module, TypeTableDef, ValueType};
+//! use execution_tape::verifier::{VerifyConfig, verify_module_owned};
 //!
 //! let mut contracts = ContractTableBuilder::new();
 //! let integer = contracts.intern(Contract::Kind(ValueType::I64)).unwrap();
@@ -24,7 +24,7 @@
 //! body.set_register_types(vec![ValueType::Unit, ValueType::Agg]);
 //! body.ret(Reg::EFFECT, &[Reg(1)]);
 //! let parts = body.finish_parts().unwrap();
-//! let mut program = Program::new(vec![], vec![], vec![], TypeTableDef::default(), vec![FunctionDef {
+//! let mut program = Module::new(vec![], vec![], vec![], TypeTableDef::default(), vec![FunctionDef {
 //!     arg_types: vec![ValueType::Agg], ret_types: vec![ValueType::Agg],
 //!     register_types: parts.register_types, bytecode: parts.bytecode, spans: parts.spans,
 //! }]);
@@ -32,7 +32,7 @@
 //! program.contract_ids = vec![tuple, tuple];
 //! program.functions[0].arg_types = ByteRange { offset: 0, len: 1 };
 //! program.functions[0].ret_types = ByteRange { offset: 1, len: 1 };
-//! verify_program_owned(program, &VerifyConfig::default()).unwrap();
+//! verify_module_owned(program, &VerifyConfig::default()).unwrap();
 //! ```
 //!
 //! A contract proves neither heap ownership nor host object validity. Result validation can fail
@@ -43,7 +43,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 
-use crate::program::{ByteRange, ElemTypeId, TypeId, ValueType};
+use crate::module::{ByteRange, ElemTypeId, TypeId, ValueType};
 
 /// An index in one contract table. It has no meaning in another table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -157,7 +157,7 @@ impl ContractTable {
         self.nodes.is_empty()
     }
 
-    /// Borrows a contract, or returns `None` for an absent program-local ID.
+    /// Borrows a contract, or returns `None` for an absent module-local ID.
     #[must_use]
     pub fn get(&self, id: ContractId) -> Option<Contract<'_>> {
         Some(match self.nodes.get(id.0 as usize)? {
@@ -230,7 +230,7 @@ impl core::error::Error for ContractBuildError {}
 /// Constructs one shared contract table and discards its lookup indexes when frozen.
 ///
 /// This validates references and topology. Nominal struct/array schema obligations require the
-/// owning program's ordinary verifier. [`crate::asm::ProgramBuilder::contract`] uses this builder.
+/// owning program's ordinary verifier. [`crate::asm::ModuleBuilder::contract`] uses this builder.
 #[derive(Clone, Debug, Default)]
 pub struct ContractTableBuilder {
     table: ContractTable,
@@ -521,7 +521,7 @@ pub enum ContractMismatch {
     },
     /// A statically known aggregate's kind, type, or tuple length differs during verification.
     Schema {
-        /// Required descriptor, in the verified program's types.
+        /// Required descriptor, in the verified module's types.
         expected: AggDescriptor,
         /// Proven descriptor.
         actual: AggDescriptor,
@@ -606,7 +606,7 @@ impl fmt::Display for KindName {
     }
 }
 
-/// A program-local aggregate descriptor: nominal types are one program's own IDs.
+/// A module-local aggregate descriptor: nominal types are one program's own IDs.
 ///
 /// Verification reasons about one program, so its diagnostics use these. Runtime values name
 /// heap shapes instead; see [`crate::value::AggType`].
@@ -619,12 +619,12 @@ pub enum AggDescriptor {
     },
     /// Struct of a program type.
     Struct {
-        /// Program-local struct type.
+        /// Module-local struct type.
         type_id: TypeId,
     },
     /// Array of a program element type.
     Array {
-        /// Program-local element type.
+        /// Module-local element type.
         elem_type_id: ElemTypeId,
     },
 }
@@ -736,15 +736,15 @@ pub enum ContractPosition {
     },
     /// An argument checked statically against an indirect call site.
     IndirectArgument {
-        /// Program-local expected signature.
-        signature: crate::program::CallSigId,
+        /// Module-local expected signature.
+        signature: crate::module::CallSigId,
         /// Zero-based user argument.
         index: u32,
     },
     /// An argument checked statically against the signature of a `call.link` site's link.
     LinkArgument {
-        /// Program-local link.
-        link: crate::program::LinkId,
+        /// Module-local link.
+        link: crate::module::LinkId,
         /// Zero-based argument.
         index: u32,
     },
@@ -755,16 +755,16 @@ pub enum ContractPosition {
     },
     /// An exception payload value, checked where `throw` raises it.
     Payload {
-        /// Program-local exception tag.
-        tag: crate::program::TagId,
+        /// Module-local exception tag.
+        tag: crate::module::TagId,
         /// Zero-based payload position.
         index: u32,
     },
     /// A value the embedding resumed a yielded suspension with, checked against its tag's
     /// results.
     Resumption {
-        /// Program-local tag of the `suspend`.
-        tag: crate::program::TagId,
+        /// Module-local tag of the `suspend`.
+        tag: crate::module::TagId,
         /// Zero-based result position.
         index: u32,
     },
@@ -828,7 +828,7 @@ impl PartialEq<Vec<ValueType>> for ContractKinds<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::program::Pc;
+    use crate::module::Pc;
     use alloc::vec;
 
     #[test]

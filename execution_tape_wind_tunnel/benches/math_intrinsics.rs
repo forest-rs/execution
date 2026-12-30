@@ -5,17 +5,17 @@
 //! widths.
 //!
 //! Each case chains 128 dependent calls (`x = pow(x, 1.01)`, `x = sin(x)` or, for `f64`,
-//! `x = exp(-x)`), so per-call cost is the reported time divided by 128. Program preparation and
+//! `x = exp(-x)`), so per-call cost is the reported time divided by 128. Module preparation and
 //! result checks are outside timing; the VM cases reuse context and output storage.
 
 use std::{hint::black_box, time::Duration};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use execution_tape::{
-    asm::{Asm, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
     math,
-    program::{
+    module::{
         HostSigId,
         ValueType::{self, F32, F64, Unit},
     },
@@ -160,7 +160,7 @@ fn chain(c: &mut Criterion) {
             });
         });
         for path in ["intrinsic", "host"] {
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let host_args = match op {
                 Op::Pow => vec![ty, ty],
                 Op::Sin | Op::ExpNeg => vec![ty],

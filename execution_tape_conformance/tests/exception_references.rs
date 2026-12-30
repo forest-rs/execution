@@ -6,17 +6,17 @@
 use execution_tape::value::FuncRef;
 use execution_tape::value::UnitId;
 use execution_tape::{
-    asm::{Asm, Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, Catch, FunctionSig, ModuleBuilder, Reg},
     disasm::disassemble,
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{
-        FunctionDef, HostSigId, Pc, Program, RegionId, TagId, TypeId, TypeTableDef, ValueType,
+    module::{
+        FunctionDef, HostSigId, Module, Pc, RegionId, TagId, TypeId, TypeTableDef, ValueType,
     },
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceLocation, TraceMask, TraceSink},
     value::{FuncId, Value},
     verifier::{
-        ExceptionPlace, RegionError, VerifiedProgram, VerifyConfig, VerifyError, verify_program,
+        ExceptionPlace, RegionError, VerifiedModule, VerifyConfig, VerifyError, verify_module,
     },
     vm::{Limits, Trap, TrapInfo, Vm},
 };
@@ -44,7 +44,7 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     failed: TagId,
     other: TagId,
     body: FuncId,
@@ -64,7 +64,7 @@ struct Fixture {
 /// handler runs `cleanup(fail)` and then passes the reference to `rethrow`, which rethrows it.
 /// `cleanup(true)` throws `other(9)` instead. `outer` catches `failed` around `protected`.
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let other = b.declare_tag("other", &[ValueType::I64.into()]).unwrap();
     let body = b
@@ -216,7 +216,7 @@ fn an_exception_raised_during_cleanup_replaces_the_original() {
 
 #[test]
 fn catch_ref_binds_the_payload_and_the_reference() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
     let function = b
         .declare_function(sig(&[ValueType::I64], &[ValueType::I64]))
@@ -265,7 +265,7 @@ fn catch_ref_binds_the_payload_and_the_reference() {
         )
         .unwrap_err();
     assert!(matches!(&error.trap, Trap::Uncaught(e) if e.payload().values() == [Value::I64(3)]));
-    let text = disassemble(program.program()).to_string();
+    let text = disassemble(program.module()).to_string();
     assert!(
         text.contains(": catch_ref tag#0(\"failed\") -> @L"),
         "{text}"
@@ -328,10 +328,10 @@ fn recordings_link_a_rethrow_to_its_original_exception() {
     assert_eq!((replayed.func, replayed.pc), (error.func, error.pc));
 }
 
-fn rejected(edit: impl FnOnce(&mut ProgramBuilder) -> FuncId) -> VerifyError {
-    let mut b = ProgramBuilder::new();
+fn rejected(edit: impl FnOnce(&mut ModuleBuilder) -> FuncId) -> VerifyError {
+    let mut b = ModuleBuilder::new();
     let _ = edit(&mut b);
-    verify_program(&b.build(), &VerifyConfig::default()).unwrap_err()
+    verify_module(&b.build(), &VerifyConfig::default()).unwrap_err()
 }
 
 #[test]
@@ -391,11 +391,11 @@ fn verifier_keeps_exception_references_inside_guest_registers() {
     assert_eq!(error.function(), Some(FuncId(0)));
     // Struct fields, through the raw program constructor.
     let mut types = TypeTableDef::default();
-    types.structs.push(execution_tape::program::StructTypeDef {
+    types.structs.push(execution_tape::module::StructTypeDef {
         field_names: vec!["e".into()],
         field_types: vec![ValueType::Exn],
     });
-    let program = Program::new(
+    let program = Module::new(
         vec![],
         vec![],
         vec![],
@@ -413,7 +413,7 @@ fn verifier_keeps_exception_references_inside_guest_registers() {
         }],
     );
     assert_eq!(
-        verify_program(&program, &VerifyConfig::default()),
+        verify_module(&program, &VerifyConfig::default()),
         Err(VerifyError::ExceptionReference {
             place: ExceptionPlace::StructField {
                 type_id: TypeId(0),

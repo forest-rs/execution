@@ -5,12 +5,12 @@ use super::*;
 use execution_tape::trace::CodeLocation;
 use execution_tape::value::FuncRef;
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{HostContext, HostError, HostSig, SigHash},
-    program::ValueType,
+    module::ValueType,
     source::{SourceDocument, SourceId, SourceLimits, SourceMapping},
     value::FuncId,
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, TurnOptions, Vm},
 };
 use ratatui::crossterm::event::KeyModifiers;
@@ -36,9 +36,9 @@ impl Host for Counter {
 fn key(view: &mut LiveExplorer<'_, '_, Counter>, code: KeyCode) {
     assert!(view.key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
-fn program(parent: bool) -> (VerifiedProgram, FuncId, SourceMap) {
-    let mut b = ProgramBuilder::new();
-    b.set_program_name(if parent { "Caller code" } else { "Child code" });
+fn program(parent: bool) -> (VerifiedModule, FuncId, SourceMap) {
+    let mut b = ModuleBuilder::new();
+    b.set_module_name(if parent { "Caller code" } else { "Child code" });
     let entry = b
         .declare_function(FunctionSig {
             arg_types: if parent { vec![ValueType::Agg] } else { vec![] },
@@ -72,7 +72,7 @@ fn program(parent: bool) -> (VerifiedProgram, FuncId, SourceMap) {
         "return 42"
     };
     let sources = SourceMap::new(
-        p.program(),
+        p.module(),
         vec![SourceDocument {
             name: if parent {
                 "caller.expr".into()
@@ -313,7 +313,7 @@ fn a_saved_computation_can_use_local_sources_and_return_to_its_scheduler() {
     let (program, entry, sources) = program(false);
     let callable = Callable::function(Arc::new(program), entry).unwrap();
     let mut vm = Vm::new(Counter::default(), Limits::default());
-    let unit = vm.install(Arc::clone(callable.program())).unwrap();
+    let unit = vm.install(Arc::clone(callable.module())).unwrap();
     let call = vm
         .start(callable.at(unit), vec![], TurnOptions::default())
         .unwrap();

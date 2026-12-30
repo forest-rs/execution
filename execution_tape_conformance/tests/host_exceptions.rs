@@ -6,13 +6,13 @@
 use execution_tape::value::FuncRef;
 use execution_tape::value::{TagRef, UnitId};
 use execution_tape::{
-    asm::{Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{Catch, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{Pc, TagId, ValueType},
+    module::{Pc, TagId, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceLocation, TraceMask, TraceSink},
     value::{FuncId, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, RunStatus, Trap, TurnOptions, Vm},
 };
 use std::sync::Arc;
@@ -48,7 +48,7 @@ impl Host for Raising {
 }
 
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     failed: TagId,
     protected: FuncId,
     bare: FuncId,
@@ -59,7 +59,7 @@ struct Fixture {
 /// `protected(code)` catches `failed(tuple)` around the host call and returns the tuple's field
 /// plus 100; `bare(code)` makes the same call unprotected.
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b
         .contract(execution_tape::contract::Contract::Kind(ValueType::I64))
         .unwrap();

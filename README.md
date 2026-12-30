@@ -71,7 +71,7 @@ cargo bench -p execution_tape_wind_tunnel --bench inspection
 ```
 
 This times selected-function analysis including destruction, repeated queries at one PC, and a
-complete forward scan querying one register at each source instruction. Program verification, assembly and initial proof
+complete forward scan querying one register at each source instruction. Module verification, assembly and initial proof
 construction stay outside those windows. The ordinary `verifier` and VM benchmarks remain separate.
 
 Measure contract enforcement on shared input graphs:

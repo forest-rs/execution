@@ -6,9 +6,9 @@
 //! Run with:
 //! `cargo run -p execution_tape_examples --bin disasm`
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::disasm::disassemble_verified;
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 
 fn main() {
     let mut a = Asm::new();
@@ -33,8 +33,8 @@ fn main() {
     a.i64_sub(Reg(4), Reg(2), Reg(3));
     a.ret(Reg::EFFECT, &[Reg(4)]);
 
-    let mut pb = ProgramBuilder::new();
-    pb.set_program_name("disasm_demo");
+    let mut pb = ModuleBuilder::new();
+    pb.set_module_name("disasm_demo");
     let func = pb
         .push_function_checked(
             a,

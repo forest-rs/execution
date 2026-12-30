@@ -6,15 +6,15 @@
 //! such field or refuses the store.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
     host_binding::{HostFunctions, HostImport},
+    module::{HostTypeId, Module, Pc, ValueType},
     opcode::{Opcode, OpcodePrefix},
-    program::{HostTypeId, Pc, Program, ValueType},
     recording::{ObjectAnswer, RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceMask, TraceSink},
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::{VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, Trap, Vm},
 };
 use std::sync::Arc;
@@ -94,7 +94,7 @@ fn point(handle: u64) -> Value {
 }
 
 struct Fields {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     /// `bump(p) -> i64`: stores field 0 plus one into field 0 and returns it.
     bump: FuncId,
     /// `next(p) -> Obj`: field 1.
@@ -108,7 +108,7 @@ struct Fields {
 }
 
 fn fields() -> Fields {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let object = ValueType::Obj(POINTS);
     let sig = |args: &[ValueType], rets: &[ValueType]| FunctionSig {
         arg_types: args.to_vec(),
@@ -214,7 +214,7 @@ fn a_missing_field_a_refused_store_and_a_wrong_type_trap() {
         Err(Trap::NoObjectField { field: 2, .. })
     ));
     // The host refuses an object in its integer field.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let store = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(POINTS)],
@@ -244,7 +244,7 @@ fn a_missing_field_a_refused_store_and_a_wrong_type_trap() {
 
 #[test]
 fn a_field_read_keeps_the_registers_host_type() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let read = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(POINTS)],
@@ -269,7 +269,7 @@ fn a_field_read_keeps_the_registers_host_type() {
 #[test]
 fn the_verifier_requires_an_object_and_an_inline_value() {
     let build = |object: ValueType, value: ValueType| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![object, value],
@@ -281,7 +281,7 @@ fn the_verifier_requires_an_object_and_an_inline_value() {
         b.define_function(f, a).unwrap();
         b.build()
     };
-    let verify = |program: &Program| verify_program(program, &VerifyConfig::default());
+    let verify = |program: &Module| verify_module(program, &VerifyConfig::default());
     assert!(verify(&build(ValueType::Obj(OTHER), ValueType::F32)).is_ok());
     assert_eq!(
         verify(&build(ValueType::I64, ValueType::I64)).unwrap_err(),
@@ -327,7 +327,7 @@ fn replay_preserves_the_object_and_field_of_a_missing_read() {
 
 #[test]
 fn indexed_fields_use_the_original_register_value_and_replay_the_resolved_slot() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let entry = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(POINTS), ValueType::U32, ValueType::U32],
@@ -339,9 +339,9 @@ fn indexed_fields_use_the_original_register_value_and_replay_the_resolved_slot()
         .obj_field_at(Reg(2), Reg(1), Reg(2))
         .ret(Reg::EFFECT, &[Reg(2)]);
     b.define_function(entry, body).unwrap();
-    let decoded = Program::decode(&b.build().encode()).unwrap();
+    let decoded = Module::decode(&b.build().encode()).unwrap();
     let program = Arc::new(
-        execution_tape::verifier::verify_program_owned(decoded, &VerifyConfig::default()).unwrap(),
+        execution_tape::verifier::verify_module_owned(decoded, &VerifyConfig::default()).unwrap(),
     );
     let mut vm = Vm::new(
         Points::with(1),
@@ -399,7 +399,7 @@ fn indexed_fields_use_the_original_register_value_and_replay_the_resolved_slot()
 fn both_indexed_field_instructions_require_initialized_u32_indices() {
     for store in [false, true] {
         for initialized in [false, true] {
-            let mut b = ProgramBuilder::new();
+            let mut b = ModuleBuilder::new();
             let entry = b
                 .declare_function(FunctionSig {
                     arg_types: vec![ValueType::Obj(POINTS), ValueType::I64],
@@ -419,7 +419,7 @@ fn both_indexed_field_instructions_require_initialized_u32_indices() {
             }
             body.ret(Reg::EFFECT, &[]);
             b.define_function(entry, body).unwrap();
-            let error = verify_program(&b.build(), &VerifyConfig::default()).unwrap_err();
+            let error = verify_module(&b.build(), &VerifyConfig::default()).unwrap_err();
             if initialized {
                 assert!(
                     matches!(error, VerifyError::RegisterTypeMismatch { reg, .. } if reg == index),
@@ -449,7 +449,7 @@ fn field_opcodes_are_prefixed_with_a_disassembly() {
     }
     let f = fields();
     let disassembly =
-        execution_tape::disasm::disassemble_function(f.program.program(), f.link).unwrap();
+        execution_tape::disasm::disassemble_function(f.program.module(), f.link).unwrap();
     let store = disassembly.instrs().next().unwrap();
     assert!(store.to_string().contains("obj.set_field"), "{store}");
     assert_eq!(
@@ -558,7 +558,7 @@ fn bound_hosts_answer_fields_from_their_state() {
 #[test]
 fn replay_compares_float_fields_by_their_bits() {
     // `swap(p)` reads field 0 and stores it back, which holds whatever float the host has.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let swap = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(POINTS)],
@@ -642,7 +642,7 @@ fn field_accesses_survive_a_later_trap_and_exclude_refused_stores() {
             self.writes.push((object, field));
         }
     }
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(POINTS)],

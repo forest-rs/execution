@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::*;
-use execution_tape::program::Pc;
+use execution_tape::module::Pc;
 impl<H: Host> LiveExplorer<'_, '_, H> {
     pub(super) fn draw_view(&mut self, frame: &mut Frame<'_>) {
         self.refresh_object();
@@ -30,8 +30,8 @@ impl<H: Host> LiveExplorer<'_, '_, H> {
                 self.status,
                 describe::preview(
                     self.turn
-                        .program()
-                        .program()
+                        .module()
+                        .module()
                         .name()
                         .unwrap_or("unnamed program"),
                     80
@@ -108,7 +108,7 @@ impl<H: Host> LiveExplorer<'_, '_, H> {
                     format!(
                         "#{} {} · {}",
                         f.activation.ordinal(),
-                        describe::function(self.turn.program().program(), f.location.func),
+                        describe::function(self.turn.module().module(), f.location.func),
                         if f.waiting_for_return {
                             "waiting for return"
                         } else {
@@ -128,7 +128,7 @@ impl<H: Host> LiveExplorer<'_, '_, H> {
                 Line::styled(
                     format!(
                         "{} → host {}",
-                        describe::function(origin.program.program(), origin.location.func),
+                        describe::function(origin.program.module(), origin.location.func),
                         origin.symbol
                     ),
                     Style::default().fg(BLUE),
@@ -274,7 +274,7 @@ impl<H: Host> LiveExplorer<'_, '_, H> {
             .collect();
         let function = self.code_func.map_or_else(
             || "no function".into(),
-            |(u, f)| describe::function(self.code_program(u).program(), f),
+            |(u, f)| describe::function(self.code_program(u).module(), f),
         );
         frame.render_widget(
             Paragraph::new(lines).block(

@@ -3,7 +3,7 @@
 
 use super::{BlockDeclarationError, BlockEdgeError, ExceptionPlace, VerifyError};
 use crate::disasm::disassemble_function;
-use crate::program::{Pc, Program, Reg, SpanId};
+use crate::module::{Module, Pc, Reg, SpanId};
 use crate::value::FuncId;
 use alloc::string::ToString;
 use core::fmt;
@@ -12,7 +12,7 @@ impl VerifyError {
     /// Returns the function referenced by this diagnostic, when it has one.
     ///
     /// The index belongs to the rejected program and may itself be out of bounds.
-    /// Program-wide metadata and decoding errors have no function location.
+    /// Module-wide metadata and decoding errors have no function location.
     #[must_use]
     pub fn function(&self) -> Option<FuncId> {
         match self {
@@ -251,7 +251,7 @@ impl VerifyError {
     /// Metadata the program lacks is left out. Source text is not part of a program; map
     /// [`Self::function`] and [`Self::pc`] through a [`crate::source::SourceMap`] for it.
     #[must_use]
-    pub fn display_in<'a>(&'a self, program: &'a Program) -> impl fmt::Display + 'a {
+    pub fn display_in<'a>(&'a self, program: &'a Module) -> impl fmt::Display + 'a {
         InProgram {
             error: self,
             program,
@@ -262,7 +262,7 @@ impl VerifyError {
 /// A [`VerifyError`] rendered with names from the rejected program.
 struct InProgram<'a> {
     error: &'a VerifyError,
-    program: &'a Program,
+    program: &'a Module,
 }
 
 impl fmt::Display for InProgram<'_> {
@@ -291,7 +291,7 @@ impl fmt::Display for InProgram<'_> {
 /// point into a program so they all read alike.
 pub(crate) fn write_location(
     f: &mut fmt::Formatter<'_>,
-    program: &Program,
+    program: &Module,
     func: FuncId,
     pc: Option<Pc>,
 ) -> fmt::Result {
@@ -352,7 +352,7 @@ impl<'a, 'f> Details<'a, 'f> {
 }
 
 /// The nearest named label of `func` at or before `pc`.
-fn label_before(program: &Program, func: FuncId, pc: Pc) -> Option<(Pc, &str)> {
+fn label_before(program: &Module, func: FuncId, pc: Pc) -> Option<(Pc, &str)> {
     let entry = program
         .labels
         .iter()
@@ -362,7 +362,7 @@ fn label_before(program: &Program, func: FuncId, pc: Pc) -> Option<(Pc, &str)> {
 }
 
 /// The span covering `pc` in `func`'s span table, as the VM reports it for traps.
-fn span_at(program: &Program, func: FuncId, pc: Pc) -> Option<SpanId> {
+fn span_at(program: &Module, func: FuncId, pc: Pc) -> Option<SpanId> {
     let spans = program
         .functions
         .get(func.0 as usize)?
@@ -384,14 +384,14 @@ fn span_at(program: &Program, func: FuncId, pc: Pc) -> Option<SpanId> {
 mod tests {
     use super::*;
     use crate::bytecode::{Instr, encode_instructions};
-    use crate::program::{FunctionDef, HostSigId, Program, TypeTableDef, ValueType};
-    use crate::verifier::{VerifyConfig, verify_program};
+    use crate::module::{FunctionDef, HostSigId, Module, TypeTableDef, ValueType};
+    use crate::verifier::{VerifyConfig, verify_module};
     use alloc::string::ToString;
     use alloc::vec;
 
     #[test]
     fn rejected_program_locations_distinguish_instructions_signatures_and_metadata() {
-        let mut program = Program::new(
+        let mut program = Module::new(
             vec![],
             vec![],
             vec![],
@@ -408,7 +408,7 @@ mod tests {
                 spans: vec![],
             }],
         );
-        let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+        let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(error, VerifyError::UninitializedRead { .. }));
         assert_eq!(error.function(), Some(FuncId(0)));
         assert_eq!(error.pc(), Some(Pc(0)));
@@ -418,13 +418,13 @@ mod tests {
         program.functions[0].arg_types = program.functions[0].ret_types;
         program.register_type_ids[1] = u32::try_from(program.value_types.len()).unwrap();
         program.value_types.push(ValueType::Bool);
-        let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+        let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(error, VerifyError::RegisterTypeMismatch { .. }));
         assert_eq!(error.function(), Some(FuncId(0)));
         assert_eq!(error.pc(), None);
 
         program.symbols.clear();
-        let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+        let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
         assert!(matches!(error, VerifyError::InvalidMetadata { .. }));
         assert_eq!(error.function(), None);
         assert_eq!(error.pc(), None);
@@ -456,11 +456,11 @@ mod tests {
     }
 
     /// `shade(age: f32, wet: bool) -> f32` multiplies by `wet` after a named label, inside span 7.
-    fn mistyped_program() -> Program {
-        use crate::asm::{FunctionSig, ProgramBuilder, Reg};
-        use crate::program::SpanId;
+    fn mistyped_program() -> Module {
+        use crate::asm::{FunctionSig, ModuleBuilder, Reg};
+        use crate::module::SpanId;
 
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let shade = builder
             .declare_function(FunctionSig {
                 arg_types: vec![ValueType::F32, ValueType::Bool],
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn display_in_names_the_location_from_program_metadata() {
         let program = mistyped_program();
-        let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+        let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
         assert_eq!(error.register(), Some(Reg(2)));
         assert_eq!(
             error.to_string(),
@@ -505,7 +505,7 @@ mod tests {
         program.function_names.clear();
         program.labels.clear();
         program.value_name_ids.iter_mut().for_each(|id| *id = None);
-        let error = verify_program(&program, &VerifyConfig::default()).unwrap_err();
+        let error = verify_module(&program, &VerifyConfig::default()).unwrap_err();
         let shown = error.display_in(&program).to_string();
         assert!(
             shown.starts_with("function #0, pc 12 (span 7, f32.mul r3, [r2, r3]): r2 declared"),

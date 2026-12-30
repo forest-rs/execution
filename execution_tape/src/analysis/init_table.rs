@@ -162,12 +162,12 @@ pub(crate) fn is_wait_point(opcode: Opcode) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::asm::{Catch, FunctionSig, ProgramBuilder, Reg};
+    use crate::asm::{Catch, FunctionSig, ModuleBuilder, Reg};
     use crate::host::HostSig;
+    use crate::module::{Pc, ValueType};
     use crate::opcode::Opcode;
-    use crate::program::{Pc, ValueType};
     use crate::value::FuncId;
-    use crate::verifier::{ProgramAnalysis, ValueFact, VerifiedProgram};
+    use crate::verifier::{ModuleAnalysis, ValueFact, VerifiedModule};
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -180,9 +180,9 @@ mod tests {
 
     /// Checks the table against the optional function analysis at every byte offset of every
     /// function: the same registers are initialized, and the same offsets are not instructions.
-    fn assert_matches_analysis(verified: &VerifiedProgram) {
-        let program = verified.program();
-        let analysis = ProgramAnalysis::from(verified);
+    fn assert_matches_analysis(verified: &VerifiedModule) {
+        let program = verified.module();
+        let analysis = ModuleAnalysis::from(verified);
         for (index, definition) in program.functions.iter().enumerate() {
             let func = FuncId(u32::try_from(index).unwrap());
             let mut reference = analysis.function(func).unwrap();
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn calls_branches_loops_and_unreachable_code_match_the_analysis() {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let helper = b
             .declare_function(sig(&[ValueType::I64], &[ValueType::I64]))
             .unwrap();
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn protected_regions_and_continuations_match_the_analysis() {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let failed = b.declare_tag("failed", &[ValueType::I64.into()]).unwrap();
         let yield_tag = b.declare_tag("yield", &[ValueType::I64.into()]).unwrap();
         let start = b.call_sig(sig(&[ValueType::I64], &[])).unwrap();
@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn wait_points_and_block_entries_need_no_replay() {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let helper = b.declare_function(sig(&[], &[])).unwrap();
         let mut a = b.function_asm(helper).unwrap();
         a.ret(Reg::EFFECT, &[]);

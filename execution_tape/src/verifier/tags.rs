@@ -13,7 +13,7 @@ use alloc::collections::BTreeMap;
 use super::VerifyError;
 use super::metadata::MetadataTable;
 use crate::format::DecodeError;
-use crate::program::{Pc, Program, Reg, RegisterTypes, TagId};
+use crate::module::{Module, Pc, Reg, RegisterTypes, TagId};
 use crate::value::FuncId;
 
 fn malformed(tag: usize, error: DecodeError) -> VerifyError {
@@ -25,7 +25,7 @@ fn malformed(tag: usize, error: DecodeError) -> VerifyError {
 }
 
 /// Validates every tag, including tags no instruction throws.
-pub(super) fn verify(program: &Program) -> Result<(), VerifyError> {
+pub(super) fn verify(program: &Module) -> Result<(), VerifyError> {
     let mut names: BTreeMap<&str, u32> = BTreeMap::new();
     for (index, entry) in program.tags.iter().enumerate() {
         let tag = u32::try_from(index).map_err(|_| malformed(index, DecodeError::OutOfBounds))?;
@@ -69,13 +69,13 @@ pub(super) fn verify(program: &Program) -> Result<(), VerifyError> {
     Ok(())
 }
 
-fn name(program: &Program, tag: TagId) -> Box<str> {
+fn name(program: &Module, tag: TagId) -> Box<str> {
     program.tag_name(tag).unwrap_or_default().into()
 }
 
 /// Checks the payload count of a `throw` whose tag is already known to exist.
 pub(super) fn check_throw_arity(
-    program: &Program,
+    program: &Module,
     func: FuncId,
     pc: u32,
     tag: TagId,
@@ -100,7 +100,7 @@ pub(super) fn check_throw_arity(
 
 /// Checks that each payload register declares its tag's payload storage kind.
 pub(super) fn check_throw_payload(
-    program: &Program,
+    program: &Module,
     func: FuncId,
     pc: u32,
     tag: TagId,

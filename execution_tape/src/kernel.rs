@@ -28,14 +28,14 @@
 //! ```
 //! # extern crate alloc;
 //! # use alloc::vec;
-//! use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+//! use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 //! use execution_tape::kernel::{Column, ColumnMut, Kernel, KernelScratch, Scalar};
-//! use execution_tape::program::ValueType;
+//! use execution_tape::module::ValueType;
 //! use execution_tape::value::FuncId;
 //!
 //! # fn main() -> Result<(), Box<dyn core::error::Error>> {
 //! // `scale(x, k) = x * k`
-//! let mut builder = ProgramBuilder::new();
+//! let mut builder = ModuleBuilder::new();
 //! let f = builder.declare_function(FunctionSig {
 //!     arg_types: vec![ValueType::F32, ValueType::F32],
 //!     ret_types: vec![ValueType::F32],
@@ -78,10 +78,10 @@ mod tests;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::module::{Pc, SpanId, ValueType};
 use crate::opcode::Opcode;
-use crate::program::{Pc, SpanId, ValueType};
 use crate::value::FuncId;
-use crate::verifier::VerifiedProgram;
+use crate::verifier::VerifiedModule;
 use crate::vm::Trap;
 
 pub use batch::KernelScratch;
@@ -656,7 +656,7 @@ impl Kernel {
     /// # Errors
     ///
     /// [`KernelError`] says why the function is not a kernel.
-    pub fn new(program: &VerifiedProgram, func: FuncId) -> Result<Self, KernelError> {
+    pub fn new(program: &VerifiedModule, func: FuncId) -> Result<Self, KernelError> {
         lower::lower(program, func)
     }
 

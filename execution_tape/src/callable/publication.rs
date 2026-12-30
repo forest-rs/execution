@@ -10,7 +10,7 @@
 use crate::{
     callable::{Callable, CallableSignature},
     contract::{Contract, ContractId},
-    program::Program,
+    module::Module,
 };
 use alloc::{collections::BTreeSet, sync::Arc, vec::Vec};
 use core::{
@@ -83,7 +83,7 @@ pub enum SignaturePath {
 /// First exact-signature disagreement found before a publication is changed.
 ///
 /// Contract IDs belong to the current and proposed code owners respectively. `None` denotes
-/// an unconstrained tuple member. No variance/subtyping or program-local ID translation is
+/// an unconstrained tuple member. No variance/subtyping or module-local ID translation is
 /// inferred. Host object type IDs must keep their embedding-defined ABI meaning across edits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -124,13 +124,13 @@ pub enum SignatureDifference {
         /// Proposed contract ID, or an unconstrained tuple member.
         proposed: Option<ContractId>,
     },
-    /// Nominal struct/array identity belongs to different prepared programs.
+    /// Nominal struct/array identity belongs to different prepared modules.
     ProgramIdentity {
         /// Location of the nominal contracts.
         path: Vec<SignaturePath>,
-        /// Current program-local nominal contract.
+        /// Current module-local nominal contract.
         expected: ContractId,
-        /// Proposed program-local nominal contract.
+        /// Proposed module-local nominal contract.
         proposed: ContractId,
     },
 }
@@ -192,7 +192,7 @@ pub enum CodeUpdate {
 /// # fn update<H: Host>(slot: &mut CodeSlot, replacement: Callable, vm: &mut Vm<H>)
 /// #     -> Result<(), Box<dyn std::error::Error>> {
 /// let current = slot.current();
-/// let unit = vm.install(current.callable().program().clone())?;
+/// let unit = vm.install(current.callable().module().clone())?;
 /// let mut old_call = vm.start(current.callable().at(unit), vec![], TurnOptions::default())?;
 /// old_call.drive(1)?;
 /// slot.replace(replacement)?;
@@ -263,8 +263,8 @@ struct Pair {
     path: usize,
 }
 struct Comparison<'a> {
-    current: &'a Program,
-    proposed: &'a Program,
+    current: &'a Module,
+    proposed: &'a Module,
     same_program: bool,
     links: Vec<Link>,
     pending: Vec<Pair>,
@@ -457,9 +457,9 @@ impl Comparison<'_> {
 }
 fn compare(current: &Callable, proposed: &Callable) -> Result<(), SignatureDifference> {
     Comparison {
-        current: current.program().program(),
-        proposed: proposed.program().program(),
-        same_program: Arc::ptr_eq(current.program(), proposed.program()),
+        current: current.module().module(),
+        proposed: proposed.module().module(),
+        same_program: Arc::ptr_eq(current.module(), proposed.module()),
         links: Vec::new(),
         pending: Vec::new(),
         visited: BTreeSet::new(),
@@ -485,7 +485,7 @@ fn path_text(f: &mut fmt::Formatter<'_>, path: &[SignaturePath]) -> fmt::Result 
     }
     Ok(())
 }
-fn summary(f: &mut fmt::Formatter<'_>, program: &Program, id: Option<ContractId>) -> fmt::Result {
+fn summary(f: &mut fmt::Formatter<'_>, program: &Module, id: Option<ContractId>) -> fmt::Result {
     match id.and_then(|id| program.contracts.get(id)) {
         None => f.write_str("no member guarantee"),
         Some(Contract::Kind(kind)) => write!(f, "{kind:?}"),
@@ -548,13 +548,13 @@ impl fmt::Display for CodeUpdateError {
             } => {
                 path_text(f, path)?;
                 f.write_str(": expected ")?;
-                summary(f, current.callable().program().program(), *expected)?;
+                summary(f, current.callable().module().module(), *expected)?;
                 f.write_str(", got ")?;
-                summary(f, proposed.program().program(), *other)
+                summary(f, proposed.module().module(), *other)
             }
             SignatureDifference::ProgramIdentity { path, .. } => {
                 path_text(f, path)?;
-                f.write_str(": nominal identity belongs to a different prepared program")
+                f.write_str(": nominal identity belongs to a different prepared module")
             }
         }?;
         f.write_str("; publication unchanged")
@@ -565,12 +565,12 @@ impl fmt::Display for CodeUpdateError {
 mod tests {
     use super::*;
     use crate::{
-        asm::{FunctionSig, ProgramBuilder, Reg},
-        program::ValueType,
+        asm::{FunctionSig, ModuleBuilder, Reg},
+        module::ValueType,
     };
     use alloc::vec;
     fn constant(value: i64) -> Callable {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let function = builder
             .declare_function(FunctionSig {
                 arg_types: vec![],

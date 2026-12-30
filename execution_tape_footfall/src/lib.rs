@@ -8,7 +8,7 @@
 //! units, so every function argument (`func`, `next_func`, `entry`) packs the unit into its high
 //! 32 bits: `(unit << 32) | func`. Captures of unit 0 therefore carry plain function IDs. Import
 //! IDs belong to the program of the scope's unit; resolve each unit's program with
-//! [`execution_tape::vm::Units::program`]. Pass its recommended [`TraceSink::mask`]
+//! [`execution_tape::vm::Units::module`]. Pass its recommended [`TraceSink::mask`]
 //! to the ordinary VM run. Add [`TraceMask::INSTR`] explicitly for instruction attempts,
 //! outcomes and actual control-flow successors.
 //!
@@ -38,7 +38,7 @@ extern crate alloc;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
-use execution_tape::program::{Pc, Program, SpanId};
+use execution_tape::module::{Module, Pc, SpanId};
 use execution_tape::trace::{
     Attachment, ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink,
 };
@@ -170,11 +170,11 @@ impl TraceSink for FootfallSink {
         }
     }
 
-    fn run_mask(&mut self, _program: &Program, mask: TraceMask) {
+    fn run_mask(&mut self, _program: &Module, mask: TraceMask) {
         self.delivered = mask;
     }
 
-    fn run_start(&mut self, _program: &Program, entry: FuncRef, arg_count: usize) {
+    fn run_start(&mut self, _program: &Module, entry: FuncRef, arg_count: usize) {
         self.close_scopes();
         let args = Args::none()
             .with("entry", code(entry.unit, entry.func))
@@ -182,7 +182,7 @@ impl TraceSink for FootfallSink {
         self.run = Some(footfall::scope_with(&RUN, self.context, &args));
     }
 
-    fn run_end(&mut self, _program: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _program: &Module, outcome: TraceOutcome<'_>) {
         let mut args = Args::none();
         if let Some(run) = &self.run
             && run.token().is_valid()
@@ -200,7 +200,7 @@ impl TraceSink for FootfallSink {
 
     fn instr(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         location: TraceLocation,
         _next_pc: Pc,
         span_id: Option<SpanId>,
@@ -218,7 +218,7 @@ impl TraceSink for FootfallSink {
 
     fn instr_end(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         location: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -234,7 +234,7 @@ impl TraceSink for FootfallSink {
         self.outcome(&INSTR_END, &INSTR_TRAP, &args, outcome);
     }
 
-    fn attach(&mut self, _program: &Program, attachment: Attachment<'_>) {
+    fn attach(&mut self, _program: &Module, attachment: Attachment<'_>) {
         self.close_scopes();
         // Only a run whose end is delivered gets a run scope, as when it starts.
         if self.delivered.contains(TraceMask::RUN) {
@@ -248,7 +248,7 @@ impl TraceSink for FootfallSink {
         }
     }
 
-    fn release(&mut self, _program: &Program) {
+    fn release(&mut self, _program: &Module) {
         let mut args = Args::none();
         if let Some(run) = &self.run
             && run.token().is_valid()
@@ -262,7 +262,7 @@ impl TraceSink for FootfallSink {
 
     fn scope_enter(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -273,7 +273,7 @@ impl TraceSink for FootfallSink {
 
     fn scope_exit(
         &mut self,
-        _program: &Program,
+        _program: &Module,
         _kind: ScopeKind,
         depth: usize,
         location: TraceLocation,

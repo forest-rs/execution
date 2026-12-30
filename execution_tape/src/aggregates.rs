@@ -17,7 +17,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::program::{StructTypeDef, ValueType};
+use crate::module::{StructTypeDef, ValueType};
 use crate::value::{AggHandle, AggType, ShapeId, Value};
 
 /// An aggregate heap error.
@@ -90,8 +90,8 @@ fn node_bytes(node: &AggNode) -> u64 {
 
 /// The structural identity of a struct or array: what a [`ShapeId`] stands for.
 ///
-/// Struct and array types are structural. Programs refer to them with program-local
-/// [`crate::program::TypeId`]s and [`crate::program::ElemTypeId`]s; a heap interns each
+/// Struct and array types are structural. Programs refer to them with module-local
+/// [`crate::module::TypeId`]s and [`crate::module::ElemTypeId`]s; a heap interns each
 /// distinct shape once, so equal shapes from independently compiled programs are the same
 /// [`ShapeId`] in that heap.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1659,10 +1659,10 @@ mod tests {
 
     #[test]
     fn contract_checks_validate_contents_and_nominal_ids() {
-        use crate::asm::ProgramBuilder;
+        use crate::asm::ModuleBuilder;
         use crate::contract::{Contract, ContractMismatch};
-        use crate::program::{StructTypeDef, ValueType};
-        let mut b = ProgramBuilder::new();
+        use crate::module::{StructTypeDef, ValueType};
+        let mut b = ModuleBuilder::new();
         let st_type = b.struct_type(StructTypeDef {
             field_names: vec!["x".into()],
             field_types: vec![ValueType::I64],

@@ -15,11 +15,11 @@
 //!
 //! ```
 //! use execution_tape::{
-//!     asm::{FunctionSig, ProgramBuilder, Reg}, program::ValueType,
+//!     asm::{FunctionSig, ModuleBuilder, Reg}, module::ValueType,
 //!     source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping, SourcePosition},
 //!     trace::CodeLocation,
 //! };
-//! let mut builder = ProgramBuilder::new();
+//! let mut builder = ModuleBuilder::new();
 //! let function = builder.declare_function(FunctionSig {
 //!     arg_types: vec![], ret_types: vec![ValueType::I64],
 //! })?;
@@ -31,11 +31,11 @@
 //! body.ret(Reg::EFFECT, &[result]);
 //! builder.define_function(function, body)?;
 //! let program = builder.build_verified()?;
-//! let sources = SourceMap::new(program.program(), vec![SourceDocument {
+//! let sources = SourceMap::new(program.module(), vec![SourceDocument {
 //!     name: "answer.expr".into(), text: "40 + 2".into(),
 //! }], vec![SourceMapping { location, document: SourceId(0), range: 0..6 }],
 //! SourceLimits::default())?;
-//! let bound = sources.bind(program.program())?;
+//! let bound = sources.bind(program.module())?;
 //! let source = bound.lookup(location).expect("frontend supplied this location");
 //! assert_eq!(source.text(), "40 + 2");
 //! // A coverage collector can treat each entry as the start of a run.
@@ -51,10 +51,10 @@
 //! validated snapshot without allocating previews. [`BoundSources::context`] additionally
 //! builds bounded, sanitized structured lines; terminal layout belongs to the caller.
 //! The standalone sidecar codec preserves supplied source contents and is separate from tape
-//! encoding. Source maps are never attached to [`Program`] or retained by verification/VM runs.
+//! encoding. Source maps are never attached to [`Module`] or retained by verification/VM runs.
 
-use crate::program::Pc;
-use crate::{disasm::disassemble_function, program::Program, trace::CodeLocation, value::FuncId};
+use crate::module::Pc;
+use crate::{disasm::disassemble_function, module::Module, trace::CodeLocation, value::FuncId};
 use alloc::{
     string::{String, ToString},
     vec::Vec,
@@ -77,7 +77,7 @@ pub struct SourceDocument {
 /// One exact instruction/declaration location mapped to a half-open source byte range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceMapping {
-    /// Program-local function and exact source bytecode PC.
+    /// Module-local function and exact source bytecode PC.
     pub location: CodeLocation,
     /// Document snapshot in this map.
     pub document: SourceId,
@@ -157,7 +157,7 @@ impl fmt::Display for SourceError {
 }
 impl core::error::Error for SourceError {}
 
-/// Owned optional source sidecar. Use [`Self::bind`] before resolving program-local locations.
+/// Owned optional source sidecar. Use [`Self::bind`] before resolving module-local locations.
 #[derive(Clone)]
 pub struct SourceMap {
     program: Vec<u8>,
@@ -165,13 +165,13 @@ pub struct SourceMap {
     mappings: Vec<SourceMapping>,
     line_starts: Vec<Vec<usize>>,
 }
-fn identity(program: &Program) -> Result<Vec<u8>, SourceError> {
+fn identity(program: &Module) -> Result<Vec<u8>, SourceError> {
     // These are the required ranges whose infallible writer has documented panic preconditions.
     for (index, constant) in program.const_pool.iter().enumerate() {
-        if matches!(constant, crate::program::ConstEntry::Decimal(_)) {
+        if matches!(constant, crate::module::ConstEntry::Decimal(_)) {
             let id = u32::try_from(index).map_err(|_| SourceError::InvalidProgram)?;
             program
-                .const_decimal(crate::program::ConstId(id))
+                .const_decimal(crate::module::ConstId(id))
                 .map_err(|_| SourceError::InvalidProgram)?;
         }
     }
@@ -200,7 +200,7 @@ impl SourceMap {
     /// Copies one full canonical program identity and validates all supplied locations and ranges.
     /// The program may be semantically rejected; mapped functions must still decode.
     pub fn new(
-        program: &Program,
+        program: &Module,
         documents: Vec<SourceDocument>,
         mut mappings: Vec<SourceMapping>,
         limits: SourceLimits,
@@ -282,7 +282,7 @@ impl SourceMap {
     }
 
     /// Validates the full canonical program identity once; lookup thereafter does not encode again.
-    pub fn bind<'a>(&'a self, program: &Program) -> Result<BoundSources<'a>, SourceError> {
+    pub fn bind<'a>(&'a self, program: &Module) -> Result<BoundSources<'a>, SourceError> {
         if identity(program)? != self.program {
             return Err(SourceError::ProgramMismatch);
         }
@@ -349,7 +349,7 @@ impl SourceMap {
         if r.take(5)? != b"ETSM\x01" {
             return Err(SourceError::InvalidEncoding);
         }
-        let program = Program::decode(r.bytes(limits.program_bytes)?)
+        let program = Module::decode(r.bytes(limits.program_bytes)?)
             .map_err(|_| SourceError::InvalidProgram)?;
         let count = r.number()?;
         if count > limits.documents {
@@ -684,15 +684,15 @@ impl<'a> BoundSources<'a> {
 mod tests {
     use super::*;
     use crate::{
-        asm::{Asm, FunctionSig, ProgramBuilder, Reg},
-        program::ValueType,
+        asm::{Asm, FunctionSig, ModuleBuilder, Reg},
+        module::ValueType,
     };
     use alloc::{format, vec};
-    fn fixture(value: i64) -> (Program, CodeLocation) {
+    fn fixture(value: i64) -> (Module, CodeLocation) {
         let mut a = Asm::new();
         a.set_register_types(vec![ValueType::Unit, ValueType::I64]);
         a.const_i64(Reg(1), value).ret(Reg::EFFECT, &[Reg(1)]);
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let func = b
             .push_function_checked(
                 a,
@@ -705,7 +705,7 @@ mod tests {
         (b.build_checked().unwrap(), CodeLocation { func, pc: Pc(0) })
     }
     fn source(
-        program: &Program,
+        program: &Module,
         location: CodeLocation,
         text: &str,
         range: Range<usize>,
@@ -748,12 +748,12 @@ mod tests {
         let mut changed_pool = program.clone();
         changed_pool
             .const_pool
-            .push(crate::program::ConstEntry::I64(9));
+            .push(crate::module::ConstEntry::I64(9));
         assert!(matches!(
             map.bind(&changed_pool),
             Err(SourceError::ProgramMismatch)
         ));
-        let clone = Program::decode(&program.encode()).unwrap();
+        let clone = Module::decode(&program.encode()).unwrap();
         assert!(map.bind(&clone).is_ok());
     }
     #[test]
@@ -817,7 +817,7 @@ mod tests {
     }
     #[test]
     fn sparse_lookup_stays_in_one_function_and_preserves_exact_gaps() {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let mut emit = || {
             let func = builder
                 .declare_function(FunctionSig {
@@ -1004,12 +1004,12 @@ mod tests {
             Err(SourceError::InvalidProgram)
         ));
         let mut malformed = p;
-        malformed.call_sigs.push(crate::program::CallSigEntry {
-            args: crate::program::ByteRange {
+        malformed.call_sigs.push(crate::module::CallSigEntry {
+            args: crate::module::ByteRange {
                 offset: u32::MAX,
                 len: 1,
             },
-            rets: crate::program::ByteRange { offset: 0, len: 0 },
+            rets: crate::module::ByteRange { offset: 0, len: 0 },
         });
         assert!(matches!(
             map.bind(&malformed),
@@ -1019,7 +1019,7 @@ mod tests {
 
     #[test]
     fn malformed_decimal_storage_is_rejected_for_source_creation_and_binding() {
-        use crate::program::{ByteRange, ConstEntry};
+        use crate::module::{ByteRange, ConstEntry};
 
         let (mut program, loc) = fixture(42);
         program.const_bytes_data.resize(17, 0);

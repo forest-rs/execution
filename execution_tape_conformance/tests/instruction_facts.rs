@@ -3,11 +3,11 @@
 
 //! Public consumers of optional verifier facts. No interpreter state is fabricated.
 
-use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::contract::{Contract, ContractId, ContractTable};
-use execution_tape::program::{Pc, Program, ValueType};
+use execution_tape::module::{Module, Pc, ValueType};
 use execution_tape::value::FuncId;
-use execution_tape::verifier::{FactOrigin, ProgramAnalysis, ValueFact, VerifyConfig};
+use execution_tape::verifier::{FactOrigin, ModuleAnalysis, ValueFact, VerifyConfig};
 
 fn asm(types: &[ValueType]) -> Asm {
     let mut a = Asm::new();
@@ -40,8 +40,8 @@ fn kind(table: &ContractTable, fact: ValueFact, expected: ValueType) {
     );
 }
 
-fn nested() -> (Program, FuncId, Vec<Pc>) {
-    let mut b = ProgramBuilder::new();
+fn nested() -> (Module, FuncId, Vec<Pc>) {
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let boolean = b.contract(Contract::Kind(ValueType::Bool)).unwrap();
     let inner = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
@@ -90,7 +90,7 @@ fn nested_calls_and_aliased_projections_have_exact_before_and_after_facts() {
     let source = execution_tape::disasm::disassemble_function(&program, entry).unwrap();
     assert_eq!(source.instruction(pcs[1]).unwrap().pc(), pcs[1]);
     assert!(source.instruction(Pc(pcs[0].0 + 1)).is_none());
-    let proof = ProgramAnalysis::new(&program, &VerifyConfig::default()).unwrap();
+    let proof = ModuleAnalysis::new(&program, &VerifyConfig::default()).unwrap();
     assert!(proof.function(FuncId(u32::MAX)).is_none());
     let mut function = proof.function(entry).unwrap();
     {
@@ -159,8 +159,8 @@ fn nested_calls_and_aliased_projections_have_exact_before_and_after_facts() {
 fn prepared_programs_lend_their_proof_without_cloning_source() {
     let (program, entry, pcs) = nested();
     let prepared =
-        execution_tape::verifier::verify_program_owned(program, &VerifyConfig::default()).unwrap();
-    let mut analysis = ProgramAnalysis::from(&prepared).function(entry).unwrap();
+        execution_tape::verifier::verify_module_owned(program, &VerifyConfig::default()).unwrap();
+    let mut analysis = ModuleAnalysis::from(&prepared).function(entry).unwrap();
     let report = analysis.instruction(pcs[1]).unwrap();
     let before = report.register(Reg(1)).unwrap().before;
     kind(
@@ -172,14 +172,14 @@ fn prepared_programs_lend_their_proof_without_cloning_source() {
 
 #[test]
 fn unreachable_and_uninitialized_are_distinct_from_declared_kinds() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut a = asm(&[ValueType::Unit, ValueType::I64]);
     a.ret(Reg::EFFECT, &[]);
     let dead = a.pc();
     a.const_i64(Reg(1), 1).ret(Reg::EFFECT, &[]);
     let entry = b.push_function_checked(a, signature(&[], &[])).unwrap();
     let p = b.build_checked().unwrap();
-    let mut f = ProgramAnalysis::new(&p, &VerifyConfig::default())
+    let mut f = ModuleAnalysis::new(&p, &VerifyConfig::default())
         .unwrap()
         .function(entry)
         .unwrap();
@@ -206,7 +206,7 @@ fn unreachable_and_uninitialized_are_distinct_from_declared_kinds() {
 
 #[test]
 fn arguments_start_initialized_but_unused_registers_do_not() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let tuple = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let mut a = asm(&[ValueType::Unit, ValueType::Agg, ValueType::Agg]);
@@ -221,7 +221,7 @@ fn arguments_start_initialized_but_unused_registers_do_not() {
         )
         .unwrap();
     let p = b.build_checked().unwrap();
-    let mut f = ProgramAnalysis::new(&p, &VerifyConfig::default())
+    let mut f = ModuleAnalysis::new(&p, &VerifyConfig::default())
         .unwrap()
         .function(entry)
         .unwrap();
@@ -241,7 +241,7 @@ fn arguments_start_initialized_but_unused_registers_do_not() {
 
 #[test]
 fn opaque_call_overwrites_clear_prior_structure_without_uninitializing() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut make = asm(&[ValueType::Unit, ValueType::Agg]);
     make.tuple_new(Reg(1), &[]).ret(Reg::EFFECT, &[Reg(1)]);
     let make = b
@@ -254,7 +254,7 @@ fn opaque_call_overwrites_clear_prior_structure_without_uninitializing() {
         .ret(Reg::EFFECT, &[]);
     let entry = b.push_function_checked(a, signature(&[], &[])).unwrap();
     let p = b.build_checked().unwrap();
-    let mut f = ProgramAnalysis::new(&p, &VerifyConfig::default())
+    let mut f = ModuleAnalysis::new(&p, &VerifyConfig::default())
         .unwrap()
         .function(entry)
         .unwrap();
@@ -270,7 +270,7 @@ fn opaque_call_overwrites_clear_prior_structure_without_uninitializing() {
 
 #[test]
 fn same_target_typed_edges_keep_their_simultaneous_bindings_and_common_join_fact() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut a = asm(&[
         ValueType::Unit,
         ValueType::Bool,
@@ -299,7 +299,7 @@ fn same_target_typed_edges_keep_their_simultaneous_bindings_and_common_join_fact
         .push_function_checked(a, signature(&[ValueType::Bool], &[]))
         .unwrap();
     let p = b.build_checked().unwrap();
-    let mut f = ProgramAnalysis::new(&p, &VerifyConfig::default())
+    let mut f = ModuleAnalysis::new(&p, &VerifyConfig::default())
         .unwrap()
         .function(entry)
         .unwrap();
@@ -360,7 +360,7 @@ fn same_target_typed_edges_keep_their_simultaneous_bindings_and_common_join_fact
 
 #[test]
 fn loop_queries_preserve_parallel_swaps_and_share_deep_contract_graphs() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut contract = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     for _ in 0..2048 {
         contract = b
@@ -391,7 +391,7 @@ fn loop_queries_preserve_parallel_swaps_and_share_deep_contract_graphs() {
         )
         .unwrap();
     let p = b.build_checked().unwrap();
-    let mut f = ProgramAnalysis::new(&p, &VerifyConfig::default())
+    let mut f = ModuleAnalysis::new(&p, &VerifyConfig::default())
         .unwrap()
         .function(entry)
         .unwrap();
@@ -422,12 +422,12 @@ fn loop_queries_preserve_parallel_swaps_and_share_deep_contract_graphs() {
 fn rejected_programs_never_yield_inferred_facts() {
     let (mut p, _, _) = nested();
     p.contract_ids[0] = ContractId(u32::MAX);
-    assert!(ProgramAnalysis::new(&p, &VerifyConfig::default()).is_err());
+    assert!(ModuleAnalysis::new(&p, &VerifyConfig::default()).is_err());
 }
 
 #[test]
 fn untyped_joins_exclude_dead_predecessors_and_intersect_initialization() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut a = asm(&[
         ValueType::Unit,
         ValueType::Bool,
@@ -456,7 +456,7 @@ fn untyped_joins_exclude_dead_predecessors_and_intersect_initialization() {
         .push_function_checked(a, signature(&[ValueType::Bool], &[]))
         .unwrap();
     let p = b.build_checked().unwrap();
-    let mut f = ProgramAnalysis::new(&p, &VerifyConfig::default())
+    let mut f = ModuleAnalysis::new(&p, &VerifyConfig::default())
         .unwrap()
         .function(entry)
         .unwrap();
@@ -483,8 +483,8 @@ fn untyped_joins_exclude_dead_predecessors_and_intersect_initialization() {
 
 #[test]
 fn nominal_struct_and_array_facts_preserve_nested_member_contracts() {
-    use execution_tape::program::StructTypeDef;
-    let mut b = ProgramBuilder::new();
+    use execution_tape::module::StructTypeDef;
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let tuple = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let schema = b.struct_type(StructTypeDef {
@@ -518,7 +518,7 @@ fn nominal_struct_and_array_facts_preserve_nested_member_contracts() {
         )
         .unwrap();
     let p = b.build_checked().unwrap();
-    let mut f = ProgramAnalysis::new(&p, &VerifyConfig::default())
+    let mut f = ModuleAnalysis::new(&p, &VerifyConfig::default())
         .unwrap()
         .function(entry)
         .unwrap();
@@ -556,7 +556,7 @@ fn nominal_struct_and_array_facts_preserve_nested_member_contracts() {
 #[test]
 fn block_zero_meets_invocation_seeds_with_backedges_without_fabricating_a_cfg_edge() {
     use execution_tape::host::HostSig;
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let tuple = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let host = b.host_sig_for(
@@ -584,7 +584,7 @@ fn block_zero_meets_invocation_seeds_with_backedges_without_fabricating_a_cfg_ed
         )
         .unwrap();
     let p = b.build_checked().unwrap();
-    let mut f = ProgramAnalysis::new(&p, &VerifyConfig::default())
+    let mut f = ModuleAnalysis::new(&p, &VerifyConfig::default())
         .unwrap()
         .function(entry)
         .unwrap();

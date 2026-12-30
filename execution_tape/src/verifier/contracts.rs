@@ -191,7 +191,7 @@ struct Check {
 }
 
 struct Arena<'a> {
-    program: &'a Program,
+    program: &'a Module,
     nodes: Vec<Node>,
     previous: Vec<u32>,
     heads: BTreeMap<u64, u32>,
@@ -208,7 +208,7 @@ struct Arena<'a> {
     common_pending: Vec<((Fact, Fact), bool)>,
 }
 impl<'a> Arena<'a> {
-    fn new(program: &'a Program) -> Self {
+    fn new(program: &'a Module) -> Self {
         Self {
             program,
             nodes: Vec::new(),
@@ -1201,7 +1201,7 @@ fn validate(
 /// whether every value a call passes, or a return returns, is known to satisfy its contract,
 /// so that the VM need not check it again. An unreachable instruction is not proved.
 pub(super) fn verify_flow(
-    program: &Program,
+    program: &Module,
     func_id: FuncId,
     blocks: &[BasicBlock],
     reachable: &[bool],
@@ -1236,7 +1236,7 @@ pub(super) fn verify_flow(
 }
 
 fn solve_flow<'a>(
-    program: &'a Program,
+    program: &'a Module,
     func_id: FuncId,
     blocks: &[BasicBlock],
     reachable: &[bool],
@@ -1344,7 +1344,7 @@ fn solve_flow<'a>(
     (arena.into_inner(), inputs, outputs)
 }
 
-pub(super) fn verify_definitions(program: &Program) -> Result<(), VerifyError> {
+pub(super) fn verify_definitions(program: &Module) -> Result<(), VerifyError> {
     use crate::contract::ContractDefinitionError as E;
     for (id, contract) in program.contracts.iter() {
         let fail = |error| VerifyError::InvalidContract {

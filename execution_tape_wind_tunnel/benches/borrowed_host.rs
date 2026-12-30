@@ -12,12 +12,12 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 
 /// Per-call state that only the caller owns.
@@ -81,8 +81,8 @@ impl Host for Parked {
 }
 
 /// `f(x: f32) -> f32`, either returning `x` or `scale(x)`.
-fn program(host_call: bool) -> Arc<VerifiedProgram> {
-    let mut builder = ProgramBuilder::new();
+fn program(host_call: bool) -> Arc<VerifiedModule> {
+    let mut builder = ModuleBuilder::new();
     let entry = builder
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::F32],

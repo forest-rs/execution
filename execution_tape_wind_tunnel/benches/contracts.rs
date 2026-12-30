@@ -9,10 +9,10 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{Asm, FunctionAbi, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionAbi, ModuleBuilder, Reg};
 use execution_tape::contract::Contract;
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::trace::TraceMask;
 use execution_tape::value::Value;
 use execution_tape::vm::{Limits, Vm};
@@ -36,7 +36,7 @@ fn bench_contracts(c: &mut Criterion) {
     let mut group = c.benchmark_group("shared_contract_run");
     for depth in [1, 16, 256] {
         for checked in [false, true] {
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let mut contract = builder.contract(Contract::Kind(ValueType::I64)).unwrap();
             for _ in 0..depth {
                 contract = builder

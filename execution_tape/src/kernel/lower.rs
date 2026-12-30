@@ -9,19 +9,19 @@ use super::{
     BinaryOp, CompareOp, ConvertOp, Edge, Kernel, KernelError, KernelInstruction, KernelOp, Scalar,
     ScalarType, Slot, SlotList, SlotRange, Transfer, UnaryOp,
 };
+use crate::module::{ConstEntry, ConstId, Module, Pc};
 use crate::opcode::Opcode;
-use crate::program::{ConstEntry, ConstId, Pc, Program};
 use crate::typed::{
     BoolReg, ExecFunc, ExecInstr, F32Reg, F64Reg, I32Reg, I64Reg, U32Reg, U64Reg, VReg, VRegSlice,
 };
 use crate::value::FuncId;
-use crate::verifier::VerifiedProgram;
+use crate::verifier::VerifiedModule;
 
 /// Why one instruction could not be lowered.
 struct NotScalar;
 
-pub(super) fn lower(program: &VerifiedProgram, func: FuncId) -> Result<Kernel, KernelError> {
-    let source = program.program();
+pub(super) fn lower(program: &VerifiedModule, func: FuncId) -> Result<Kernel, KernelError> {
+    let source = program.module();
     let vf = program
         .verified(func)
         .ok_or(KernelError::UnknownFunction { func })?;
@@ -100,7 +100,7 @@ pub(super) fn lower(program: &VerifiedProgram, func: FuncId) -> Result<Kernel, K
     })
 }
 
-fn opcode_at(source: &Program, func: FuncId, offset: u32) -> Opcode {
+fn opcode_at(source: &Module, func: FuncId, offset: u32) -> Opcode {
     source
         .functions
         .get(func.0 as usize)
@@ -173,7 +173,7 @@ fn f64s(r: &F64Reg) -> Slot {
 }
 
 struct Lowering<'a> {
-    source: &'a Program,
+    source: &'a Module,
     vf: &'a ExecFunc,
     slots: Vec<Slot>,
     transfers: Vec<Transfer>,

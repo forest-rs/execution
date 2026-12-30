@@ -42,7 +42,7 @@ mod syntax;
 mod tests;
 
 use execution_tape::recording::Recording;
-use execution_tape::{program::Program, source};
+use execution_tape::{module::Module, source};
 use model::View;
 use ratatui::Terminal;
 use ratatui::backend::{CrosstermBackend, TestBackend};
@@ -69,7 +69,7 @@ pub fn explore(record: &Recording) -> io::Result<()> {
 /// Function names, types, instructions and span identifiers come from the program. This convenience
 /// opens without source snapshots; use [`ProgramBrowser::sources`] to attach explicit frontend
 /// mappings. Runtime register values are not reconstructed. Uses [`explore`] terminal lifecycle.
-pub fn browse(program: &Program) -> io::Result<()> {
+pub fn browse(program: &Module) -> io::Result<()> {
     ProgramBrowser::new(program).run()
 }
 
@@ -78,7 +78,7 @@ pub fn browse(program: &Program) -> io::Result<()> {
 /// Existing [`browse`] and [`render_program`] are conveniences for a browser without sources.
 /// Use this builder to attach sources once, then choose interactive or headless presentation.
 pub struct ProgramBrowser<'a> {
-    program: &'a Program,
+    program: &'a Module,
     sources: Option<source::BoundSources<'a>>,
 }
 impl std::fmt::Debug for ProgramBrowser<'_> {
@@ -92,7 +92,7 @@ impl std::fmt::Debug for ProgramBrowser<'_> {
 impl<'a> ProgramBrowser<'a> {
     /// Selects a compiled program. It is verified when the view is opened or rendered.
     #[must_use]
-    pub fn new(program: &'a Program) -> Self {
+    pub fn new(program: &'a Module) -> Self {
         Self {
             program,
             sources: None,
@@ -200,7 +200,7 @@ pub fn render_text(record: &Recording, width: u16, height: u16) -> io::Result<St
 ///
 /// Performs the same verification as [`browse`], including navigation to a located diagnostic.
 /// Dimensions have the same bounds as [`render_text`]. Does not execute guest code.
-pub fn render_program(program: &Program, width: u16, height: u16) -> io::Result<String> {
+pub fn render_program(program: &Module, width: u16, height: u16) -> io::Result<String> {
     ProgramBrowser::new(program).render_text(width, height)
 }
 

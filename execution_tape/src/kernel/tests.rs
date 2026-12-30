@@ -12,12 +12,12 @@ use super::{
     Column, ColumnMut, Kernel, KernelError, KernelOp, KernelRunError, KernelScratch, Scalar,
     ScalarType,
 };
-use crate::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use crate::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use crate::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use crate::program::{SpanId, ValueType};
+use crate::module::{SpanId, ValueType};
 use crate::trace::TraceMask;
 use crate::value::{FuncId, FuncRef, Value};
-use crate::verifier::VerifiedProgram;
+use crate::verifier::VerifiedModule;
 use crate::vm::{Limits, Vm};
 
 const BOOL: ValueType = ValueType::Bool;
@@ -52,8 +52,8 @@ fn function(
     args: &[ValueType],
     rets: &[ValueType],
     emit: impl FnOnce(&mut Asm, &[Reg], &[Reg]),
-) -> VerifiedProgram {
-    let mut builder = ProgramBuilder::new();
+) -> VerifiedModule {
+    let mut builder = ModuleBuilder::new();
     let f = builder
         .declare_function(FunctionSig {
             arg_types: args.to_vec(),
@@ -169,7 +169,7 @@ impl Owned {
 type Outcome = Result<Vec<Scalar>, (u32, Option<u64>, String)>;
 
 /// Runs every row through the interpreter, one run each.
-fn interpret(program: &VerifiedProgram, rows: &[Vec<Value>], fuel: u64) -> Vec<Outcome> {
+fn interpret(program: &VerifiedModule, rows: &[Vec<Value>], fuel: u64) -> Vec<Outcome> {
     let mut vm = Vm::new(
         NoHost,
         Limits {
@@ -233,7 +233,7 @@ fn batch(
 }
 
 /// Checks that the kernel computes what the interpreter computes for every row, at `fuel`.
-fn check(program: &VerifiedProgram, rows: &[Vec<Value>], fuel: u64, what: &str) {
+fn check(program: &VerifiedModule, rows: &[Vec<Value>], fuel: u64, what: &str) {
     let kernel = Kernel::new(program, FuncId(0)).unwrap();
     let mut scratch = KernelScratch::new();
     let expected = interpret(program, rows, fuel);
@@ -670,7 +670,7 @@ fn moves_constants_and_selects_match_the_interpreter() {
 
 /// `count(n, step) -> (sum, steps)`: a loop that runs `n` times, with a block argument, and
 /// divides by `step` on its way out.
-fn counting_loop() -> VerifiedProgram {
+fn counting_loop() -> VerifiedModule {
     function(&[I32, I32], &[I32, I32], |a, x, r| {
         let (n, step) = (x[0], x[1]);
         let i = a.alloc_register(I32);
@@ -736,7 +736,7 @@ fn every_fuel_budget_traps_where_the_interpreter_does() {
 
 /// `f(spin, d) -> 1 / d`, or a loop forever when `spin`. The division comes first, so a row
 /// that divides by zero traps before a spinning row's first iteration.
-fn spin_or_divide() -> VerifiedProgram {
+fn spin_or_divide() -> VerifiedModule {
     function(&[BOOL, I32], &[I32], |a, x, r| {
         let spin = a.label();
         let divide = a.label();
@@ -858,7 +858,7 @@ fn columns_must_fit_the_kernel() {
 
 #[test]
 fn work_other_than_scalar_computation_is_named() {
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     let f = builder
         .declare_function(FunctionSig {
             arg_types: vec![I64],

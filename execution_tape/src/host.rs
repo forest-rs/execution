@@ -16,7 +16,7 @@ use core::fmt;
 
 use crate::aggregates::{AggError, AggHeap, ValueSnapshot};
 use crate::host_binding::HostImport;
-use crate::program::{HostSigId, HostTypeId, Program, ValueType};
+use crate::module::{HostSigId, HostTypeId, Module, ValueType};
 use crate::value::AggHandle;
 use crate::value::AggType;
 use crate::value::Closure;
@@ -76,12 +76,12 @@ use crate::value::Value;
 /// use alloc::vec;
 /// use alloc::vec::Vec;
 ///
-/// use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+/// use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 /// use execution_tape::host::{
 ///     sig_hash, AccessSink, Host, HostContext, HostError, HostSig, ResourceKeyRef, SigHash,
 ///     ValueRef,
 /// };
-/// use execution_tape::program::ValueType;
+/// use execution_tape::module::ValueType;
 /// use execution_tape::trace::TraceMask;
 /// use execution_tape::value::{FuncId, FuncRef, Value};
 /// use execution_tape::vm::{Limits, Vm};
@@ -159,7 +159,7 @@ use crate::value::Value;
 ///     }
 /// }
 ///
-/// // Program: v = kv.get(42); kv.set(42, v + 1); return v + 1
+/// // Module: v = kv.get(42); kv.set(42, v + 1); return v + 1
 /// let get_sig = HostSig {
 ///     args: vec![ValueType::U64],
 ///     rets: vec![ValueType::I64],
@@ -171,7 +171,7 @@ use crate::value::Value;
 /// let get_hash = sig_hash(&get_sig);
 /// let set_hash = sig_hash(&set_sig);
 ///
-/// let mut pb = ProgramBuilder::new();
+/// let mut pb = ModuleBuilder::new();
 /// let get_host = pb.host_sig_for("kv.get", get_sig);
 /// let set_host = pb.host_sig_for("kv.set", set_sig);
 ///
@@ -252,7 +252,7 @@ impl<S: AccessSink + ?Sized> AccessSink for alloc::rc::Rc<core::cell::RefCell<S>
 /// depend on external state.
 pub struct HostContext<'vm, 'access> {
     unit: &'vm crate::vm::Unit,
-    program: &'vm Program,
+    program: &'vm Module,
     host_sig_id: HostSigId,
     aggregates: &'vm AggHeap,
     results: &'access mut HostResults,
@@ -262,7 +262,7 @@ pub struct HostContext<'vm, 'access> {
 impl fmt::Debug for HostContext<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HostContext")
-            .field("program_name", &self.program.name())
+            .field("module_name", &self.program.name())
             .field("host_sig_id", &self.host_sig_id)
             .field("aggregate_count", &self.aggregates.len_u32())
             .field("construction_work", &self.results.work)
@@ -282,7 +282,7 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
     ) -> Self {
         Self {
             unit,
-            program: unit.program.program(),
+            program: unit.program.module(),
             host_sig_id,
             aggregates,
             results,
@@ -304,9 +304,9 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
         }
     }
 
-    /// Returns the verified program being executed.
+    /// Returns the verified module being executed.
     #[must_use]
-    pub fn program(&self) -> &Program {
+    pub fn module(&self) -> &Module {
         self.program
     }
 
@@ -314,11 +314,11 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
     ///
     /// `None` if the program declares no such tag.
     #[must_use]
-    pub fn tag(&self, tag: crate::program::TagId) -> Option<TagRef> {
+    pub fn tag(&self, tag: crate::module::TagId) -> Option<TagRef> {
         self.unit.tag(tag)
     }
 
-    /// Returns the declared host import being called in [`Self::program`].
+    /// Returns the declared host import being called in [`Self::module`].
     ///
     /// The ID is local to that program. It allows a prepared host adapter to dispatch through
     /// an indexed binding table after checking program identity.
@@ -328,11 +328,11 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
     }
 
     /// Returns the import in `surface` being called, with the same symbol and complete signature
-    /// as [`Self::program`] declares for [`Self::host_sig_id`].
+    /// as [`Self::module`] declares for [`Self::host_sig_id`].
     ///
     /// A host that dispatches with `match` matches the result against the `const`s `surface` is
     /// built from, as patterns, so the symbols are written once, in the [`HostImport`]s.
-    /// [`crate::verifier::VerifiedProgram::check_host_calls`] checks a program against the same
+    /// [`crate::verifier::VerifiedModule::check_host_calls`] checks a program against the same
     /// `surface` before it runs.
     ///
     /// The first call of an import from an installed unit scans `surface` in order, comparing
@@ -342,10 +342,10 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
     /// elsewhere scans again; one that does not hold it is scanned on every call.
     ///
     /// ```
-    /// use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+    /// use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
     /// use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
     /// use execution_tape::host_binding::HostImport;
-    /// use execution_tape::program::ValueType::{I64, Str};
+    /// use execution_tape::module::ValueType::{I64, Str};
     /// use execution_tape::trace::TraceMask;
     /// use execution_tape::value::{FuncRef, Value};
     /// use execution_tape::vm::{Limits, Vm};
@@ -380,7 +380,7 @@ impl<'vm, 'access> HostContext<'vm, 'access> {
     ///     }
     /// }
     ///
-    /// let mut pb = ProgramBuilder::new();
+    /// let mut pb = ModuleBuilder::new();
     /// let [add, log] = SURFACE.map(|import| pb.host_import(import));
     /// let entry = pb.declare_function(FunctionSig { arg_types: vec![I64], ret_types: vec![I64] })?;
     /// let n = pb.argument(entry, 0)?;
@@ -813,7 +813,7 @@ impl<'a> ValueRef<'a> {
 ///
 /// The interpreter provides:
 /// - the resolved `symbol` string (via
-///   [`Program::symbol_str`])
+///   [`Module::symbol_str`])
 /// - the signature hash (a [`SigHash`]) carried in bytecode
 /// - argument values as `args`
 /// - a pre-sized `rets` slice (one slot per declared return value, pre-filled with
@@ -999,7 +999,7 @@ pub trait Host {
     /// layout. By default no object has fields;
     /// [`BoundHost::with_object_fields`] answers for a bound host.
     ///
-    /// [`ValueType::is_inline`]: crate::program::ValueType::is_inline
+    /// [`ValueType::is_inline`]: crate::module::ValueType::is_inline
     /// [`Trap::TypeMismatch`]: crate::vm::Trap::TypeMismatch
     /// [`Trap::NoObjectField`]: crate::vm::Trap::NoObjectField
     /// [`BoundHost::with_object_fields`]: crate::host_binding::BoundHost::with_object_fields
@@ -1102,7 +1102,7 @@ mod tests {
         let mut units = crate::vm::UnitTable::default();
         let unit = units
             .install(
-                Arc::new(crate::asm::ProgramBuilder::new().build_verified().unwrap()),
+                Arc::new(crate::asm::ModuleBuilder::new().build_verified().unwrap()),
                 &mut heap,
             )
             .unwrap();

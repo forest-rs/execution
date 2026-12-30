@@ -3,7 +3,7 @@
 
 //! [`Executor`] over verified `execution_tape` programs.
 //!
-//! A [`TapeNode`] is a `(VerifiedProgram, entry FuncId)` pair. The [`TapeExecutor`] owns one VM
+//! A [`TapeNode`] is a `(VerifiedModule, entry FuncId)` pair. The [`TapeExecutor`] owns one VM
 //! and one reusable execution context. It installs each distinct program in its VM once, on first
 //! execution, and keeps that unit for its lifetime. It runs each node's entry function with the bound argument
 //! values, and translates the host's [`AccessSink`] events into graph dependency keys. Edges
@@ -20,10 +20,10 @@ use core::fmt;
 
 use execution_tape::aggregates::AggError;
 use execution_tape::host::{AccessSink, Host, ResourceKeyRef, SigHash};
-use execution_tape::program::SpanId;
+use execution_tape::module::SpanId;
 use execution_tape::trace::{ScopeKind, TraceLocation, TraceMask, TraceSink};
 use execution_tape::value::{FuncId, FuncRef, UnitId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{InstallError, Limits, TrapInfo, Vm};
 
 use crate::access::{HostOpId, NodeId, ResourceKey};
@@ -151,7 +151,7 @@ impl core::error::Error for TapeError {
 /// A graph node that runs one entry function of a verified tape program.
 #[derive(Clone, Debug)]
 pub struct TapeNode {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     entry: FuncId,
 }
 
@@ -159,8 +159,8 @@ impl TapeNode {
     /// Wraps `entry` of `program` as a node body.
     ///
     /// Returns [`TapeError::BadEntryFunc`] if `entry` is not present in `program`.
-    pub fn new(program: Arc<VerifiedProgram>, entry: FuncId) -> Result<Self, TapeError> {
-        if program.program().functions.get(entry.0 as usize).is_none() {
+    pub fn new(program: Arc<VerifiedModule>, entry: FuncId) -> Result<Self, TapeError> {
+        if program.module().functions.get(entry.0 as usize).is_none() {
             return Err(TapeError::BadEntryFunc { func: entry });
         }
         Ok(Self { program, entry })
@@ -169,7 +169,7 @@ impl TapeNode {
     /// Returns the program.
     #[must_use]
     #[inline]
-    pub fn program(&self) -> &Arc<VerifiedProgram> {
+    pub fn module(&self) -> &Arc<VerifiedModule> {
         &self.program
     }
 
@@ -183,17 +183,17 @@ impl TapeNode {
     /// Returns the number of graph inputs the entry function expects.
     #[must_use]
     pub fn input_count(&self) -> usize {
-        self.program.program().functions[self.entry.0 as usize].arg_count as usize
+        self.program.module().functions[self.entry.0 as usize].arg_count as usize
     }
 
     /// Returns the output names declared by the entry function.
     ///
     /// Output names are optional in the tape format. Unnamed returns get the predictable
     /// fallback `ret{index}` so tooling can still wire them; callers that need stable wiring
-    /// should name outputs explicitly with `ProgramBuilder::set_function_output_name`.
+    /// should name outputs explicitly with `ModuleBuilder::set_function_output_name`.
     #[must_use]
     pub fn output_names(&self) -> Vec<Box<str>> {
-        let program = self.program.program();
+        let program = self.program.module();
         let ret_count = program.functions[self.entry.0 as usize].ret_count as usize;
         let mut names: Vec<Box<str>> = Vec::with_capacity(ret_count);
         for i in 0..ret_count {
@@ -234,7 +234,7 @@ fn plain_values_equal(previous: &Value, next: &Value) -> bool {
 pub struct TapeExecutor<H: Host, O: TapeObserver = NoTapeObserver> {
     vm: Vm<H>,
     /// Units installed for node programs, keyed by the retained program's address.
-    units: BTreeMap<usize, (Arc<VerifiedProgram>, UnitId)>,
+    units: BTreeMap<usize, (Arc<VerifiedModule>, UnitId)>,
     strict_deps: bool,
     early_cutoff: bool,
     args: Vec<Value>,
@@ -345,7 +345,7 @@ impl<H: Host, O: TapeObserver> TapeExecutor<H, O> {
     }
 
     /// The unit running `program`, installing it on first use.
-    fn unit(&mut self, program: &Arc<VerifiedProgram>) -> Result<UnitId, InstallError> {
+    fn unit(&mut self, program: &Arc<VerifiedModule>) -> Result<UnitId, InstallError> {
         let key = Arc::as_ptr(program) as usize;
         if let Some((_, unit)) = self.units.get(&key) {
             return Ok(*unit);
@@ -389,7 +389,7 @@ impl<H: Host, O: TapeObserver> Executor for TapeExecutor<H, O> {
     }
 
     fn describe(&self, node: &Self::Node) -> Option<String> {
-        let program = node.program.program();
+        let program = node.program.module();
         let entry = match program.function_name(node.entry) {
             Some(name) => format!("entry=f{} ({name})", node.entry.0),
             None => format!("entry=f{}", node.entry.0),
@@ -516,7 +516,7 @@ impl<H: Host, O: TapeObserver> ExecutionGraph<TapeExecutor<H, O>> {
     /// produces [`GraphError::NoOutputs`]; return unit to represent completion.
     pub fn add_tape_node(
         &mut self,
-        program: Arc<VerifiedProgram>,
+        program: Arc<VerifiedModule>,
         entry: FuncId,
         input_names: Vec<Box<str>>,
     ) -> Result<NodeId, GraphError<TapeError>> {
@@ -563,8 +563,8 @@ impl From<ResourceKeyRef<'_>> for ResourceKey {
 mod memory_tests {
     use super::*;
     use alloc::vec;
-    use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
-    use execution_tape::program::ValueType;
+    use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
+    use execution_tape::module::ValueType;
 
     struct NoHost;
     impl Host for NoHost {
@@ -582,7 +582,7 @@ mod memory_tests {
 
     #[test]
     fn tape_nodes_require_a_result_or_explicit_unit_completion() {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let mut body = Asm::new();
         body.set_register_types(vec![ValueType::Unit]);
         body.ret(Reg::EFFECT, &[]);
@@ -646,7 +646,7 @@ mod memory_tests {
                 }
             }
         }
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         let host = builder.host_sig_for(
             "check",
             HostSig {
@@ -747,7 +747,7 @@ mod memory_tests {
                 Err(HostError::custom(OperationFailure { code: 23 }))
             }
         }
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let import = pb.host_sig_for(
             "fallible",
             HostSig {
@@ -787,7 +787,7 @@ mod memory_tests {
 
     #[test]
     fn cached_aggregate_output_survives_later_node_reclamation() {
-        let mut pb = ProgramBuilder::new();
+        let mut pb = ModuleBuilder::new();
         let mut producer = Asm::new();
         producer.set_register_types(vec![
             ValueType::Unit,
@@ -901,7 +901,7 @@ struct StrictDepsViolation {
 #[derive(Debug)]
 struct StrictDepsTrace<'a> {
     counter: &'a Cell<usize>,
-    stack: Vec<(usize, execution_tape::program::SymbolId, SigHash)>,
+    stack: Vec<(usize, execution_tape::module::SymbolId, SigHash)>,
     violation: Option<StrictDepsViolation>,
 }
 
@@ -930,7 +930,7 @@ impl TraceSink for StrictDepsTrace<'_> {
 
     fn scope_enter(
         &mut self,
-        _program: &execution_tape::program::Program,
+        _program: &execution_tape::module::Module,
         kind: ScopeKind,
         _depth: usize,
         _location: TraceLocation,
@@ -947,7 +947,7 @@ impl TraceSink for StrictDepsTrace<'_> {
 
     fn scope_exit(
         &mut self,
-        program: &execution_tape::program::Program,
+        program: &execution_tape::module::Module,
         kind: ScopeKind,
         _depth: usize,
         _location: TraceLocation,

@@ -5,13 +5,13 @@
 //! host query, one unit of fuel.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
+    module::{HostTypeId, Module, Pc, ValueType},
     opcode::{Opcode, OpcodePrefix},
-    program::{HostTypeId, Pc, Program, ValueType},
     trace::{ScopeKind, TraceLocation, TraceMask, TraceSink, ValueEvent},
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::{VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, Vm},
 };
 use std::sync::Arc;
@@ -46,8 +46,8 @@ fn object(host_type: HostTypeId, handle: u64) -> Value {
 }
 
 /// `same(a :: Obj(SHAPES), b :: Obj(OTHER)) -> bool`.
-fn program() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn program() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let same = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(SHAPES), ValueType::Obj(OTHER)],
@@ -70,7 +70,7 @@ impl TraceSink for Quiet {
     fn mask(&self) -> TraceMask {
         TraceMask::VALUES | TraceMask::HOST
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         if matches!(
             event,
             ValueEvent::HostCall { .. }
@@ -83,11 +83,11 @@ impl TraceSink for Quiet {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         _: usize,
         _: TraceLocation,
-        _: Option<execution_tape::program::SpanId>,
+        _: Option<execution_tape::module::SpanId>,
     ) {
         if matches!(kind, ScopeKind::HostCall { .. }) {
             self.host += 1;
@@ -130,7 +130,7 @@ fn obj_eq_compares_host_types_and_handles_without_the_host() {
 
 #[test]
 fn obj_eq_is_true_exactly_for_the_same_object() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let same = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(SHAPES), ValueType::Obj(SHAPES)],
@@ -160,7 +160,7 @@ fn obj_eq_is_true_exactly_for_the_same_object() {
 #[test]
 fn the_verifier_requires_objects_and_a_bool_destination() {
     let build = |left: ValueType, dst: ValueType| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![left, ValueType::Obj(SHAPES)],
@@ -173,7 +173,7 @@ fn the_verifier_requires_objects_and_a_bool_destination() {
         b.define_function(f, a).unwrap();
         b.build()
     };
-    let verify = |program: &Program| verify_program(program, &VerifyConfig::default());
+    let verify = |program: &Module| verify_module(program, &VerifyConfig::default());
     assert!(verify(&build(ValueType::Obj(OTHER), ValueType::Bool)).is_ok());
     assert_eq!(
         verify(&build(ValueType::U64, ValueType::Bool)).unwrap_err(),
@@ -201,8 +201,7 @@ fn obj_eq_is_a_prefixed_opcode_with_a_disassembly() {
     assert_eq!(Opcode::ObjEq.code(), 0xFC0F);
     assert_eq!(Opcode::ObjEq.mnemonic(), "obj.eq");
     let (program, same) = program();
-    let disassembly =
-        execution_tape::disasm::disassemble_function(program.program(), same).unwrap();
+    let disassembly = execution_tape::disasm::disassemble_function(program.module(), same).unwrap();
     let first = disassembly.instrs().next().unwrap();
     assert!(
         first.to_string().ends_with("obj.eq r3, [r1, r2]"),

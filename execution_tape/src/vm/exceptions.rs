@@ -16,7 +16,7 @@
 use super::*;
 use crate::aggregates::ValueSnapshot;
 use crate::host::HostThrow;
-use crate::program::TagId;
+use crate::module::TagId;
 use crate::typed::ExecCatch;
 use crate::value::TagRef;
 
@@ -137,7 +137,7 @@ impl<H: Host> Vm<H> {
         &self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        prepared: &VerifiedProgram,
+        prepared: &VerifiedModule,
         tag_unit: UnitId,
         tag: TagId,
         payload: &[VReg],
@@ -185,7 +185,7 @@ impl<H: Host> Vm<H> {
         &self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        prepared: &VerifiedProgram,
+        prepared: &VerifiedModule,
         thrown: HostThrow,
         trace: &mut TraceCtx<'_>,
         control: &mut ExecutionControl,
@@ -244,7 +244,7 @@ impl<H: Host> Vm<H> {
         &self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        prepared: &VerifiedProgram,
+        prepared: &VerifiedModule,
         tag: TagRef,
         checked_by: Option<(UnitId, TagId)>,
         values: Vec<Value>,
@@ -253,7 +253,7 @@ impl<H: Host> Vm<H> {
         location: TraceLocation,
         span_id: Option<u64>,
     ) -> Result<(), TrapInfo> {
-        let program = prepared.program();
+        let program = prepared.module();
         let fail = |ctx: &Registers, trap| ctx.trap(location.func, location.pc.0, span_id, trap);
         P::values(trace, program, || ValueEvent::Thrown {
             location,
@@ -263,7 +263,7 @@ impl<H: Host> Vm<H> {
             aggregates: self.memory.aggs(),
         });
         if let Some((unit, local)) = checked_by {
-            let program = self.units.unit(unit).program.program();
+            let program = self.units.unit(unit).program.module();
             let entry = program.tag(local).expect("verified tag");
             let contracts = program
                 .tag_payload_contracts(entry)
@@ -320,7 +320,7 @@ impl<H: Host> Vm<H> {
         &self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        prepared: &VerifiedProgram,
+        prepared: &VerifiedModule,
         trap: Trap,
         trace: &mut TraceCtx<'_>,
         control: &mut ExecutionControl,
@@ -360,14 +360,14 @@ impl<H: Host> Vm<H> {
         &self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        prepared: &VerifiedProgram,
+        prepared: &VerifiedModule,
         exception: Arc<Exception>,
         trace: &mut TraceCtx<'_>,
         control: &mut ExecutionControl,
         location: TraceLocation,
         span_id: Option<u64>,
     ) -> Result<(), TrapInfo> {
-        P::values(trace, prepared.program(), || ValueEvent::Rethrown {
+        P::values(trace, prepared.module(), || ValueEvent::Rethrown {
             location,
             tag: exception.tag,
             local: self.units.unit(location.unit).local_tag(exception.tag),
@@ -393,7 +393,7 @@ impl<H: Host> Vm<H> {
         &self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        prepared: &VerifiedProgram,
+        prepared: &VerifiedModule,
         exception: Arc<Exception>,
         trace: &mut TraceCtx<'_>,
         control: &mut ExecutionControl,
@@ -433,7 +433,7 @@ impl<H: Host> Vm<H> {
         &self,
         ctx: &mut Registers,
         budget: &mut Budget,
-        prepared: &VerifiedProgram,
+        prepared: &VerifiedModule,
         exception: Arc<Exception>,
         trace: &mut TraceCtx<'_>,
         control: &mut ExecutionControl,
@@ -442,7 +442,7 @@ impl<H: Host> Vm<H> {
         frame: usize,
         catch: ExecCatch,
     ) -> Result<(), TrapInfo> {
-        let program = prepared.program();
+        let program = prepared.module();
         let tag = exception.tag;
         let catcher = &ctx.frames[frame];
         let catcher_program = &self.units.unit(catcher.unit).program;
@@ -482,14 +482,14 @@ impl<H: Host> Vm<H> {
                 .units
                 .unit(ctx.frames[exited - 1].unit)
                 .program
-                .program();
+                .module();
             trace.exit_frame(frame_program, exited, location, span_id, outcome);
             let waiting = control
                 .callbacks
                 .as_ref()
                 .and_then(|callbacks| callbacks.waiting_at(exited - 1));
             if let Some((host, instruction)) = waiting {
-                let host_program = self.units.unit(host.location.unit).program.program();
+                let host_program = self.units.unit(host.location.unit).program.module();
                 trace.pending = instruction.then_some(host.location);
                 let span = ctx.span_at(host_program, host.location.func, host.location.pc.0);
                 trace.exit_host(host_program, host.location, span, outcome);
@@ -536,7 +536,7 @@ impl<H: Host> Vm<H> {
 impl TraceCtx<'_> {
     fn exit_host(
         &mut self,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         span: Option<u64>,
         outcome: TraceOutcome<'_>,
@@ -557,7 +557,7 @@ impl TraceCtx<'_> {
     }
     fn exit_frame(
         &mut self,
-        program: &Program,
+        program: &Module,
         depth: usize,
         location: TraceLocation,
         span: Option<u64>,

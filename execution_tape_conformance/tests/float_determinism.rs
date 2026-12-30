@@ -13,15 +13,15 @@
 
 use std::sync::Arc;
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::codec::{Operand, encode_instruction};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
+use execution_tape::module::{FunctionDef, Module, TypeTableDef, ValueType};
 use execution_tape::opcode::Opcode;
-use execution_tape::program::{FunctionDef, Program, TypeTableDef, ValueType};
 use execution_tape::recording::{Outcome, RecordLimits, RecordedValue, Recorder};
 use execution_tape::trace::{TraceMask, TraceSink as _};
 use execution_tape::value::{FuncId, FuncRef, Value};
-use execution_tape::verifier::{VerifiedProgram, VerifyConfig, verify_program_owned};
+use execution_tape::verifier::{VerifiedModule, VerifyConfig, verify_module_owned};
 use execution_tape::vm::{Limits, Trap, Vm};
 
 use ValueType::{F32, F64, I32, I64, U32, U64};
@@ -467,7 +467,7 @@ fn cases() -> Vec<(Opcode, Vec<Value>, Want)> {
 
 /// Builds `f(ins...) -> out` whose body is the one instruction, round-tripped through the wire
 /// format.
-fn program(op: Opcode, ins: &[ValueType], out: ValueType) -> Arc<VerifiedProgram> {
+fn program(op: Opcode, ins: &[ValueType], out: ValueType) -> Arc<VerifiedModule> {
     let args: Vec<Reg> = (1..).take(ins.len()).map(Reg).collect();
     let dst = Reg(u32::try_from(ins.len()).unwrap() + 1);
     let operands: Vec<Operand<'_>> = std::iter::once(dst)
@@ -485,7 +485,7 @@ fn program(op: Opcode, ins: &[ValueType], out: ValueType) -> Arc<VerifiedProgram
     let mut register_types = vec![ValueType::Unit];
     register_types.extend(ins);
     register_types.push(out);
-    let program = Program::new(
+    let program = Module::new(
         vec![],
         vec![],
         vec![],
@@ -498,8 +498,8 @@ fn program(op: Opcode, ins: &[ValueType], out: ValueType) -> Arc<VerifiedProgram
             spans: vec![],
         }],
     );
-    let program = Program::decode(&program.encode()).unwrap();
-    Arc::new(verify_program_owned(program, &VerifyConfig::default()).unwrap())
+    let program = Module::decode(&program.encode()).unwrap();
+    Arc::new(verify_module_owned(program, &VerifyConfig::default()).unwrap())
 }
 
 fn float_bits(value: &Value) -> Option<(ValueType, u64)> {
@@ -569,7 +569,7 @@ fn float_operations_produce_the_specified_bits() {
 }
 
 /// `fn(a, b, c) = a * b + c` as two instructions, for `ty`.
-fn multiply_add(ty: ValueType) -> Arc<VerifiedProgram> {
+fn multiply_add(ty: ValueType) -> Arc<VerifiedModule> {
     let mut asm = Asm::new();
     asm.set_register_types(vec![ValueType::Unit, ty, ty, ty, ty, ty]);
     if ty == F32 {
@@ -580,7 +580,7 @@ fn multiply_add(ty: ValueType) -> Arc<VerifiedProgram> {
             .f64_add(Reg(5), Reg(4), Reg(3));
     }
     asm.ret(Reg::EFFECT, &[Reg(5)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -636,7 +636,7 @@ fn moves_constants_and_recordings_keep_float_bits() {
         .const_f32_bits(Reg(5), SNAN32)
         .const_f64_bits(Reg(6), SNAN64)
         .ret(Reg::EFFECT, &[Reg(3), Reg(4), Reg(5), Reg(6)]);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,
@@ -646,8 +646,8 @@ fn moves_constants_and_recordings_keep_float_bits() {
             },
         )
         .unwrap();
-    let program = Program::decode(&builder.build().encode()).unwrap();
-    let program = Arc::new(verify_program_owned(program, &VerifyConfig::default()).unwrap());
+    let program = Module::decode(&builder.build().encode()).unwrap();
+    let program = Arc::new(verify_module_owned(program, &VerifyConfig::default()).unwrap());
     let mut vm = Vm::new(NoHost, Limits::default());
     let unit = vm.install(Arc::clone(&program)).unwrap();
     let mut recorder = Recorder::new(Arc::clone(&program), RecordLimits::default());

@@ -3,11 +3,11 @@
 
 //! A branch, typed join and nested host call shared by the capture tool and its boundary tests.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::{SpanId, ValueType};
+use execution_tape::module::{SpanId, ValueType};
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use footfall::{ContextHandle, ScopeDesc};
 
 /// Main entry: `(condition, input) -> output`.
@@ -60,10 +60,10 @@ impl Host for DemoHost {
 }
 
 /// Builds the exact program saved with the capture.
-pub fn program() -> VerifiedProgram {
+pub fn program() -> VerifiedModule {
     use ValueType::{Bool, I64, Unit};
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("footfall_demo");
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("footfall_demo");
     let import = builder.host_sig_for(
         "demo.increment",
         HostSig {

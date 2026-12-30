@@ -5,13 +5,13 @@
 //! spending and observing exactly what a yielded, dispatched call does.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{HostSigId, Program, SpanId, ValueType},
+    module::{HostSigId, Module, SpanId, ValueType},
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink, ValueEvent},
     value::{FuncId, FuncRef, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{Limits, RunStatus, Trap, Turn, TurnOptions, TurnOutcome, Vm},
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -57,8 +57,8 @@ impl<const SYNC: bool> Host for Answers<SYNC> {
 }
 
 /// `entry(n)` threads `n` through these host calls in order, then returns it.
-fn program(calls: &[&str]) -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn program(calls: &[&str]) -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let sig = HostSig {
         args: vec![ValueType::I64],
         rets: vec![ValueType::I64],
@@ -149,9 +149,9 @@ struct Log(Rc<RefCell<Vec<String>>>);
 impl TraceSink for Log {
     fn instr(
         &mut self,
-        _: &Program,
+        _: &Module,
         at: TraceLocation,
-        _: execution_tape::program::Pc,
+        _: execution_tape::module::Pc,
         _: Option<SpanId>,
         _: u16,
     ) {
@@ -159,7 +159,7 @@ impl TraceSink for Log {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         at: TraceLocation,
@@ -171,7 +171,7 @@ impl TraceSink for Log {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         at: TraceLocation,
@@ -182,7 +182,7 @@ impl TraceSink for Log {
             .borrow_mut()
             .push(format!("exit {kind:?} {depth} {:?} {outcome:?}", at.pc));
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         if let ValueEvent::HostCall {
             location,
             args,
@@ -197,7 +197,7 @@ impl TraceSink for Log {
             ));
         }
     }
-    fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
         self.0.borrow_mut().push(format!("end {outcome:?}"));
     }
 }
@@ -205,7 +205,7 @@ impl TraceSink for Log {
 /// Drives a yielding turn of `H`, dispatching every request, and returns its observations,
 /// work and result.
 fn observe<H: Host + Default>(
-    program: &Arc<VerifiedProgram>,
+    program: &Arc<VerifiedModule>,
     entry: FuncId,
 ) -> (Vec<String>, String, Vec<Value>) {
     let log = Log::default();
@@ -361,7 +361,7 @@ fn a_computation_saved_around_synchronous_calls_replays() {
 
 #[test]
 fn a_guest_callback_answers_synchronous_calls_inline() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let sig = HostSig {
         args: vec![ValueType::I64],
         rets: vec![ValueType::I64],
@@ -447,7 +447,7 @@ fn a_replaced_host_answers_for_its_own_type() {
 /// Builds `(n, n + 1)` for `make(n)`, and raises `failed((x,))` with a tuple it builds for
 /// `risky(x)`. With `SYNC`, both are synchronous.
 struct Builder<const SYNC: bool> {
-    failed: execution_tape::program::TagId,
+    failed: execution_tape::module::TagId,
 }
 impl<const SYNC: bool> Host for Builder<SYNC> {
     fn call(
@@ -488,20 +488,20 @@ impl TraceSink for Everything {
     fn wants_registers(&self, _: TraceLocation, _: execution_tape::trace::RegisterPhase) -> bool {
         true
     }
-    fn registers(&mut self, _: &Program, event: execution_tape::trace::RegisterEvent<'_>) {
+    fn registers(&mut self, _: &Module, event: execution_tape::trace::RegisterEvent<'_>) {
         self.0.borrow_mut().push(format!("registers {event:?}"));
     }
-    fn run_start(&mut self, _: &Program, entry: FuncRef, count: usize) {
+    fn run_start(&mut self, _: &Module, entry: FuncRef, count: usize) {
         self.0.borrow_mut().push(format!("start {entry:?} {count}"));
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         self.0.borrow_mut().push(format!("values {event:?}"));
     }
     fn instr(
         &mut self,
-        _: &Program,
+        _: &Module,
         at: TraceLocation,
-        next: execution_tape::program::Pc,
+        next: execution_tape::module::Pc,
         _: Option<SpanId>,
         opcode: u16,
     ) {
@@ -511,7 +511,7 @@ impl TraceSink for Everything {
     }
     fn instr_end(
         &mut self,
-        _: &Program,
+        _: &Module,
         at: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -522,7 +522,7 @@ impl TraceSink for Everything {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         at: TraceLocation,
@@ -534,7 +534,7 @@ impl TraceSink for Everything {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         at: TraceLocation,
@@ -545,7 +545,7 @@ impl TraceSink for Everything {
             .borrow_mut()
             .push(format!("exit {kind:?} {depth} {at:?} {outcome:?}"));
     }
-    fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
         self.0.borrow_mut().push(format!("run end {outcome:?}"));
     }
 }
@@ -556,7 +556,7 @@ fn synchronous_calls_that_build_aggregates_and_throw_match_dispatched_ones_event
     use execution_tape::contract::Contract;
     // entry(n): a = first(make(n)); try risky(a) catch failed((x,)) => x + 100, where
     // first((a, b)) = a checks the host's tuple against its contract on entry.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let single = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let failed = b.declare_tag("failed", &[single.into()]).unwrap();
@@ -615,7 +615,7 @@ fn synchronous_calls_that_build_aggregates_and_throw_match_dispatched_ones_event
 
     fn observe<H: Host>(
         host: H,
-        program: &Arc<VerifiedProgram>,
+        program: &Arc<VerifiedModule>,
         entry: FuncId,
     ) -> (Vec<String>, String, Vec<Value>) {
         let log = Everything::default();

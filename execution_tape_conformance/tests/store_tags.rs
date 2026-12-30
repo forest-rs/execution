@@ -4,13 +4,13 @@
 //! VM exception tags: defined and imported tags, per-install tags and cross-unit catches.
 
 use execution_tape::{
-    asm::{CallTarget, Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{CallTarget, Catch, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{Program, TagId, ValueType},
+    module::{Module, TagId, ValueType},
     recording::{RecordLimits, RecordedTag, Recorder, ReplayOutcome, StoreRecord},
     trace::{TraceMask, TraceSink},
     value::{FuncId, FuncRef, TagRef, UnitId, Value},
-    verifier::{VerifiedProgram, VerifyConfig, verify_program},
+    verifier::{VerifiedModule, VerifyConfig, verify_module},
     vm::{InstallError, Limits, TagError, Trap, Vm},
 };
 use std::sync::Arc;
@@ -56,8 +56,8 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 /// One program's functions around its tag `boom(i64)`, declared or imported.
-struct Module {
-    program: Arc<VerifiedProgram>,
+struct Fixture {
+    program: Arc<VerifiedModule>,
     boom: TagId,
     /// `fail(x)` throws `boom(x)`.
     fail: FuncId,
@@ -73,8 +73,8 @@ struct Module {
     host_all: FuncId,
 }
 
-fn module(import: bool) -> Module {
-    let mut b = ProgramBuilder::new();
+fn module(import: bool) -> Fixture {
+    let mut b = ModuleBuilder::new();
     let payload = [ValueType::I64.into()];
     let boom = if import {
         b.import_tag("boom", &payload).unwrap()
@@ -191,7 +191,7 @@ fn module(import: bool) -> Module {
     let all = catch_all(false);
     let host_all = catch_all(true);
 
-    Module {
+    Fixture {
         program: Arc::new(b.build_verified().unwrap()),
         boom,
         fail,
@@ -204,8 +204,8 @@ fn module(import: bool) -> Module {
 }
 
 /// A program importing `boom` with a payload of `kind`.
-fn importer(kind: ValueType) -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn importer(kind: ValueType) -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     b.import_tag("boom", &[kind.into()]).unwrap();
     Arc::new(b.build_verified().unwrap())
 }
@@ -446,34 +446,34 @@ fn recordings_of_imported_tags_replay_in_a_fresh_vm() {
 #[test]
 fn tag_imports_round_trip_through_the_wire_format() {
     let m = module(true);
-    let program = m.program.program();
+    let program = m.program.module();
     assert_eq!(program.tag_imports, [m.boom]);
     let text = execution_tape::disasm::disassemble(program).to_string();
     assert!(
         text.starts_with("tag#0 import \"boom\" ; payload=[I64]\n"),
         "{text}"
     );
-    let decoded = Program::decode(&program.encode()).unwrap();
+    let decoded = Module::decode(&program.encode()).unwrap();
     assert_eq!(decoded.tag_imports, [m.boom]);
-    verify_program(&decoded, &VerifyConfig::default()).unwrap();
+    verify_module(&decoded, &VerifyConfig::default()).unwrap();
     let mut forged = decoded.clone();
     forged.tag_imports = vec![TagId(3)];
     assert!(
-        verify_program(&forged, &VerifyConfig::default()).is_err(),
+        verify_module(&forged, &VerifyConfig::default()).is_err(),
         "imports name declared tags"
     );
 }
 
 #[test]
 fn tag_results_round_trip_and_must_match_on_import() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b
         .declare_tag_with_results("ask", &[ValueType::Bool.into()], &[ValueType::I64.into()])
         .unwrap();
     let plain = b.declare_tag("plain", &[]).unwrap();
     let program = b.build_verified().unwrap();
-    let decoded = Program::decode(&program.program().encode()).unwrap();
-    assert_eq!(&decoded, program.program());
+    let decoded = Module::decode(&program.module().encode()).unwrap();
+    assert_eq!(&decoded, program.module());
     let kinds = |tag: TagId| {
         let entry = decoded.tag(tag).unwrap();
         decoded
@@ -487,7 +487,7 @@ fn tag_results_round_trip_and_must_match_on_import() {
     assert!(kinds(plain).is_empty());
 
     let importer = |results: &[ValueType]| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let results: Vec<_> = results.iter().map(|&kind| kind.into()).collect();
         b.import_tag_with_results("ask", &[], &results).unwrap();
         Arc::new(b.build_verified().unwrap())

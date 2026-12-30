@@ -10,12 +10,12 @@
 //! program (`other_unit`), the second after `Vm::relink`.
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use execution_tape::asm::{FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{LinkId, ValueType};
+use execution_tape::module::{LinkId, ValueType};
 use execution_tape::trace::TraceMask;
 use execution_tape::value::{FuncId, FuncRef, UnitId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use std::hint::black_box;
 use std::sync::Arc;
@@ -49,8 +49,8 @@ const STEP: FuncId = FuncId(0);
 const LINK: LinkId = LinkId(0);
 
 /// `step`, then one loop function per [`Call`], in that order, each `(iters, callee) -> i64`.
-fn program() -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn program() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let step = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::I64],

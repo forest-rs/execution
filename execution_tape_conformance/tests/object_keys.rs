@@ -5,15 +5,15 @@
 //! call, request or allowance, one unit of fuel, and a trap when the host has no key.
 
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
     host_binding::{HostFunctions, HostImport},
+    module::{HostTypeId, Module, Pc, ValueType},
     opcode::{Opcode, OpcodePrefix},
-    program::{HostTypeId, Pc, Program, ValueType},
     recording::{ObjectAnswer, RecordLimits, Recorder, ReplayOutcome},
     trace::{ScopeKind, TraceLocation, TraceMask, TraceSink, ValueEvent},
     value::{FuncId, FuncRef, Obj, ObjHandle, Value},
-    verifier::{VerifiedProgram, VerifyConfig, VerifyError, verify_program},
+    verifier::{VerifiedModule, VerifyConfig, VerifyError, verify_module},
     vm::{Limits, RunStatus, Trap, TurnOptions, TurnOutcome, Vm},
 };
 use std::sync::Arc;
@@ -64,8 +64,8 @@ fn shape(handle: u64) -> Value {
 }
 
 /// `key(obj) -> u64` returns the object's key; `is_circle(obj) -> bool` tests it.
-fn program() -> (Arc<VerifiedProgram>, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn program() -> (Arc<VerifiedModule>, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let key = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::Obj(SHAPES)],
@@ -210,7 +210,7 @@ fn an_object_without_a_key_traps_naming_it() {
 #[test]
 fn the_verifier_requires_an_object_and_a_u64_destination() {
     let build = |object: ValueType, dst: ValueType| {
-        let mut b = ProgramBuilder::new();
+        let mut b = ModuleBuilder::new();
         let f = b
             .declare_function(FunctionSig {
                 arg_types: vec![object],
@@ -223,7 +223,7 @@ fn the_verifier_requires_an_object_and_a_u64_destination() {
         b.define_function(f, a).unwrap();
         b.build()
     };
-    let verify = |program: &Program| verify_program(program, &VerifyConfig::default());
+    let verify = |program: &Module| verify_module(program, &VerifyConfig::default());
 
     // Any host type will do.
     assert!(verify(&build(ValueType::Obj(OTHER), ValueType::U64)).is_ok());
@@ -258,7 +258,7 @@ fn obj_key_is_a_prefixed_opcode_with_a_disassembly() {
     assert_eq!(Opcode::ObjKey.code(), 0xFC0D);
     assert_eq!(Opcode::ObjKey.mnemonic(), "obj.key");
     let (program, key, _) = program();
-    let disassembly = execution_tape::disasm::disassemble_function(program.program(), key).unwrap();
+    let disassembly = execution_tape::disasm::disassemble_function(program.module(), key).unwrap();
     let first = disassembly.instrs().next().unwrap();
     assert!(first.to_string().ends_with("obj.key r2, [r1]"), "{first}");
     assert_eq!(first.dst(), Some(Reg(2)));
@@ -275,7 +275,7 @@ impl TraceSink for Keys {
     fn mask(&self) -> TraceMask {
         TraceMask::VALUES | TraceMask::HOST
     }
-    fn values(&mut self, _: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, _: &Module, event: ValueEvent<'_>) {
         if let ValueEvent::ObjectKey {
             location,
             object,
@@ -287,11 +287,11 @@ impl TraceSink for Keys {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         _: usize,
         _: TraceLocation,
-        _: Option<execution_tape::program::SpanId>,
+        _: Option<execution_tape::module::SpanId>,
     ) {
         if matches!(kind, ScopeKind::HostCall { .. }) {
             self.host_scopes += 1;
@@ -422,8 +422,8 @@ fn bound_hosts_answer_keys_from_their_state() {
 }
 
 /// `outer() -> u64` is a yielded host request; `callback(obj)` reads a key.
-fn program_with_requests() -> (Arc<VerifiedProgram>, FuncId, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn program_with_requests() -> (Arc<VerifiedModule>, FuncId, FuncId) {
+    let mut b = ModuleBuilder::new();
     let object = ValueType::Obj(SHAPES);
     let outer = b.host_sig_for(
         "outer",
@@ -542,7 +542,7 @@ fn keys_read_in_guest_callbacks_and_resumed_turns_replay() {
 #[test]
 fn replay_delivers_several_keys_in_order() {
     // `sum(a, b, c) -> u64` adds the keys of three objects.
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let object = ValueType::Obj(SHAPES);
     let sum = b
         .declare_function(FunctionSig {

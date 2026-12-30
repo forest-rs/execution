@@ -41,7 +41,7 @@ fn main() -> program::Result<()> {
         );
         return Ok(());
     }
-    let sources = fixture.sources.bind(fixture.program.program())?;
+    let sources = fixture.sources.bind(fixture.program.module())?;
     let mut runtime_vm = Runtime::vm(Default::default());
     let mut runtime = Runtime::new(&mut runtime_vm, &fixture)?;
     loop {
@@ -54,7 +54,7 @@ fn main() -> program::Result<()> {
                     for frame in runtime.paused_frames() {
                         let name = fixture
                             .program
-                            .program()
+                            .module()
                             .function_name(frame.location.func)
                             .unwrap_or("unnamed");
                         println!(

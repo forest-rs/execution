@@ -143,7 +143,7 @@ impl<H: Host> Running<'_, '_, H> {
             .pending_host
             .expect("pending host guard");
         let span = self.continuation.stack.ctx.span_at(
-            self.vm.units.unit(pending.location.unit).program.program(),
+            self.vm.units.unit(pending.location.unit).program.module(),
             pending.location.func,
             pending.location.pc.0,
         );
@@ -187,7 +187,7 @@ impl<H: Host> Running<'_, '_, H> {
         let created = staging
             .promote(self.vm.memory.aggs_mut())
             .map_err(Trap::AggError)?;
-        let requester = self.vm.units.unit(pending.location.unit).program.program();
+        let requester = self.vm.units.unit(pending.location.unit).program.module();
         self.continuation
             .trace
             .values(requester, || ValueEvent::CallbackEnter {
@@ -223,7 +223,7 @@ impl<H: Host> Running<'_, '_, H> {
                 .ok_or(Trap::UnknownUnit { unit })?
                 .program,
         );
-        let program = code.program();
+        let program = code.module();
         let function = function.func;
         let body = program
             .functions
@@ -346,7 +346,7 @@ pub(in crate::vm) fn return_to_host<H: Host, P: TracePolicy>(
     vm: &Vm<H>,
     ctx: &mut Registers,
     budget: &mut Budget,
-    prepared: &VerifiedProgram,
+    prepared: &VerifiedModule,
     root_args: &[Value],
     control: &mut ExecutionControl,
     trace: &mut TraceCtx<'_>,
@@ -356,7 +356,7 @@ pub(in crate::vm) fn return_to_host<H: Host, P: TracePolicy>(
     span: Option<u64>,
     base: RegBase,
 ) -> Result<(), TrapInfo> {
-    let program = prepared.program();
+    let program = prepared.module();
     let unit = ctx.frames.last().expect("returning callback").unit;
     vm.check_result_contracts(ctx, budget, unit, location.func, body, base, rets)
         .map_err(|trap| ctx.trap(location.func, location.pc.0, span, trap))?;
@@ -410,7 +410,7 @@ pub(in crate::vm) fn finish_instructions(
         // on trap/cancellation; a child returning never fabricates a successful host outcome.
         while let Some(waiting) = callbacks.waiting.pop() {
             trace.pending = waiting.instruction.then_some(waiting.host.location);
-            let program = units.unit(waiting.host.location.unit).program.program();
+            let program = units.unit(waiting.host.location.unit).program.module();
             trace.instr_end(program, None, outcome);
         }
         callbacks.returned = None;

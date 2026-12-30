@@ -224,7 +224,7 @@ impl Evidence {
         });
     }
     pub(super) fn explain(&self, compiled: &Compiled) -> Result<String, Box<dyn Error>> {
-        let sources = compiled.sources.bind(compiled.target.program().program())?;
+        let sources = compiled.sources.bind(compiled.target.module().module())?;
         let mut text =
             String::from("Deferred asset scene: real I/O, guest metadata and native geometry\n\n");
         for query in &self.queries {
@@ -352,7 +352,7 @@ impl Evidence {
         Ok(text)
     }
     pub(super) fn json(&self, compiled: &Compiled) -> Result<String, Box<dyn Error>> {
-        let sources = compiled.sources.bind(compiled.target.program().program())?;
+        let sources = compiled.sources.bind(compiled.target.module().module())?;
         let mut attempts = Vec::new();
         for a in &self.attempts {
             let record = a.recording.as_ref().expect("retired attempt");
@@ -426,7 +426,7 @@ impl Evidence {
         let mut files = vec![
             (
                 "asset.tape".into(),
-                compiled.target.program().program().encode(),
+                compiled.target.module().module().encode(),
             ),
             ("asset.sources".into(), compiled.sources.encode()),
             (

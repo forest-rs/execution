@@ -4,13 +4,13 @@
 //! Tiny compiled fixtures: source snapshots are supplied directly by this example frontend.
 
 use execution_tape::{
-    asm::{FunctionAbi, FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionAbi, FunctionSig, ModuleBuilder, Reg},
     contract::Contract,
     host::HostSig,
-    program::{HostTypeId, ValueType},
+    module::{HostTypeId, ValueType},
     source::{SourceDocument, SourceId, SourceLimits, SourceMap, SourceMapping},
     value::{FuncId, Obj, ObjHandle},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
 };
 use std::{error::Error, ops::Range, sync::Arc};
 
@@ -24,7 +24,7 @@ pub(super) fn receiver() -> Obj {
     }
 }
 pub(super) struct Compiled {
-    pub(super) program: Arc<VerifiedProgram>,
+    pub(super) program: Arc<VerifiedModule>,
     pub(super) entry: FuncId,
     pub(super) sources: SourceMap,
 }
@@ -33,7 +33,7 @@ fn fragment(source: &str, text: &str) -> Range<usize> {
     start..start + text.len()
 }
 fn finish(
-    b: ProgramBuilder,
+    b: ModuleBuilder,
     entry: FuncId,
     name: &str,
     text: String,
@@ -41,7 +41,7 @@ fn finish(
 ) -> Result<Compiled> {
     let program = Arc::new(b.build_verified()?);
     let sources = SourceMap::new(
-        program.program(),
+        program.module(),
         vec![SourceDocument {
             name: name.into(),
             text,
@@ -59,8 +59,8 @@ pub(super) fn caller(selector: &str) -> Result<Compiled> {
     let source = format!(
         "fn main(counter) {{\n    let first = counter.{selector}();\n    let second = counter.{selector}();\n    return (first, second);\n}}\n"
     );
-    let mut b = ProgramBuilder::new();
-    b.set_program_name("Guest message sender");
+    let mut b = ModuleBuilder::new();
+    b.set_module_name("Guest message sender");
     let integer = b.contract(Contract::Kind(ValueType::I64))?;
     let answers = b.contract(Contract::Tuple(&[Some(integer), Some(integer)]))?;
     let entry = b.declare_function(FunctionAbi {
@@ -100,8 +100,8 @@ pub(super) fn caller(selector: &str) -> Result<Compiled> {
 pub(super) fn method(delta: i64) -> Result<Compiled> {
     let source =
         format!("fn increment(receiver) {{\n    return CounterCell.add(receiver, {delta});\n}}\n");
-    let mut b = ProgramBuilder::new();
-    b.set_program_name(&format!("Counter.increment · +{delta}"));
+    let mut b = ModuleBuilder::new();
+    b.set_module_name(&format!("Counter.increment · +{delta}"));
     let add = b.host_sig_for(
         "CounterCell.add",
         HostSig {

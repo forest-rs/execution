@@ -4,13 +4,13 @@
 //! A guest call past the call-depth limit throws a configured tag instead of trapping.
 
 use execution_tape::{
-    asm::{Catch, FunctionSig, ProgramBuilder, Reg},
+    asm::{Catch, FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::ValueType,
+    module::ValueType,
     recording::{RecordLimits, Recorder, ReplayOutcome},
     trace::{TraceMask, TraceSink},
     value::{FuncId, FuncRef, TagRef, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::{CallDepthException, Limits, Trap, Vm},
 };
 use std::sync::Arc;
@@ -34,7 +34,7 @@ impl Host for NoHost {
 const DEPTH: usize = 10;
 
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     /// `down(n)`: `n` calls deep, returning `n`.
     down: FuncId,
     /// `guarded(n)`: `down(n)`, or -1 when the overflow tag reaches it.
@@ -61,7 +61,7 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let overflow = b.import_tag("overflow", &[]).unwrap();
     let unary = sig(&[ValueType::I64], &[ValueType::I64]);
     let down = b.declare_function(&unary).unwrap();

@@ -5,13 +5,13 @@ use super::{StrictDepsTrace, TapeError};
 use crate::NodeId;
 use alloc::sync::Arc;
 use core::fmt;
-use execution_tape::program::{Pc, Program, SpanId};
+use execution_tape::module::{Module, Pc, SpanId};
 use execution_tape::trace::{
     RegisterEvent, RegisterPhase, ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink,
     ValueEvent,
 };
 use execution_tape::value::{FuncId, FuncRef};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 
 /// Correlates a tape invocation with the graph attempt that requested it.
 ///
@@ -25,7 +25,7 @@ pub struct TapeInvocation<'a> {
     /// One-based execution attempt of that node, including earlier failed or pending attempts.
     pub attempt: u64,
     /// Exact prepared program; clone its Arc to retain program identity with a recording.
-    pub program: &'a Arc<VerifiedProgram>,
+    pub program: &'a Arc<VerifiedModule>,
     /// Entry function executed by this invocation.
     pub entry: FuncId,
 }
@@ -36,7 +36,7 @@ impl fmt::Debug for TapeInvocation<'_> {
             .field("node", &self.node)
             .field("attempt", &self.attempt)
             .field("entry", &self.entry)
-            .field("program", &self.program.program().name())
+            .field("program", &self.program.module().name())
             .finish()
     }
 }
@@ -118,7 +118,7 @@ impl<S: TraceSink> TraceSink for CombinedTrace<'_, '_, S> {
                 TraceMask::NONE
             }
     }
-    fn run_mask(&mut self, program: &Program, _: TraceMask) {
+    fn run_mask(&mut self, program: &Module, _: TraceMask) {
         // Internal strict-dependency events are filtered; report actual delivery to this sink.
         if self.observer_mask != TraceMask::NONE
             && let Some(observer) = self.observer.as_deref_mut()
@@ -133,24 +133,24 @@ impl<S: TraceSink> TraceSink for CombinedTrace<'_, '_, S> {
                 .as_ref()
                 .is_some_and(|sink| sink.wants_registers(location, phase))
     }
-    fn registers(&mut self, program: &Program, event: RegisterEvent<'_>) {
+    fn registers(&mut self, program: &Module, event: RegisterEvent<'_>) {
         if let Some(observer) = self.observer(TraceMask::REGISTERS) {
             observer.registers(program, event);
         }
     }
-    fn run_start(&mut self, program: &Program, entry: FuncRef, count: usize) {
+    fn run_start(&mut self, program: &Module, entry: FuncRef, count: usize) {
         if let Some(observer) = self.observer(TraceMask::RUN) {
             observer.run_start(program, entry, count);
         }
     }
-    fn values(&mut self, program: &Program, event: ValueEvent<'_>) {
+    fn values(&mut self, program: &Module, event: ValueEvent<'_>) {
         if let Some(observer) = self.observer(TraceMask::VALUES) {
             observer.values(program, event);
         }
     }
     fn instr(
         &mut self,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         next: Pc,
         span: Option<SpanId>,
@@ -162,7 +162,7 @@ impl<S: TraceSink> TraceSink for CombinedTrace<'_, '_, S> {
     }
     fn instr_end(
         &mut self,
-        program: &Program,
+        program: &Module,
         location: TraceLocation,
         next: Option<TraceLocation>,
         outcome: TraceOutcome<'_>,
@@ -173,7 +173,7 @@ impl<S: TraceSink> TraceSink for CombinedTrace<'_, '_, S> {
     }
     fn scope_enter(
         &mut self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -193,7 +193,7 @@ impl<S: TraceSink> TraceSink for CombinedTrace<'_, '_, S> {
     }
     fn scope_exit(
         &mut self,
-        program: &Program,
+        program: &Module,
         kind: ScopeKind,
         depth: usize,
         location: TraceLocation,
@@ -212,7 +212,7 @@ impl<S: TraceSink> TraceSink for CombinedTrace<'_, '_, S> {
             observer.scope_exit(program, kind, depth, location, span, outcome);
         }
     }
-    fn run_end(&mut self, program: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, program: &Module, outcome: TraceOutcome<'_>) {
         if let Some(observer) = self.observer(TraceMask::RUN) {
             observer.run_end(program, outcome);
         }

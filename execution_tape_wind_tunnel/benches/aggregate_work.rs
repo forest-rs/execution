@@ -8,9 +8,9 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use execution_tape::{
-    asm::{FunctionSig, ProgramBuilder, Reg},
+    asm::{FunctionSig, ModuleBuilder, Reg},
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::{StructTypeDef, ValueType},
+    module::{StructTypeDef, ValueType},
     trace::TraceMask,
     value::Value,
     vm::{Limits, Vm},
@@ -34,7 +34,7 @@ fn construction(c: &mut Criterion) {
     let mut group = c.benchmark_group("aggregate_construction");
     for width in [0, 1024] {
         for kind in ["tuple", "struct", "array"] {
-            let mut builder = ProgramBuilder::new();
+            let mut builder = ModuleBuilder::new();
             let st = builder.struct_type(StructTypeDef {
                 field_names: (0..width).map(|i| format!("f{i}")).collect(),
                 field_types: vec![ValueType::I64; width],

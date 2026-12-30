@@ -3,14 +3,14 @@
 
 use super::*;
 use crate::{render_program, render_screen};
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
-use execution_tape::program::{Pc, SpanId, ValueType};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
+use execution_tape::module::{Pc, SpanId, ValueType};
 use execution_tape::trace::CodeLocation;
 use execution_tape::value::FuncId;
 
-fn fixture() -> Program {
-    let mut builder = ProgramBuilder::new();
-    builder.set_program_name("branch and call");
+fn fixture() -> Module {
+    let mut builder = ModuleBuilder::new();
+    builder.set_module_name("branch and call");
     let mut helper = Asm::new();
     helper.set_register_types(vec![ValueType::Unit]);
     helper.ret(Reg::EFFECT, &[]);
@@ -54,7 +54,7 @@ fn press(view: &mut Browser<'_>, key: KeyCode) {
 
 #[test]
 fn encoded_program_can_be_browsed_without_a_recording_or_host() {
-    let program = Program::decode(&fixture().encode()).unwrap();
+    let program = Module::decode(&fixture().encode()).unwrap();
     let screen = render_program(&program, 120, 36).unwrap();
     assert!(screen.contains("PROGRAM · VERIFIED"));
     assert!(screen.contains("DETAILS · VERIFIED"));
@@ -181,8 +181,8 @@ fn malformed_bytecode_and_metadata_remain_inspectable() {
 #[test]
 fn imported_calls_constants_and_aggregate_types_are_inspectable_without_bindings() {
     use execution_tape::host::HostSig;
-    use execution_tape::program::StructTypeDef;
-    let mut builder = ProgramBuilder::new();
+    use execution_tape::module::StructTypeDef;
+    let mut builder = ModuleBuilder::new();
     let import = builder.host_sig_for(
         "external_echo",
         HostSig {
@@ -210,7 +210,7 @@ fn imported_calls_constants_and_aggregate_types_are_inspectable_without_bindings
             },
         )
         .unwrap();
-    let program = Program::decode(&builder.build_checked().unwrap().encode()).unwrap();
+    let program = Module::decode(&builder.build_checked().unwrap().encode()).unwrap();
     let mut view = Browser::new(&program);
     press(&mut view, KeyCode::Enter);
     press(&mut view, KeyCode::Down);
@@ -289,7 +289,7 @@ fn wrapped_details_scroll_to_the_last_display_line() {
 fn malformed_import_ranges_never_look_like_empty_signatures() {
     use execution_tape::host::HostSig;
     for arguments in [true, false] {
-        let mut builder = ProgramBuilder::new();
+        let mut builder = ModuleBuilder::new();
         builder.host_sig_for(
             "external_echo",
             HostSig {
@@ -359,8 +359,8 @@ fn invalid_snapshot_dimensions_are_rejected_before_preparing_the_program() {
 #[test]
 fn compositional_signature_previews_are_nested_and_bounded() {
     use execution_tape::contract::Contract;
-    use execution_tape::program::StructTypeDef;
-    let mut b = ProgramBuilder::new();
+    use execution_tape::module::StructTypeDef;
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let inner = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
     let outer = b.contract(Contract::Tuple(&[Some(inner), None])).unwrap();
@@ -406,10 +406,10 @@ fn compositional_signature_previews_are_nested_and_bounded() {
     assert!(deep.len() < 200);
 }
 
-fn nested_fixture(caller: bool) -> (Program, FuncId, execution_tape::contract::ContractId) {
+fn nested_fixture(caller: bool) -> (Module, FuncId, execution_tape::contract::ContractId) {
     use execution_tape::asm::{FunctionAbi, Reg};
     use execution_tape::contract::Contract;
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let integer = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let boolean = b.contract(Contract::Kind(ValueType::Bool)).unwrap();
     let inner = b.contract(Contract::Tuple(&[Some(integer)])).unwrap();
@@ -514,8 +514,8 @@ fn contract_diagnostics_resolve_named_fields_and_bound_deep_paths() {
     use execution_tape::contract::{
         Contract, ContractId, ContractMismatch, ContractPosition, ContractViolation,
     };
-    use execution_tape::program::StructTypeDef;
-    let mut b = ProgramBuilder::new();
+    use execution_tape::module::StructTypeDef;
+    let mut b = ModuleBuilder::new();
     let boolean = b.contract(Contract::Kind(ValueType::Bool)).unwrap();
     let schema = b.struct_type(StructTypeDef {
         field_names: vec!["enabled".into()],
@@ -651,7 +651,7 @@ fn rejected_and_unreachable_code_never_claim_inferred_value_facts() {
     assert!(text.contains("Verifier facts unavailable: program rejected."));
     assert!(!text.contains("VERIFIED:"));
     assert!(!text.contains("Verifier facts · before"));
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(vec![ValueType::Unit, ValueType::I64]);
     body.ret(Reg::EFFECT, &[])
@@ -676,7 +676,7 @@ fn rejected_and_unreachable_code_never_claim_inferred_value_facts() {
 
 #[test]
 fn join_details_show_common_facts_and_each_simultaneous_input_arm() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(vec![
         ValueType::Unit,
@@ -748,7 +748,7 @@ fn join_details_show_common_facts_and_each_simultaneous_input_arm() {
 
 #[test]
 fn wide_constructors_keep_the_destination_fact_and_disclose_the_scan_limit() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut body = Asm::new();
     let mut types = vec![ValueType::I64; 102];
     types[0] = ValueType::Unit;
@@ -789,7 +789,7 @@ fn wide_constructors_keep_the_destination_fact_and_disclose_the_scan_limit() {
 
 #[test]
 fn entry_loops_disclose_invocation_seeds_separately_from_cfg_arms() {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let mut body = Asm::new();
     body.set_register_types(vec![ValueType::Unit, ValueType::Bool]);
     let head = body.label();

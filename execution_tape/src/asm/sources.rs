@@ -48,9 +48,9 @@ impl Asm {
     /// the program. Finalization consumes this authoring data, so query before `define_function`.
     ///
     /// ```
-    /// use execution_tape::{asm::{FunctionSig, ProgramBuilder, Reg}, program::ValueType,
+    /// use execution_tape::{asm::{FunctionSig, ModuleBuilder, Reg}, module::ValueType,
     ///     source::{SourceDocument, SourceId, SourceLimits, SourceMap}};
-    /// let mut program = ProgramBuilder::new();
+    /// let mut program = ModuleBuilder::new();
     /// let entry = program.declare_function(FunctionSig { arg_types: vec![], ret_types: vec![ValueType::I64] })?;
     /// let mut body = program.function_asm(entry)?;
     /// let value = body.alloc_register(ValueType::I64);
@@ -58,10 +58,10 @@ impl Asm {
     /// let mappings = body.source_mappings(entry).collect();
     /// program.define_function(entry, body)?;
     /// let program = program.build_verified()?;
-    /// let sources = SourceMap::new(program.program(), vec![SourceDocument {
+    /// let sources = SourceMap::new(program.module(), vec![SourceDocument {
     ///     name: "answer.expr".into(), text: "42".into(),
     /// }], mappings, SourceLimits::default())?;
-    /// sources.bind(program.program())?;
+    /// sources.bind(program.module())?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn source_mappings(
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn source_ranges_follow_actual_instructions_through_labels_and_branch_fixups() {
-        let mut program = ProgramBuilder::new();
+        let mut program = ModuleBuilder::new();
         let entry = program
             .declare_function(FunctionSig {
                 arg_types: vec![ValueType::Bool],
@@ -123,7 +123,7 @@ mod tests {
         program.define_function(entry, body).unwrap();
         let program = program.build_verified().unwrap();
         let sources = SourceMap::new(
-            program.program(),
+            program.module(),
             vec![SourceDocument {
                 name: "choice.expr".into(),
                 text: "if 42 7".into(),
@@ -132,8 +132,8 @@ mod tests {
             SourceLimits::default(),
         )
         .unwrap();
-        let bound = sources.bind(program.program()).unwrap();
-        let code = disassemble_function(program.program(), entry).unwrap();
+        let bound = sources.bind(program.module()).unwrap();
+        let code = disassemble_function(program.module(), entry).unwrap();
         for instruction in code.instrs() {
             let location = crate::trace::CodeLocation {
                 func: entry,
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn source_sidecar_still_rejects_frontend_ranges_outside_the_snapshot() {
-        let mut program = ProgramBuilder::new();
+        let mut program = ModuleBuilder::new();
         let entry = program
             .declare_function(FunctionSig {
                 arg_types: vec![],
@@ -185,7 +185,7 @@ mod tests {
         let program = program.build_verified().unwrap();
         assert!(matches!(
             SourceMap::new(
-                program.program(),
+                program.module(),
                 vec![SourceDocument {
                     name: "empty.expr".into(),
                     text: String::new(),

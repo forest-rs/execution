@@ -4,14 +4,14 @@
 //! Suspensions that no guest handler handles, yielded to the embedding.
 
 use execution_tape::{
-    asm::{Asm, Catch, ContractRef, FunctionSig, ProgramBuilder, Reg},
+    asm::{Asm, Catch, ContractRef, FunctionSig, ModuleBuilder, Reg},
     contract::{Contract, ContractPosition},
     host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-    program::{CallSigId, Program, SpanId, TagId, ValueType},
+    module::{CallSigId, Module, SpanId, TagId, ValueType},
     recording::{RecordLimits, RecordedAnswer, RecordedValue, Recorder, ReplayOutcome},
     trace::{ScopeKind, TraceLocation, TraceMask, TraceOutcome, TraceSink},
     value::{FuncId, FuncRef, Value},
-    verifier::VerifiedProgram,
+    verifier::VerifiedModule,
     vm::PendingSuspension,
     vm::{Limits, RunStatus, Trap, Turn, TurnOptions, Vm},
 };
@@ -39,7 +39,7 @@ fn sig(args: &[ValueType], rets: &[ValueType]) -> FunctionSig {
 }
 
 struct Fixture {
-    program: Arc<VerifiedProgram>,
+    program: Arc<VerifiedModule>,
     ask: TagId,
     stop: TagId,
     leaf: FuncId,
@@ -76,7 +76,7 @@ fn protected_resume(
 ///   passes through `outer`'s `resume` to the embedding, then logs the answer to `outer`.
 /// - `waiter()` waits on the host, which calls back into `callback()`, which asks.
 fn fixture() -> Fixture {
-    let mut b = ProgramBuilder::new();
+    let mut b = ModuleBuilder::new();
     let ask = b
         .declare_tag_with_results("ask", &[ValueType::I64.into()], &[ValueType::I64.into()])
         .unwrap();
@@ -567,7 +567,7 @@ impl TraceSink for Scopes {
     }
     fn scope_enter(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         _: TraceLocation,
@@ -582,7 +582,7 @@ impl TraceSink for Scopes {
     }
     fn scope_exit(
         &mut self,
-        _: &Program,
+        _: &Module,
         kind: ScopeKind,
         depth: usize,
         _: TraceLocation,
@@ -595,7 +595,7 @@ impl TraceSink for Scopes {
         assert_eq!(self.open.pop(), Some((depth, caller)), "innermost first");
         self.log.push(format!("exit {depth} {outcome:?}"));
     }
-    fn run_end(&mut self, _: &Program, outcome: TraceOutcome<'_>) {
+    fn run_end(&mut self, _: &Module, outcome: TraceOutcome<'_>) {
         self.end = Some(format!("{outcome:?}"));
     }
 }
@@ -731,7 +731,7 @@ fn yielded_suspensions_record_and_replay() {
     };
     // An install while the suspension waits is repeated before its answer.
     let installing = |pending: &mut PendingSuspension<'_, '_, NoHost>| {
-        let program = Arc::clone(pending.units().program(pending.location().unit).unwrap());
+        let program = Arc::clone(pending.units().module(pending.location().unit).unwrap());
         pending.install(program).unwrap();
         Answer::Resume(vec![Value::I64(1)])
     };
@@ -852,7 +852,7 @@ fn an_answer_interrupted_by_an_observer_panic_is_terminal() {
     impl TraceSink for PanicOnReentry {
         fn scope_enter(
             &mut self,
-            _: &Program,
+            _: &Module,
             _: ScopeKind,
             _: usize,
             _: TraceLocation,
@@ -934,8 +934,8 @@ fn answers_holding_aggregates_record_and_replay() {
 }
 
 /// `tell(t)` suspends `told(t)` with no handler, where the payload must be a one-`i64` tuple.
-fn teller() -> (Arc<VerifiedProgram>, FuncId) {
-    let mut b = ProgramBuilder::new();
+fn teller() -> (Arc<VerifiedModule>, FuncId) {
+    let mut b = ModuleBuilder::new();
     let int = b.contract(Contract::Kind(ValueType::I64)).unwrap();
     let single = b.contract(Contract::Tuple(&[Some(int)])).unwrap();
     let told = b
@@ -1003,7 +1003,7 @@ fn a_yield_interrupted_by_an_observer_panic_is_terminal() {
     impl TraceSink for PanicOnSuspension {
         fn scope_exit(
             &mut self,
-            _: &Program,
+            _: &Module,
             _: ScopeKind,
             _: usize,
             _: TraceLocation,

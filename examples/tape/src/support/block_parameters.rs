@@ -3,9 +3,9 @@
 
 //! Equivalent loops for comparing block arguments with explicit register moves.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, SigHash, ValueRef};
-use execution_tape::program::{Program, ValueType};
+use execution_tape::module::{Module, ValueType};
 use execution_tape::value::Value;
 
 /// A host that rejects all calls; these workloads perform none.
@@ -28,7 +28,7 @@ impl Host for NoHost {
 ///
 /// `typed` uses simultaneous block arguments. The alternative expands the same transfers into
 /// source moves with a temporary. Both variants retain the same arithmetic and branch condition.
-pub fn rotation(width: u32, rounds: i64, typed: bool) -> Program {
+pub fn rotation(width: u32, rounds: i64, typed: bool) -> Module {
     assert!((2..=4096).contains(&width), "width must be in 2..=4096");
     assert!(rounds > 0, "rounds must be positive");
     let mut asm = Asm::new();
@@ -88,7 +88,7 @@ pub fn rotation(width: u32, rounds: i64, typed: bool) -> Program {
     kinds[0] = ValueType::Unit;
     kinds[condition as usize] = ValueType::Bool;
     asm.set_register_types(kinds);
-    let mut builder = ProgramBuilder::new();
+    let mut builder = ModuleBuilder::new();
     builder
         .push_function_checked(
             asm,

@@ -8,7 +8,7 @@ use super::program::{CELL, Fixture, NON_LOCAL, Result};
 use execution_tape::{
     callable::Callable,
     host::{Host, HostContext, HostError, SigHash, ValueRef},
-    program::TagId,
+    module::TagId,
     recording::{InstructionCapture, RecordLimits, Recorder, Recording},
     trace::{TraceLocation, TraceSink},
     value::{Obj, ObjHandle, Value},
@@ -164,7 +164,7 @@ impl<'vm> Runtime<'vm> {
     }
 
     pub(super) fn new(runtime_vm: &'vm mut RuntimeVm, fixture: &Fixture) -> Result<Self> {
-        let code = fixture.program.program();
+        let code = fixture.program.module();
         let non_local = (0..code.tags.len())
             .map(|index| TagId(u32::try_from(index).expect("bounded tag table")))
             .find(|&tag| code.tag_name(tag) == Some(NON_LOCAL))
@@ -176,7 +176,7 @@ impl<'vm> Runtime<'vm> {
         let callable = Callable::function(fixture.program.clone(), fixture.entry)?;
         let RuntimeVm { vm, sink } = runtime_vm;
         let sink = sink.insert(Rc::clone(&recorder));
-        let unit = vm.install(Arc::clone(callable.program())).unwrap();
+        let unit = vm.install(Arc::clone(callable.module())).unwrap();
         let run = vm.start(
             callable.at(unit),
             vec![],
@@ -264,8 +264,8 @@ impl<'vm> Runtime<'vm> {
                 let id = i64::try_from(self.homes.len())? + 1;
                 let name = self
                     .run
-                    .program()
-                    .program()
+                    .module()
+                    .module()
                     .function_name(site.location.func)
                     .unwrap_or("unnamed")
                     .to_string();
@@ -377,7 +377,7 @@ impl<'vm> Runtime<'vm> {
         } = self;
         let cleanups = run.host().cleanups.clone();
         let after_ensure = run.host().after_ensure;
-        let program = Arc::clone(run.program());
+        let program = Arc::clone(run.module());
         drop(run);
         // The turn has released the recorder; take it from the slot it shares with the VM's.
         let recording = recorder

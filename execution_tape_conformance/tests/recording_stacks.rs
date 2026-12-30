@@ -3,9 +3,9 @@
 
 //! Owned guest stack observations through the ordinary interpreter and recorder.
 
-use execution_tape::asm::{Asm, FunctionSig, ProgramBuilder, Reg};
+use execution_tape::asm::{Asm, FunctionSig, ModuleBuilder, Reg};
 use execution_tape::host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef};
-use execution_tape::program::ValueType;
+use execution_tape::module::ValueType;
 use execution_tape::recording::{
     ActivationOutcome, CaptureFault, CaptureResource, Outcome, RecordLimits, Recorder, Recording,
     ReplayOutcome,
@@ -13,7 +13,7 @@ use execution_tape::recording::{
 use execution_tape::trace::{TraceMask, TraceSink};
 use execution_tape::value::FuncRef;
 use execution_tape::value::{FuncId, Value};
-use execution_tape::verifier::VerifiedProgram;
+use execution_tape::verifier::VerifiedModule;
 use execution_tape::vm::{Limits, Vm};
 use std::sync::Arc;
 
@@ -40,8 +40,8 @@ impl Host for Echo {
     }
 }
 
-fn recursive() -> Arc<VerifiedProgram> {
-    let mut b = ProgramBuilder::new();
+fn recursive() -> Arc<VerifiedModule> {
+    let mut b = ModuleBuilder::new();
     let f = b
         .declare_function(FunctionSig {
             arg_types: vec![ValueType::I64],
@@ -82,7 +82,7 @@ fn recursive() -> Arc<VerifiedProgram> {
 }
 
 fn record(
-    p: &Arc<VerifiedProgram>,
+    p: &Arc<VerifiedModule>,
     limits: Limits,
     budget: RecordLimits,
     fail: bool,
@@ -112,7 +112,7 @@ fn recursive_boundaries_share_real_ancestry_after_the_vm_is_dropped() {
     record.status().unwrap();
     assert_eq!(effects, 4);
     assert_eq!(record.stats().call_frames, 4);
-    let source = execution_tape::disasm::disassemble_function(p.program(), FuncId(0)).unwrap();
+    let source = execution_tape::disasm::disassemble_function(p.module(), FuncId(0)).unwrap();
     let call_pc = source.instrs().find(|i| matches!(i.operands(), execution_tape::disasm::Operands::Call(call) if matches!(call.callee, execution_tape::disasm::CallTarget::Func(_)))).unwrap().pc();
     for (ordinal, call) in record.host_calls().enumerate() {
         let mut stack = call.stack.unwrap();
@@ -195,7 +195,7 @@ fn activations_list_every_entry_and_exit_without_instruction_history() {
     assert_eq!(recording.activations().len(), 0);
 }
 
-fn record_trap(p: &Arc<VerifiedProgram>) -> (Recording, usize) {
+fn record_trap(p: &Arc<VerifiedModule>) -> (Recording, usize) {
     record(p, Limits::default(), RecordLimits::default(), true, true)
 }
 

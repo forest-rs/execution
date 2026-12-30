@@ -63,10 +63,10 @@ mod tests {
     use super::*;
     use crate::vm::FuncRef;
     use crate::{
-        asm::{FunctionAbi, ProgramBuilder, Reg},
+        asm::{FunctionAbi, ModuleBuilder, Reg},
         contract::Contract,
         host::{Host, HostContext, HostError, HostSig, SigHash, ValueRef},
-        program::ValueType,
+        module::ValueType,
         trace::TraceMask,
         value::{FuncId, Value},
         vm::{Limits, RunStatus, TurnOptions, Vm},
@@ -88,8 +88,8 @@ mod tests {
         }
     }
 
-    fn program() -> crate::verifier::VerifiedProgram {
-        let mut b = ProgramBuilder::new();
+    fn program() -> crate::verifier::VerifiedModule {
+        let mut b = ModuleBuilder::new();
         let string = b.contract(Contract::Kind(ValueType::Str)).unwrap();
         let tuple = b.contract(Contract::Tuple(&[Some(string)])).unwrap();
         let function = b
