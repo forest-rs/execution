@@ -12,7 +12,8 @@ use execution_tape::{
     trace::TraceLocation,
     value::{AggHandle, AggType, Obj, UnitId, Value},
     vm::{
-        DebugStop, ObjectRootOrigin, PausedFrame, RunStatus, StepMode, TrapInfo, Turn, TurnOutcome,
+        DebugStop, GlobalValue, ObjectRootOrigin, PausedFrame, RunStatus, StepMode, TrapInfo, Turn,
+        TurnOutcome,
     },
 };
 mod objects;
@@ -222,7 +223,12 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
         }
         self.value_path.clear();
         let result = self.turn.drive(quantum);
-        self.status = "PAUSED · before next instruction".into();
+        self.status = if matches!(result, Ok(RunStatus::Yielded)) {
+            "PAUSED · host requested yield"
+        } else {
+            "PAUSED · before next instruction"
+        }
+        .into();
         self.selected_frame = 0;
         self.refresh();
         result
@@ -395,6 +401,29 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
                 }
                 if frame.register_count > 256 {
                     self.values.push("… further registers omitted".into());
+                    self.value_targets.push(None);
+                }
+            }
+            if !self.roots {
+                let unit = frame.location.unit;
+                let module = self.turn.units().module(unit).expect("live frame");
+                let mut names = module.interface().global_names();
+                for (index, name) in names.by_ref().take(256) {
+                    let value = match inspection.global(unit, index) {
+                        GlobalValue::Set(value) => Some(ValueRef::from_value(value)),
+                        GlobalValue::Unset => None,
+                        _ => continue,
+                    };
+                    self.value_targets.push(value.and_then(value_target));
+                    self.values.push(format!(
+                        "global[{index}] · {} = {}",
+                        describe::preview(name, 60),
+                        value.map_or_else(|| "unset".into(), value_text)
+                    ));
+                }
+                if names.len() > 0 {
+                    self.values.push("… further named globals omitted".into());
+                    self.value_targets.push(None);
                 }
             }
         }
@@ -591,6 +620,10 @@ impl<'view, 'vm, H: Host> LiveExplorer<'view, 'vm, H> {
         };
         match result {
             Ok(DebugStop::Status(RunStatus::Suspended)) => {}
+            Ok(DebugStop::Status(RunStatus::Yielded)) => {
+                self.motion = None;
+                self.status = "PAUSED · host requested yield".into();
+            }
             Ok(DebugStop::Breakpoint(_)) => {
                 self.motion = None;
                 self.status = "PAUSED · instruction breakpoint (before execution)".into();

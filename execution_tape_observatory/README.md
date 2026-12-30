@@ -61,7 +61,8 @@ work, including owned-capture import work. Recorded evidence cannot inspect late
 The `▸` instruction marker is the next instruction for a leaf or the pending call for a waiting
 caller; the highlighted browsing row is independent. `●` marks a breakpoint. Caller return
 destinations remain unavailable until results arrive, unless they held an earlier initialized
-value. Unavailable values are never presented as zero or false. `o` switches to conservative
+value. The values pane also shows up to 256 named globals for the selected frame's unit.
+A slot that has never been written reads `unset`. `o` switches to conservative
 host-object references, including VM aggregate fields; this is not a minimal liveness set or
 a complete root set for an embedding language. The host still owns its objects and collection.
 
