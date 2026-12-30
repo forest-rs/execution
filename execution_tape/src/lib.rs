@@ -737,6 +737,12 @@
 //! return explicit unavailability when initialization is not established. Source maps resolve
 //! the same exact frame locations used by recording and disassembly.
 //!
+//! To inspect a paused PC or a rejected import site, select its function from the
+//! verified program and call [`instruction_at(pc)`](verifier::VerifiedFunction::instruction_at).
+//! A valid instruction can have no source span. For source breakpoints, test
+//! [`starts_span`](verifier::InstructionInfo::starts_span) at each visited boundary.
+//! A jump back to the first instruction of a span hits again even on a self-loop.
+//!
 //! Verification keeps, per function, which registers are definitely initialized at each block
 //! entry and call-like instruction, so inspection never reanalyzes a function. A view maps a
 //! function's registers to their banks only when one of its frames is queried.
