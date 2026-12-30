@@ -125,7 +125,7 @@ pub enum SignatureDifference {
         proposed: Option<ContractId>,
     },
     /// Nominal struct/array identity belongs to different prepared modules.
-    ProgramIdentity {
+    ModuleIdentity {
         /// Location of the nominal contracts.
         path: Vec<SignaturePath>,
         /// Current module-local nominal contract.
@@ -397,7 +397,7 @@ impl Comparison<'_> {
                     },
                 ) => {
                     if !self.same_program {
-                        return Err(SignatureDifference::ProgramIdentity {
+                        return Err(SignatureDifference::ModuleIdentity {
                             path: self.path(Some(pair.path)),
                             expected: a,
                             proposed: b,
@@ -433,7 +433,7 @@ impl Comparison<'_> {
                     },
                 ) => {
                     if !self.same_program {
-                        return Err(SignatureDifference::ProgramIdentity {
+                        return Err(SignatureDifference::ModuleIdentity {
                             path: self.path(Some(pair.path)),
                             expected: a,
                             proposed: b,
@@ -552,7 +552,7 @@ impl fmt::Display for CodeUpdateError {
                 f.write_str(", got ")?;
                 summary(f, proposed.module().module(), *other)
             }
-            SignatureDifference::ProgramIdentity { path, .. } => {
+            SignatureDifference::ModuleIdentity { path, .. } => {
                 path_text(f, path)?;
                 f.write_str(": nominal identity belongs to a different prepared module")
             }

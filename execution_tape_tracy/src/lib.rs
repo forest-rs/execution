@@ -33,5 +33,5 @@
 mod resolver;
 mod sink;
 
-pub use resolver::{DefaultLabelResolver, LabelResolver, ProgramSymbolResolver};
+pub use resolver::{DefaultLabelResolver, LabelResolver, ModuleSymbolResolver};
 pub use sink::ProfilingTraceSink;

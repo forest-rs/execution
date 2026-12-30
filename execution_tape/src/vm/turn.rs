@@ -300,7 +300,7 @@ impl<H: Host> Vm<H> {
     /// observations; [`Turn::drive`] then executes bounded scheduling quanta. A rejected entry
     /// returns its ordinary trap and leaves no new aggregates behind. A unit this VM did not
     /// install traps with [`Trap::UnknownUnit`] before any observation, and a callable whose
-    /// program is not the unit's traps with [`Trap::UnitProgramMismatch`]. A closure imports its
+    /// program is not the unit's traps with [`Trap::UnitModuleMismatch`]. A closure imports its
     /// retained captures, charged to the turn's aggregate and payload work, and receives its
     /// environment ahead of `args`; dropping the turn or a trap discards the imports.
     pub fn start<'t, 'c>(
@@ -1174,7 +1174,7 @@ impl Callable {
                 func: entry,
                 pc: Pc(0),
                 span_id: None,
-                trap: Trap::UnitProgramMismatch { unit },
+                trap: Trap::UnitModuleMismatch { unit },
             });
         }
         let Some(capture) = self.capture() else {

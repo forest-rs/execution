@@ -2187,7 +2187,7 @@ fn same_host_error(a: &HostError, b: &HostError) -> bool {
     match (a, b) {
         (HostError::UnknownSymbol, HostError::UnknownSymbol)
         | (HostError::SignatureMismatch, HostError::SignatureMismatch)
-        | (HostError::ProgramMismatch, HostError::ProgramMismatch)
+        | (HostError::ModuleMismatch, HostError::ModuleMismatch)
         | (HostError::Failed, HostError::Failed) => true,
         (HostError::Custom(a), HostError::Custom(b)) => Arc::ptr_eq(a, b),
         _ => false,

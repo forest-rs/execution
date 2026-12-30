@@ -103,7 +103,7 @@ pub enum AsmError {
     /// instruction at fault.
     Verify(Box<RejectedModule>),
     /// Isolated assembly checking cannot resolve module-local contracts; use [`ModuleBuilder`].
-    ProgramContract(ContractId),
+    ModuleContract(ContractId),
     /// A signature references an absent contract or exceeds the table address space.
     Contract(ContractBuildError),
 }
@@ -113,7 +113,7 @@ impl fmt::Display for AsmError {
         match self {
             Self::UnresolvedLabel => write!(f, "unresolved label"),
             Self::Verify(rejected) => write!(f, "verification failed: {rejected}"),
-            Self::ProgramContract(id) => write!(
+            Self::ModuleContract(id) => write!(
                 f,
                 "contract {} needs its ModuleBuilder for verification",
                 id.0
@@ -343,7 +343,7 @@ impl From<AsmError> for BuildError {
         match e {
             AsmError::UnresolvedLabel => Self::UnresolvedLabel,
             AsmError::Verify(e) => Self::Verify(e),
-            AsmError::ProgramContract(id) => Self::Contract(ContractBuildError::UnknownChild(id)),
+            AsmError::ModuleContract(id) => Self::Contract(ContractBuildError::UnknownChild(id)),
             AsmError::Contract(error) => Self::Contract(error),
         }
     }
@@ -1145,7 +1145,7 @@ impl ModuleBuilder {
         let p = self.build();
         match verify_module(&p, cfg) {
             Ok(()) => Ok(p),
-            Err(error) => Err(RejectedModule { error, program: p }.into()),
+            Err(error) => Err(RejectedModule { error, module: p }.into()),
         }
     }
 
@@ -1509,7 +1509,7 @@ impl Asm {
                 _ => None,
             })
         {
-            return Err(AsmError::ProgramContract(id));
+            return Err(AsmError::ModuleContract(id));
         }
         let parts = self.finish_parts()?;
         let mut builder = ModuleBuilder::new();
@@ -1528,7 +1528,7 @@ impl Asm {
             Ok(()) => Ok(parts),
             Err(error) => Err(AsmError::Verify(Box::new(RejectedModule {
                 error,
-                program: p,
+                module: p,
             }))),
         }
     }

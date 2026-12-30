@@ -170,7 +170,7 @@ pub enum ScopeKind {
 #[non_exhaustive]
 pub struct OpenScope<'a> {
     /// Module of the scope's unit.
-    pub program: &'a Module,
+    pub module: &'a Module,
     /// The scope.
     pub kind: ScopeKind,
     /// Stack depth the scope was entered at; the root frame is at depth one.
@@ -194,7 +194,7 @@ impl<'a> OpenScope<'a> {
         span_id: Option<SpanId>,
     ) -> Self {
         Self {
-            program,
+            module: program,
             kind,
             depth,
             location,

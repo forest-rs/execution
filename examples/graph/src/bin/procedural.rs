@@ -156,7 +156,7 @@ impl TapeObserver for Observe {
         self.probe.recording(invocation.node, invocation.attempt);
         self.started = Some(Instant::now());
         let source = execution_tape::disasm::disassemble_function(
-            invocation.program.module(),
+            invocation.module.module(),
             invocation.entry,
         )
         .expect("verified function");
@@ -171,7 +171,7 @@ impl TapeObserver for Observe {
             })
             .collect();
         Some(
-            Recorder::new(Arc::clone(invocation.program), RecordLimits::default())
+            Recorder::new(Arc::clone(invocation.module), RecordLimits::default())
                 .with_instructions(InstructionCapture {
                     max_steps: 64,
                     watches,

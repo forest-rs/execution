@@ -746,7 +746,7 @@ impl<S> Clone for HostBindings<S> {
 impl<S> fmt::Debug for HostBindings<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HostBindings")
-            .field("program_count", &self.tables.len())
+            .field("module_count", &self.tables.len())
             .field("import_count", &self.import_count())
             .finish_non_exhaustive()
     }
@@ -807,7 +807,7 @@ impl<S> HostBindings<S> {
 
     /// Returns the number of bound programs.
     #[must_use]
-    pub fn program_count(&self) -> usize {
+    pub fn module_count(&self) -> usize {
         self.tables.len()
     }
 
@@ -821,7 +821,7 @@ impl<S> HostBindings<S> {
 /// Per-VM host state using validated callback tables.
 ///
 /// Dispatch finds the calling program's table by identity before indexing the active import.
-/// A call from a program that was never bound traps with [`HostError::ProgramMismatch`] before
+/// A call from a program that was never bound traps with [`HostError::ModuleMismatch`] before
 /// invoking a callback. Argument/return buffers still follow [`Host::call`], including borrowed
 /// aggregate arguments.
 pub struct BoundHost<S> {
@@ -836,7 +836,7 @@ pub struct BoundHost<S> {
 impl<S> fmt::Debug for BoundHost<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BoundHost")
-            .field("program_count", &self.tables.len())
+            .field("module_count", &self.tables.len())
             .finish_non_exhaustive()
     }
 }
@@ -908,7 +908,7 @@ impl<S> Host for BoundHost<S> {
             .tables
             .iter()
             .find(|table| core::ptr::eq(table.program.module(), program))
-            .ok_or(HostError::ProgramMismatch)?;
+            .ok_or(HostError::ModuleMismatch)?;
         let (callback, _) = table
             .callbacks
             .get(ctx.host_sig_id().0 as usize)
@@ -1064,7 +1064,7 @@ impl CallError {
     /// `program` must be the program that was checked; metadata it lacks is left out.
     #[must_use]
     pub fn display_in<'a>(&'a self, program: &'a Module) -> impl fmt::Display + 'a {
-        CallInProgram {
+        CallInModule {
             error: self,
             program,
         }
@@ -1077,12 +1077,12 @@ impl CallError {
 }
 
 /// A [`CallError`] rendered with names from the checked program.
-struct CallInProgram<'a> {
+struct CallInModule<'a> {
     error: &'a CallError,
     program: &'a Module,
 }
 
-impl fmt::Display for CallInProgram<'_> {
+impl fmt::Display for CallInModule<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { error, program } = *self;
         write_location(f, program, error.function, Some(error.pc))?;
@@ -1929,7 +1929,7 @@ mod tests {
             assert!(matches!(
                 error.trap,
                 Trap::HostCallFailed {
-                    error: HostError::ProgramMismatch,
+                    error: HostError::ModuleMismatch,
                     ..
                 }
             ));

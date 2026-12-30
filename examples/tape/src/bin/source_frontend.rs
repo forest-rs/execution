@@ -16,7 +16,7 @@ use execution_tape::{
     verifier::{VerifyConfig, verify_module_owned},
     vm::{Limits, Vm},
 };
-use execution_tape_observatory::{ProgramBrowser, RecordingExplorer};
+use execution_tape_observatory::{ModuleBrowser, RecordingExplorer};
 use std::{
     error::Error,
     io::{Read, Write},
@@ -374,7 +374,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             explorer.run()?;
         }
     } else {
-        let browser = ProgramBrowser::new(prepared.module()).sources(&sources)?;
+        let browser = ModuleBrowser::new(prepared.module()).sources(&sources)?;
         if snapshot {
             print!("{}", browser.render_text(120, 36)?);
         } else {
@@ -419,7 +419,7 @@ mod tests {
             assert!(EXAMPLE.get(range.range()).is_some());
         }
         let map = SourceMap::decode(&sources.encode(), SourceLimits::default()).unwrap();
-        let text = ProgramBrowser::new(&program)
+        let text = ModuleBrowser::new(&program)
             .sources(&map)
             .unwrap()
             .render_text(80, 24)

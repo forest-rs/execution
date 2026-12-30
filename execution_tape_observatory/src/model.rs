@@ -60,7 +60,7 @@ impl<'a> View<'a> {
         let record = self.record;
         record
             .unit(unit)
-            .map_or_else(|| record.module().module(), |unit| unit.program.module())
+            .map_or_else(|| record.module().module(), |unit| unit.module.module())
     }
 
     /// The program [`Self::source`] disassembles.
@@ -300,7 +300,7 @@ impl<'a> View<'a> {
             let code = self
                 .record
                 .unit(location.unit)
-                .map_or_else(|| self.record.module(), |unit| &**unit.program);
+                .map_or_else(|| self.record.module(), |unit| &**unit.module);
             self.fact_analysis =
                 execution_tape::verifier::ModuleAnalysis::from(code).function(location.func);
             self.fact_function = Some((location.unit, location.func));

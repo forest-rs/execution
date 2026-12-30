@@ -648,7 +648,7 @@ pub enum HostError {
     /// The signature hash does not match what the host expects for the symbol.
     SignatureMismatch,
     /// A prepared host binding was invoked with a different program.
-    ProgramMismatch,
+    ModuleMismatch,
     /// The host failed during execution without additional detail.
     Failed,
     /// An owned, typed operation failure. Clones share the immutable error payload.
@@ -695,7 +695,7 @@ impl fmt::Display for HostError {
         match self {
             Self::UnknownSymbol => write!(f, "unknown host symbol"),
             Self::SignatureMismatch => write!(f, "host signature mismatch"),
-            Self::ProgramMismatch => write!(f, "host binding program mismatch"),
+            Self::ModuleMismatch => write!(f, "host binding module mismatch"),
             Self::Failed => write!(f, "host call failed"),
             Self::Custom(error) => error.fmt(f),
             Self::Throw(thrown) => write!(

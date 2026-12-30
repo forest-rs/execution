@@ -22,8 +22,8 @@ This release has an [MSRV][] of 1.88.
 ### Changed
 
 - Allow future `TapeError` variants with a wildcard arm. Installation errors
-  now preserve their cause.
-
+  now preserve their cause. Match `MissingModule` and `ModuleMismatch` and
+  read `TapeInvocation::module`.
 - Use `TapeValueDomain::Module` for values tied to a prepared Tape module.
   The variant was previously named `Program`.
 

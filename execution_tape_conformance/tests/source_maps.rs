@@ -93,7 +93,7 @@ fn headless_source_lookup_borrows_exact_text_and_byte_coordinates() {
     let mut changed = same_program;
     changed.const_pool.push(ConstEntry::I64(99));
     assert!(
-        matches!(decoded.bind(&changed), Err(SourceError::ProgramMismatch)),
+        matches!(decoded.bind(&changed), Err(SourceError::ModuleMismatch)),
         "even a changed constant must reject stale source identity"
     );
 }

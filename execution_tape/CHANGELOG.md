@@ -76,6 +76,8 @@ This release has an [MSRV][] of 1.88.
 - Rename `program::Program`, `ProgramBuilder` and `VerifiedProgram` to
   `module::Module`, `ModuleBuilder` and `VerifiedModule`. Use `verify_module*`,
   `set_module_name` and `module()` in place of their program counterparts.
+  Public fields, error variants, `HostBindings::module_count` and Observatory's
+  `ModuleBrowser` follow the same rename. VM memory is internal.
   Installation still returns a VM-local `UnitId`.
 - The tape wire format advances from 0.6 to 0.7. Rebuild serialized programs
   and matching source maps together. Readers require an exact version match.

@@ -13,6 +13,10 @@ Changes for Execution Tape Tracy [0.2.0](#020-2026-12-24), dated 2026-12-24, are
 
 This release has an [MSRV][] of 1.88.
 
+### Changed
+
+- Use `ModuleSymbolResolver` in place of `ProgramSymbolResolver`.
+
 ## [0.2.0][] (2026-12-24)
 
 This release has an [MSRV][] of 1.88.

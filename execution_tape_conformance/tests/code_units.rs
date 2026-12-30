@@ -106,7 +106,7 @@ fn callables_start_only_in_a_unit_of_their_exact_program() {
     let Err(error) = vm.start(callable.at(equal_copy), vec![], TurnOptions::default()) else {
         panic!("an equal copy is different code");
     };
-    assert!(matches!(error.trap, Trap::UnitProgramMismatch { unit } if unit == equal_copy));
+    assert!(matches!(error.trap, Trap::UnitModuleMismatch { unit } if unit == equal_copy));
     let unit = vm.install(program).unwrap();
     let mut call = vm
         .start(callable.at(unit), vec![], TurnOptions::default())
@@ -863,12 +863,12 @@ fn one_bound_host_serves_host_calls_from_every_bound_unit() {
     }
     let error = run(&mut vm, apply, foreign).unwrap_err();
     assert!(
-        matches!(&error.trap, Trap::HostCallFailed { error, .. } if matches!(error, HostError::ProgramMismatch)),
+        matches!(&error.trap, Trap::HostCallFailed { error, .. } if matches!(error, HostError::ModuleMismatch)),
         "an unbound program cannot reach the callbacks: {error}"
     );
     drop(vm);
     bindings.bind(&functions, &callee).unwrap();
-    assert_eq!(bindings.program_count(), 3);
+    assert_eq!(bindings.module_count(), 3);
     let mut vm = Vm::new(bindings.with_state(0), Limits::default());
     let apply = vm.install(Arc::clone(&applies)).unwrap();
     let unit = vm.install(Arc::clone(&callee)).unwrap();

@@ -1,7 +1,7 @@
 // Copyright 2026 the Execution Tape Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Module-scoped runtime memory.
+//! VM-scoped runtime memory.
 //!
 //! Owns aggregate storage for a VM or scheduler. VM runs append temporary nodes, then retain
 //! only the new graph reachable from returned values: committing a run compacts its suffix,
@@ -30,7 +30,7 @@ impl Checkpoint {
 
 /// Shared runtime memory for program execution.
 #[derive(Clone, Debug)]
-pub struct ProgramMemory {
+pub(crate) struct VmMemory {
     aggs: AggHeap,
     /// Explicit collections so far.
     collections: u64,
@@ -40,16 +40,16 @@ pub struct ProgramMemory {
     window_limit: u32,
 }
 
-impl Default for ProgramMemory {
+impl Default for VmMemory {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl ProgramMemory {
-    /// Creates empty program memory.
+impl VmMemory {
+    /// Creates empty VM memory.
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             aggs: AggHeap::new(),
             collections: 0,
@@ -60,12 +60,12 @@ impl ProgramMemory {
 
     /// Returns aggregate storage as a read-only view.
     #[must_use]
-    pub fn aggs(&self) -> &AggHeap {
+    pub(crate) fn aggs(&self) -> &AggHeap {
         &self.aggs
     }
 
     /// Returns mutable aggregate storage.
-    pub fn aggs_mut(&mut self) -> &mut AggHeap {
+    pub(crate) fn aggs_mut(&mut self) -> &mut AggHeap {
         &mut self.aggs
     }
 

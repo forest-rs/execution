@@ -279,7 +279,7 @@ fn matching_nominal_numbers_and_shapes_do_not_conflate_different_code_owners() {
     );
     let error = slot.replace(replacement).unwrap_err();
     assert!(
-        matches!(error, CodeUpdateError::Signature { difference: SignatureDifference::ProgramIdentity { ref path, .. }, .. } if path == &[SignaturePath::Argument(0)])
+        matches!(error, CodeUpdateError::Signature { difference: SignatureDifference::ModuleIdentity { ref path, .. }, .. } if path == &[SignaturePath::Argument(0)])
     );
     assert!(error.to_string().contains("different prepared module"));
     assert_eq!(slot.current(), old);
@@ -421,7 +421,7 @@ fn array_nominal_identity_is_program_local_even_for_primitive_element_types() {
     assert!(matches!(
         slot.replace(target()),
         Err(CodeUpdateError::Signature {
-            difference: SignatureDifference::ProgramIdentity { .. },
+            difference: SignatureDifference::ModuleIdentity { .. },
             ..
         })
     ));

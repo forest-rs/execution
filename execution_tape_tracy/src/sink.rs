@@ -24,10 +24,10 @@ struct ScopeEntry {
 pub struct ProfilingTraceSink<'a, R = DefaultLabelResolver> {
     resolver: R,
     stack: Vec<ScopeEntry>,
-    sources: Option<ProgramSources<'a>>,
+    sources: Option<ModuleSources<'a>>,
 }
 
-struct ProgramSources<'a> {
+struct ModuleSources<'a> {
     program: &'a Module,
     bound: BoundSources<'a>,
 }
@@ -59,7 +59,7 @@ impl<'a, R: LabelResolver> ProfilingTraceSink<'a, R> {
     /// Reusing the sink with a different program instance falls back to bytecode locations;
     /// attach sources again for that instance. Binding is never repeated in tracing callbacks.
     pub fn sources(mut self, program: &'a Module, map: &'a SourceMap) -> Result<Self, SourceError> {
-        self.sources = Some(ProgramSources {
+        self.sources = Some(ModuleSources {
             program,
             bound: map.bind(program)?,
         });
@@ -175,12 +175,7 @@ impl<R: LabelResolver> TraceSink for ProfilingTraceSink<'_, R> {
     fn attach(&mut self, _program: &Module, attachment: execution_tape::trace::Attachment<'_>) {
         self.drop_active_scopes();
         for scope in attachment.scopes {
-            self.on_scope_enter(
-                scope.program,
-                scope.kind,
-                scope.depth,
-                scope.location.code(),
-            );
+            self.on_scope_enter(scope.module, scope.kind, scope.depth, scope.location.code());
         }
     }
 

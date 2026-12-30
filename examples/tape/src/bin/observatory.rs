@@ -213,7 +213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .as_deref()
                 .map(cli::load_sources)
                 .transpose()?;
-            let browser = execution_tape_observatory::ProgramBrowser::new(&program);
+            let browser = execution_tape_observatory::ModuleBrowser::new(&program);
             let browser = if let Some(sources) = sources.as_ref() {
                 browser
                     .sources(sources)

@@ -150,7 +150,7 @@ lists have explicit bounds. The terminal adapter enables Ratatui's `unstable-ren
 feature to scroll details using their actual wrapped height; no terminal dependency enters the VM.
 
 Embed program browsing with `browse(&program)` or render it headlessly with
-`render_program(&program, width, height)`. Existing recording entry points keep their behavior.
+`render_module(&program, width, height)`. Existing recording entry points keep their behavior.
 
 The example reads three fixed samples (7, 5, 9) through `read_sample`, doubles each in guest
 code through the guest function `read_and_double`, and passes each `(index, sample, doubled)` tuple to `store_result`. It returns their sum,
@@ -232,15 +232,15 @@ Use one configured browser for interactive and headless views:
 
 ```rust,no_run
 # fn example(program: &execution_tape::module::Module, sources: &execution_tape::source::SourceMap) -> Result<(), Box<dyn std::error::Error>> {
-use execution_tape_observatory::ProgramBrowser;
-let browser = ProgramBrowser::new(program).sources(sources)?;
+use execution_tape_observatory::ModuleBrowser;
+let browser = ModuleBrowser::new(program).sources(sources)?;
 let text = browser.render_text(120, 36)?;
 # Ok(())
 # }
 ```
 
 For an interactive view, finish the same builder with `run()`. The existing `browse` and
-`render_program` functions remain conveniences without source maps. The recording explorer can
+`render_module` functions remain conveniences without source maps. The recording explorer can
 reuse the public registry; this browser slice does not infer historical source execution.
 
 A frontend supplies `SourceDocument { name, text }` snapshots and explicit

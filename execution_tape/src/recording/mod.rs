@@ -260,7 +260,7 @@ pub enum CaptureFault {
     /// One recorder observed the entry of more than one computation.
     MultipleRuns,
     /// The VM ran a different prepared module from the recorder's source.
-    ProgramMismatch,
+    ModuleMismatch,
     /// A configured capture budget was exhausted.
     Budget {
         /// Exhausted resource.
@@ -314,7 +314,7 @@ pub struct RecordedUnit<'a> {
     /// The unit's identity, which replay reproduces.
     pub unit: UnitId,
     /// The installed module.
-    pub program: &'a Arc<VerifiedModule>,
+    pub module: &'a Arc<VerifiedModule>,
     /// The VM tag of each program tag, in [`crate::module::TagId`] order; imports are among them.
     pub tags: &'a [TagRef],
     /// The function each link of the program named when the unit was recorded, in
@@ -1087,7 +1087,7 @@ impl UnitRecord {
     fn view(&self) -> RecordedUnit<'_> {
         RecordedUnit {
             unit: self.unit,
-            program: &self.program,
+            module: &self.program,
             tags: &self.tags,
             guest_imports: &self.guest_imports,
             links: &self.links,

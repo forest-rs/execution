@@ -74,7 +74,7 @@ impl TapeObserver for Observe {
             return None;
         }
         Some(
-            Recorder::new(Arc::clone(invocation.program), RecordLimits::default())
+            Recorder::new(Arc::clone(invocation.module), RecordLimits::default())
                 .with_instructions(InstructionCapture {
                     max_steps: 64,
                     watches: vec![RegisterWatch {

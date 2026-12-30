@@ -24,8 +24,8 @@ pub struct TapeInvocation<'a> {
     pub node: NodeId,
     /// One-based execution attempt of that node, including earlier failed or pending attempts.
     pub attempt: u64,
-    /// Exact prepared program; clone its Arc to retain program identity with a recording.
-    pub program: &'a Arc<VerifiedModule>,
+    /// Exact prepared module; clone its Arc to retain program identity with a recording.
+    pub module: &'a Arc<VerifiedModule>,
     /// Entry function executed by this invocation.
     pub entry: FuncId,
 }
@@ -36,7 +36,7 @@ impl fmt::Debug for TapeInvocation<'_> {
             .field("node", &self.node)
             .field("attempt", &self.attempt)
             .field("entry", &self.entry)
-            .field("program", &self.program.module().name())
+            .field("module", &self.module.module().name())
             .finish()
     }
 }
