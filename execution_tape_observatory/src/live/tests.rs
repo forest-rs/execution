@@ -18,6 +18,7 @@ use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyModifiers};
 
 #[derive(Default)]
 struct Counter {
+    yield_frame: bool,
     calls: usize,
 }
 impl Host for Counter {
@@ -27,9 +28,12 @@ impl Host for Counter {
         _: SigHash,
         args: &[ValueRef<'_>],
         rets: &mut [Value],
-        _: HostContext<'_, '_>,
+        mut ctx: HostContext<'_, '_>,
     ) -> Result<u64, HostError> {
         self.calls += 1;
+        if self.yield_frame {
+            ctx.request_yield();
+        }
         rets[0] = args[0].to_value();
         Ok(0)
     }
@@ -109,6 +113,35 @@ fn program(trap: bool) -> (VerifiedModule, FuncId, Pc, SourceMap) {
 }
 fn key<H: Host>(view: &mut LiveExplorer<'_, '_, H>, key: KeyCode) {
     assert!(view.key(KeyEvent::new(key, KeyModifiers::NONE)));
+}
+
+#[test]
+fn named_globals_follow_the_selected_unit_and_distinguish_unset_from_zero() {
+    let mut b = ModuleBuilder::new();
+    b.set_global_name(21, "NEXT_PC").unwrap();
+    let entry = b
+        .declare_function(FunctionSig {
+            arg_types: vec![ValueType::I64],
+            ret_types: vec![],
+        })
+        .unwrap();
+    let mut a = b.function_asm(entry).unwrap();
+    a.global_set(21, Reg(1)).ret(Reg::EFFECT, &[]);
+    b.define_function(entry, a).unwrap();
+    let mut vm = Vm::new(Counter::default(), Limits::default());
+    let unit = vm.install(b.build_verified().unwrap()).unwrap();
+    let turn = vm
+        .start(
+            FuncRef::new(unit, entry),
+            &[Value::I64(0)],
+            TurnOptions::default(),
+        )
+        .unwrap();
+    let mut view = LiveExplorer::new(turn);
+    assert_eq!(view.values.last().unwrap(), "global[21] · NEXT_PC = unset");
+    view.step().unwrap();
+    assert_eq!(view.values.last().unwrap(), "global[21] · NEXT_PC = 0");
+    assert_eq!(view.value_targets.len(), view.values.len());
 }
 
 fn object_program() -> (VerifiedModule, FuncId) {
@@ -288,6 +321,31 @@ fn finish_motion(view: &mut LiveExplorer<'_, '_, Counter>) {
         view.tick();
     }
     panic!("finite demo did not stop");
+}
+
+#[test]
+fn continuing_stops_on_a_host_yield_and_resumes_after_the_call() {
+    let (p, entry, _, _) = program(false);
+    let mut vm = Vm::new(
+        Counter {
+            yield_frame: true,
+            calls: 0,
+        },
+        Limits::default(),
+    );
+    let unit = vm.install(p).unwrap();
+    let turn = vm
+        .start(FuncRef::new(unit, entry), &[], TurnOptions::default())
+        .unwrap();
+    let mut view = LiveExplorer::new(turn);
+    key(&mut view, KeyCode::Char('c'));
+    finish_motion(&mut view);
+    assert!(view.status.contains("host requested yield"));
+    assert!(view.turn.result().is_none());
+    key(&mut view, KeyCode::Char('c'));
+    finish_motion(&mut view);
+    assert!(view.turn.result().unwrap().is_ok());
+    assert_eq!(view.turn.host().calls, 1);
 }
 
 #[test]
