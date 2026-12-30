@@ -479,7 +479,7 @@ fn the_verifier_checks_guards_and_their_fallbacks() {
     let guarded = b.declare_guarded_link("guarded", f, 1, miss).unwrap();
     assert_eq!(
         b.declare_guarded_link("none", f, 0, miss),
-        Err(LinkBuildError::GuardKeys(0))
+        Err(LinkBuildError::GuardKeys(0).into())
     );
     let caller = b.declare_function(unary).unwrap();
     let mut a = b.function_asm(caller).unwrap();

@@ -461,15 +461,12 @@ impl From<&Self> for FunctionAbi {
 ///
 /// ## Errors
 ///
-/// Each fallible call returns the narrowest error that names what can go wrong with it:
-/// [`ContractBuildError`] for calls that resolve signatures ([`Self::declare_function`],
-/// [`Self::call_sig`], [`Self::contract`]), [`CallBuildError`] for call emission,
-/// [`LinkBuildError`] and [`TagBuildError`] for link and tag declarations, [`ClosureBuildError`]
-/// for closure captures,
-/// [`UnresolvedLabel`] for [`Asm::place`], and [`BuildError`] for calls that look up declared
-/// functions or build the program. Every one of them converts into [`BuildError`], so a frontend
-/// that returns `Result<_, BuildError>` uses `?` on all of them, and all of them implement
-/// [`Display`](core::fmt::Display) and [`core::error::Error`].
+/// Link declarations, imports, function lookups and module construction return
+/// [`BuildError`]. Match [`BuildError::Link`] for link-specific failures.
+/// Signature resolution, call emission, tag declarations, closure captures and
+/// label placement return [`ContractBuildError`], [`CallBuildError`], [`TagBuildError`],
+/// [`ClosureBuildError`] and [`UnresolvedLabel`] respectively. All convert into
+/// [`BuildError`], so a frontend returning `Result<_, BuildError>` can use `?` throughout.
 ///
 /// ## Example
 ///

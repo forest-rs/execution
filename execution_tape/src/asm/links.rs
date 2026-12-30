@@ -52,25 +52,7 @@ impl ModuleBuilder {
         name: &str,
         abi: impl Into<FunctionAbi>,
     ) -> Result<LinkId, BuildError> {
-        if name.is_empty() || self.link_index(name).is_some() {
-            return Err(BuildError::InvalidName(name.into()));
-        }
-        let call_sig = self.call_sig(abi)?;
-        let name = self.symbol(name);
-        let id = LinkId(u32::try_from(self.links.len()).unwrap_or(u32::MAX));
-        self.links.push(LinkEntry {
-            name,
-            call_sig,
-            target: None,
-            guard: None,
-        });
-        Ok(id)
-    }
-
-    fn link_index(&self, name: &str) -> Option<usize> {
-        self.links
-            .iter()
-            .position(|link| self.symbols[link.name.index() as usize - 1].symbol == name)
+        self.push_link(name, abi.into(), None, None)
     }
 
     /// Declares a link: a call target each installed unit owns and the embedding can repoint.
@@ -81,7 +63,7 @@ impl ModuleBuilder {
     /// [`Asm::call_link`]) call whatever the calling unit's link names when they execute;
     /// [`Vm::relink`] repoints it at any installed function with exactly this signature.
     ///
-    /// Names must be unique within the program; they identify the link in verifier diagnostics,
+    /// Names must be nonempty and unique within the module; they identify the link in verifier diagnostics,
     /// disassembly and tooling, and an embedding can use them to find the link to repoint.
     ///
     /// ```
@@ -103,8 +85,8 @@ impl ModuleBuilder {
     /// program.build_verified()?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn declare_link(&mut self, name: &str, target: FuncId) -> Result<LinkId, LinkBuildError> {
-        self.push_link(name, target, None)
+    pub fn declare_link(&mut self, name: &str, target: FuncId) -> Result<LinkId, BuildError> {
+        self.local_link(name, target, None)
     }
 
     /// Declares a guarded link: an inline cache for a dynamic send.
@@ -125,49 +107,65 @@ impl ModuleBuilder {
         target: FuncId,
         key_count: usize,
         fallback: FuncId,
-    ) -> Result<LinkId, LinkBuildError> {
+    ) -> Result<LinkId, BuildError> {
         if !(1..=MAX_GUARD_KEYS).contains(&key_count) {
-            return Err(LinkBuildError::GuardKeys(key_count));
+            return Err(LinkBuildError::GuardKeys(key_count).into());
         }
         if self.functions.get(fallback.0 as usize).is_none() {
-            return Err(LinkBuildError::UnknownFunction(fallback));
+            return Err(LinkBuildError::UnknownFunction(fallback).into());
         }
         let guard = LinkGuardEntry {
             key_count: u32::try_from(key_count).expect("at most MAX_GUARD_KEYS keys"),
             fallback,
         };
-        self.push_link(name, target, Some(guard))
+        self.local_link(name, target, Some(guard))
+    }
+
+    fn local_link(
+        &mut self,
+        name: &str,
+        target: FuncId,
+        guard: Option<LinkGuardEntry>,
+    ) -> Result<LinkId, BuildError> {
+        let function = self
+            .functions
+            .get(target.0 as usize)
+            .ok_or(LinkBuildError::UnknownFunction(target))?;
+        let abi = FunctionAbi {
+            args: function.args.iter().map(|&id| id.into()).collect(),
+            rets: function.rets.iter().map(|&id| id.into()).collect(),
+        };
+        self.push_link(name, abi, Some(target), guard)
     }
 
     fn push_link(
         &mut self,
         name: &str,
-        target: FuncId,
+        abi: FunctionAbi,
+        target: Option<FuncId>,
         guard: Option<LinkGuardEntry>,
-    ) -> Result<LinkId, LinkBuildError> {
-        let function = self
-            .functions
-            .get(target.0 as usize)
-            .ok_or(LinkBuildError::UnknownFunction(target))?;
-        if let Some(index) = self.link_index(name) {
+    ) -> Result<LinkId, BuildError> {
+        if name.is_empty() {
+            return Err(BuildError::InvalidName(name.into()));
+        }
+        if let Some(index) = self
+            .links
+            .iter()
+            .position(|link| self.symbols[link.name.index() as usize - 1].symbol == name)
+        {
             return Err(LinkBuildError::DuplicateName {
                 name: name.into(),
                 existing: LinkId(u32::try_from(index).unwrap_or(u32::MAX)),
-            });
+            }
+            .into());
         }
-        let abi = FunctionAbi {
-            args: function.args.iter().map(|&id| id.into()).collect(),
-            rets: function.rets.iter().map(|&id| id.into()).collect(),
-        };
-        let call_sig = self
-            .call_sig(abi)
-            .expect("a declared function's contracts belong to this builder");
+        let call_sig = self.call_sig(abi)?;
         let name = self.symbol(name);
         let id = LinkId(u32::try_from(self.links.len()).unwrap_or(u32::MAX));
         self.links.push(LinkEntry {
             name,
             call_sig,
-            target: Some(target),
+            target,
             guard,
         });
         Ok(id)

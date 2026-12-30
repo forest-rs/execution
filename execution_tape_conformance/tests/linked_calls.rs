@@ -236,17 +236,26 @@ fn relinking_rejects_anything_but_an_installed_function_of_the_exact_signature()
 fn builders_reject_duplicate_names_and_unknown_targets() {
     let mut b = ModuleBuilder::new();
     let target = scale(&mut b, 1);
+    assert!(matches!(
+        b.declare_link("", target),
+        Err(execution_tape::asm::BuildError::InvalidName(_))
+    ));
     let first = b.declare_link("send", target).unwrap();
+    assert_eq!(
+        b.import_function("send", i64_to_i64()),
+        b.declare_link("send", target)
+    );
     assert_eq!(
         b.declare_link("send", target),
         Err(LinkBuildError::DuplicateName {
             name: "send".into(),
             existing: first,
-        })
+        }
+        .into())
     );
     assert_eq!(
         b.declare_link("other", FuncId(5)),
-        Err(LinkBuildError::UnknownFunction(FuncId(5)))
+        Err(LinkBuildError::UnknownFunction(FuncId(5)).into())
     );
     // Signature-aware emission checks a link's arity like any other target.
     let caller = b.declare_function(i64_to_i64()).unwrap();
