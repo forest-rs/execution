@@ -911,9 +911,23 @@ include!("bytecode_reads_writes_gen.rs");
 
 /// Decodes `bytes` into a list of instructions.
 pub(crate) fn decode_instructions(bytes: &[u8]) -> Result<Vec<DecodedInstr>, BytecodeError> {
+    decode_limited(bytes, usize::MAX)
+}
+
+pub(crate) fn decode_limited(
+    bytes: &[u8],
+    remaining: usize,
+) -> Result<Vec<DecodedInstr>, BytecodeError> {
     let mut r = Reader::new(bytes);
     let mut out: Vec<DecodedInstr> = Vec::new();
     while r.offset() < bytes.len() {
+        if out.len() == remaining {
+            return Err(DecodeError::Limit {
+                resource: crate::format::Resource::Instructions,
+                limit: remaining,
+            }
+            .into());
+        }
         let offset = u32::try_from(r.offset()).map_err(|_| DecodeError::OutOfBounds)?;
         let op = read_opcode(&mut r, offset)?;
         let instr = decode_instr(op, &mut r)?;

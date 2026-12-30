@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Set `DecodeLimits` with `Module::decode_with_limits` to cap input bytes,
+  table entries, functions, constants and register declarations before allocation.
 - Use `Module::try_encode` when working with editable raw modules. Invalid
   arena ranges now fail encoding instead of silently dropping payloads.
 - Inspect exports, typed requirements and data with `VerifiedModule::interface`
@@ -48,6 +50,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- Bound prepared instruction count and expanded input with `VerifyConfig`.
+  Use `..Default::default()` to leave the new budgets unrestricted.
 - End attribution for generated code with `Asm::clear_span()`.
   `SpanEntry::span_id` now holds `Option<SpanId>`.
 - Rename `program::Program`, `ProgramBuilder` and `VerifiedProgram` to

@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use core::num::{NonZeroU32, NonZeroU64};
 
 use crate::contract::{Contract, ContractId, ContractKinds, ContractTable, ContractTableBuilder};
-use crate::format::{DecodeError, Reader, Writer};
+use crate::format::{DecodeError, Reader, Resource, Writer};
 use crate::host::{HostSig, SigHash, sig_hash};
 use crate::value::{Decimal, FuncId};
 
@@ -1733,6 +1733,8 @@ impl Module {
         // 16 = tag results (optional)
         // 17 = links (optional)
         // 18 = link guards (optional)
+        // 19 = default entry and function exports (optional)
+        // 20 = named byte constants (optional)
         let mut w = Writer::new();
         w.write_bytes(MAGIC);
         w.write_u16_le(VERSION_MAJOR);
@@ -2085,6 +2087,13 @@ impl Module {
 
     /// Decodes a draft v1 container-format program from `bytes`.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        Self::decode_with_limits(bytes, DecodeLimits::default())
+    }
+
+    /// Decodes with explicit input and collection budgets. Limits are inclusive.
+    /// Use finite limits for external artifacts and configure verification separately.
+    pub fn decode_with_limits(bytes: &[u8], limits: DecodeLimits) -> Result<Self, DecodeError> {
+        check_count(bytes.len(), limits.max_bytes, Resource::EncodedBytes)?;
         let mut r = Reader::new(bytes);
         let magic = r.read_bytes(MAGIC.len())?;
         if magic != MAGIC {
@@ -2100,7 +2109,7 @@ impl Module {
             return Err(DecodeError::UnsupportedVersion { major, minor });
         }
 
-        decode_current(bytes, r)
+        decode_current(bytes, r, &mut DecodeBudget { limits, entries: 0 })
     }
 }
 
@@ -2167,7 +2176,7 @@ struct NamesDef {
     labels: Vec<LabelNameEntry>,
 }
 
-fn decode_names(payload: &[u8]) -> Result<NamesDef, DecodeError> {
+fn decode_names(payload: &[u8], budget: &mut DecodeBudget) -> Result<NamesDef, DecodeError> {
     let mut r = Reader::new(payload);
     let has_module_name = r.read_u8()?;
     let module_name = if has_module_name == 0 {
@@ -2178,7 +2187,7 @@ fn decode_names(payload: &[u8]) -> Result<NamesDef, DecodeError> {
         return Err(DecodeError::OutOfBounds);
     };
 
-    let n_funcs = read_count(&mut r)?;
+    let n_funcs = budget.count(&mut r)?;
     let mut function_names = Vec::with_capacity(n_funcs);
     for _ in 0..n_funcs {
         let func = r.read_uleb128_u32()?;
@@ -2189,7 +2198,7 @@ fn decode_names(payload: &[u8]) -> Result<NamesDef, DecodeError> {
         });
     }
 
-    let n_labels = read_count(&mut r)?;
+    let n_labels = budget.count(&mut r)?;
     let mut labels = Vec::with_capacity(n_labels);
     for _ in 0..n_labels {
         let func = r.read_uleb128_u32()?;
@@ -2213,9 +2222,12 @@ fn decode_names(payload: &[u8]) -> Result<NamesDef, DecodeError> {
     })
 }
 
-fn decode_symbols(payload: &[u8]) -> Result<(Vec<SymbolEntry>, String), DecodeError> {
+fn decode_symbols(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<(Vec<SymbolEntry>, String), DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut symbols: Vec<SymbolEntry> = Vec::with_capacity(n);
     let mut symbol_data: String = String::new();
     for _ in 0..n {
@@ -2236,7 +2248,11 @@ fn decode_symbols(payload: &[u8]) -> Result<(Vec<SymbolEntry>, String), DecodeEr
     Ok((symbols, symbol_data))
 }
 
-fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError> {
+fn decode_current(
+    bytes: &[u8],
+    mut r: Reader<'_>,
+    budget: &mut DecodeBudget,
+) -> Result<Module, DecodeError> {
     let mut symbols: Vec<SymbolEntry> = Vec::new();
     let mut symbol_data: String = String::new();
     let mut const_pool: Vec<ConstEntry> = Vec::new();
@@ -2286,7 +2302,7 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_symbols = true;
-                (symbols, symbol_data) = decode_symbols(payload)?;
+                (symbols, symbol_data) = decode_symbols(payload, budget)?;
             }
             Some(SectionTag::ConstPool) => {
                 if saw_const_pool {
@@ -2294,81 +2310,81 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
                 }
                 saw_const_pool = true;
                 const_pool =
-                    decode_const_pool(payload, &mut const_bytes_data, &mut const_str_data)?;
+                    decode_const_pool(payload, budget, &mut const_bytes_data, &mut const_str_data)?;
             }
             Some(SectionTag::Types) => {
                 if saw_types {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_types = true;
-                types = decode_types(payload)?;
+                types = decode_types(payload, budget)?;
             }
             Some(SectionTag::FunctionSigs) => {
                 if saw_function_sigs {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_function_sigs = true;
-                function_sig_defs = decode_function_sigs(payload)?;
+                function_sig_defs = decode_function_sigs(payload, budget)?;
             }
             Some(SectionTag::FunctionTable) => {
                 if saw_function_table {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_function_table = true;
-                function_table = decode_function_table(payload)?;
+                function_table = decode_function_table(payload, budget)?;
             }
             Some(SectionTag::BytecodeBlobs) => {
                 if saw_bytecode_blobs {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_bytecode_blobs = true;
-                (bytecode_data, bytecode_ranges) = decode_bytecode_blobs(payload)?;
+                (bytecode_data, bytecode_ranges) = decode_bytecode_blobs(payload, budget)?;
             }
             Some(SectionTag::SpanTables) => {
                 if saw_span_tables {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_span_tables = true;
-                (spans, span_ranges) = decode_span_tables(payload)?;
+                (spans, span_ranges) = decode_span_tables(payload, budget)?;
             }
             Some(SectionTag::HostSigs) => {
                 if saw_host_sigs {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_host_sigs = true;
-                host_sig_defs = decode_host_sigs(payload)?;
+                host_sig_defs = decode_host_sigs(payload, budget)?;
             }
             Some(SectionTag::CallSigs) => {
                 if saw_call_sigs {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_call_sigs = true;
-                call_sig_defs = decode_call_sigs(payload)?;
+                call_sig_defs = decode_call_sigs(payload, budget)?;
             }
             Some(SectionTag::Tags) => {
                 if saw_tags {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_tags = true;
-                tag_defs = decode_tags(payload)?;
+                tag_defs = decode_tags(payload, budget)?;
             }
             Some(SectionTag::TagImports) => {
                 if tag_imports.is_some() {
                     return Err(DecodeError::DuplicateSection);
                 }
-                tag_imports = Some(decode_tag_imports(payload)?);
+                tag_imports = Some(decode_tag_imports(payload, budget)?);
             }
             Some(SectionTag::TagResults) => {
                 if tag_results.is_some() {
                     return Err(DecodeError::DuplicateSection);
                 }
-                tag_results = Some(decode_tag_results(payload)?);
+                tag_results = Some(decode_tag_results(payload, budget)?);
             }
             Some(SectionTag::Data) => {
                 if data.is_some() {
                     return Err(DecodeError::DuplicateSection);
                 }
-                data = Some(read_index(Reader::new(payload), ConstId)?);
+                data = Some(read_index(budget, Reader::new(payload), ConstId)?);
             }
             Some(SectionTag::Exports) => {
                 if exports.is_some() {
@@ -2380,39 +2396,39 @@ fn decode_current(bytes: &[u8], mut r: Reader<'_>) -> Result<Module, DecodeError
                     1 => Some(FuncId(reader.read_uleb128_u32()?)),
                     _ => return Err(DecodeError::OutOfBounds),
                 };
-                exports = Some(read_index(reader, FuncId)?);
+                exports = Some(read_index(budget, reader, FuncId)?);
             }
             Some(SectionTag::Links) => {
                 if links.is_some() {
                     return Err(DecodeError::DuplicateSection);
                 }
-                links = Some(decode_links(payload)?);
+                links = Some(decode_links(payload, budget)?);
             }
             Some(SectionTag::LinkGuards) => {
                 if link_guards.is_some() {
                     return Err(DecodeError::DuplicateSection);
                 }
-                link_guards = Some(decode_link_guards(payload)?);
+                link_guards = Some(decode_link_guards(payload, budget)?);
             }
             Some(SectionTag::Regions) => {
                 if saw_regions {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_regions = true;
-                region_defs = decode_regions(payload)?;
+                region_defs = decode_regions(payload, budget)?;
             }
             Some(SectionTag::Contracts) => {
                 if contract_table.is_some() {
                     return Err(DecodeError::DuplicateSection);
                 }
-                contract_table = Some(decode_contracts(payload)?);
+                contract_table = Some(decode_contracts(payload, budget)?);
             }
             Some(SectionTag::Names) => {
                 if saw_names {
                     return Err(DecodeError::DuplicateSection);
                 }
                 saw_names = true;
-                names = decode_names(payload)?;
+                names = decode_names(payload, budget)?;
             }
             None => {
                 // Forward-compat: skip unknown section tags.
@@ -2886,11 +2902,13 @@ fn encode_const(
 
 fn decode_const_pool(
     payload: &[u8],
+    budget: &mut DecodeBudget,
     const_bytes: &mut Vec<u8>,
     const_str: &mut String,
 ) -> Result<Vec<ConstEntry>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
+    check_count(n, budget.limits.max_constants, Resource::Constants)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let tag = ConstTag::from_u8(r.read_u8()?)?;
@@ -3131,19 +3149,19 @@ fn encode_types(w: &mut Writer, t: &TypeTable) -> Result<(), DecodeError> {
     Ok(())
 }
 
-fn decode_types(payload: &[u8]) -> Result<TypeTableDef, DecodeError> {
+fn decode_types(payload: &[u8], budget: &mut DecodeBudget) -> Result<TypeTableDef, DecodeError> {
     let mut r = Reader::new(payload);
-    let field_name_count = read_count(&mut r)?;
+    let field_name_count = budget.count(&mut r)?;
     let mut interned_field_names = Vec::with_capacity(field_name_count);
     for _ in 0..field_name_count {
         let len = read_usize(&mut r)?;
         interned_field_names.push(String::from(r.read_str(len)?));
     }
 
-    let struct_count = read_count(&mut r)?;
+    let struct_count = budget.count(&mut r)?;
     let mut structs = Vec::with_capacity(struct_count);
     for _ in 0..struct_count {
-        let field_count = read_count(&mut r)?;
+        let field_count = budget.count(&mut r)?;
         let mut field_names = Vec::with_capacity(field_count);
         let mut field_types = Vec::with_capacity(field_count);
         for _ in 0..field_count {
@@ -3159,7 +3177,7 @@ fn decode_types(payload: &[u8]) -> Result<TypeTableDef, DecodeError> {
             field_types,
         });
     }
-    let elem_count = read_count(&mut r)?;
+    let elem_count = budget.count(&mut r)?;
     let mut array_elems = Vec::with_capacity(elem_count);
     for _ in 0..elem_count {
         array_elems.push(decode_value_type(&mut r)?);
@@ -3182,12 +3200,16 @@ type DecodedTag = (SymbolId, Vec<ContractId>);
 type DecodedTagResults = (TagId, Vec<ContractId>);
 type DecodedProtection = (u32, Vec<RegionDef>, Vec<RegionRun>);
 
-fn decode_function_sigs(payload: &[u8]) -> Result<Vec<DecodedFunctionSig>, DecodeError> {
+fn decode_function_sigs(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<Vec<DecodedFunctionSig>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
+    check_count(n, budget.limits.max_functions, Resource::Functions)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
-        let argc = read_count(&mut r)?;
+        let argc = budget.count(&mut r)?;
         let mut args = Vec::with_capacity(argc);
         for _ in 0..argc {
             args.push(ContractId(r.read_uleb128_u32()?));
@@ -3204,7 +3226,7 @@ fn decode_function_sigs(payload: &[u8]) -> Result<Vec<DecodedFunctionSig>, Decod
         } else {
             return Err(DecodeError::OutOfBounds);
         };
-        let retc = read_count(&mut r)?;
+        let retc = budget.count(&mut r)?;
         let mut rets = Vec::with_capacity(retc);
         for _ in 0..retc {
             rets.push(ContractId(r.read_uleb128_u32()?));
@@ -3226,19 +3248,22 @@ fn decode_function_sigs(payload: &[u8]) -> Result<Vec<DecodedFunctionSig>, Decod
     Ok(out)
 }
 
-fn decode_host_sigs(payload: &[u8]) -> Result<Vec<DecodedHostSig>, DecodeError> {
+fn decode_host_sigs(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<Vec<DecodedHostSig>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let symbol = SymbolId(r.read_uleb128_u32_nz()?);
         let sig_hash = SigHash(r.read_u64_le()?);
-        let argc = read_count(&mut r)?;
+        let argc = budget.count(&mut r)?;
         let mut args = Vec::with_capacity(argc);
         for _ in 0..argc {
             args.push(decode_value_type(&mut r)?);
         }
-        let retc = read_count(&mut r)?;
+        let retc = budget.count(&mut r)?;
         let mut rets = Vec::with_capacity(retc);
         for _ in 0..retc {
             rets.push(decode_value_type(&mut r)?);
@@ -3248,17 +3273,20 @@ fn decode_host_sigs(payload: &[u8]) -> Result<Vec<DecodedHostSig>, DecodeError> 
     Ok(out)
 }
 
-fn decode_call_sigs(payload: &[u8]) -> Result<Vec<DecodedCallSig>, DecodeError> {
+fn decode_call_sigs(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<Vec<DecodedCallSig>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
-        let argc = read_count(&mut r)?;
+        let argc = budget.count(&mut r)?;
         let mut args = Vec::with_capacity(argc);
         for _ in 0..argc {
             args.push(ContractId(r.read_uleb128_u32()?));
         }
-        let retc = read_count(&mut r)?;
+        let retc = budget.count(&mut r)?;
         let mut rets = Vec::with_capacity(retc);
         for _ in 0..retc {
             rets.push(ContractId(r.read_uleb128_u32()?));
@@ -3271,13 +3299,13 @@ fn decode_call_sigs(payload: &[u8]) -> Result<Vec<DecodedCallSig>, DecodeError> 
     Ok(out)
 }
 
-fn decode_tags(payload: &[u8]) -> Result<Vec<DecodedTag>, DecodeError> {
+fn decode_tags(payload: &[u8], budget: &mut DecodeBudget) -> Result<Vec<DecodedTag>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let name = SymbolId(r.read_uleb128_u32_nz()?);
-        let count = read_count(&mut r)?;
+        let count = budget.count(&mut r)?;
         let mut contracts = Vec::with_capacity(count);
         for _ in 0..count {
             contracts.push(ContractId(r.read_uleb128_u32()?));
@@ -3300,11 +3328,12 @@ fn write_index<T>(w: &mut Writer, index: &BTreeMap<String, T>, id: impl Fn(&T) -
 }
 
 fn read_index<T>(
+    budget: &mut DecodeBudget,
     mut r: Reader<'_>,
     id: impl Fn(u32) -> T,
 ) -> Result<BTreeMap<String, T>, DecodeError> {
     let mut index: BTreeMap<String, T> = BTreeMap::new();
-    for _ in 0..read_count(&mut r)? {
+    for _ in 0..budget.count(&mut r)? {
         let len = read_usize(&mut r)?;
         let name = r.read_str(len)?;
         if name.is_empty()
@@ -3322,9 +3351,9 @@ fn read_index<T>(
     Ok(index)
 }
 
-fn decode_links(payload: &[u8]) -> Result<Vec<LinkEntry>, DecodeError> {
+fn decode_links(payload: &[u8], budget: &mut DecodeBudget) -> Result<Vec<LinkEntry>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let name = SymbolId(r.read_uleb128_u32_nz()?);
@@ -3344,9 +3373,12 @@ fn decode_links(payload: &[u8]) -> Result<Vec<LinkEntry>, DecodeError> {
 }
 
 /// Decodes guards by link index, in strictly increasing link order.
-fn decode_link_guards(payload: &[u8]) -> Result<Vec<(usize, LinkGuardEntry)>, DecodeError> {
+fn decode_link_guards(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<Vec<(usize, LinkGuardEntry)>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut out: Vec<(usize, LinkGuardEntry)> = Vec::with_capacity(n);
     for _ in 0..n {
         let index = r.read_uleb128_u32()? as usize;
@@ -3369,9 +3401,12 @@ fn decode_link_guards(payload: &[u8]) -> Result<Vec<(usize, LinkGuardEntry)>, De
     Ok(out)
 }
 
-fn decode_tag_imports(payload: &[u8]) -> Result<Vec<TagId>, DecodeError> {
+fn decode_tag_imports(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<Vec<TagId>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         out.push(TagId(r.read_uleb128_u32()?));
@@ -3386,16 +3421,19 @@ fn decode_tag_imports(payload: &[u8]) -> Result<Vec<TagId>, DecodeError> {
 ///
 /// An entry with no results is rejected: the encoder omits such tags, so every program has one
 /// encoding.
-fn decode_tag_results(payload: &[u8]) -> Result<Vec<DecodedTagResults>, DecodeError> {
+fn decode_tag_results(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<Vec<DecodedTagResults>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut out: Vec<DecodedTagResults> = Vec::with_capacity(n);
     for _ in 0..n {
         let tag = TagId(r.read_uleb128_u32()?);
         if out.last().is_some_and(|(previous, _)| previous.0 >= tag.0) {
             return Err(DecodeError::OutOfBounds);
         }
-        let count = read_count(&mut r)?;
+        let count = budget.count(&mut r)?;
         if count == 0 {
             return Err(DecodeError::OutOfBounds);
         }
@@ -3411,17 +3449,20 @@ fn decode_tag_results(payload: &[u8]) -> Result<Vec<DecodedTagResults>, DecodeEr
     Ok(out)
 }
 
-fn decode_regions(payload: &[u8]) -> Result<Vec<DecodedProtection>, DecodeError> {
+fn decode_regions(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<Vec<DecodedProtection>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let func = r.read_uleb128_u32()?;
-        let region_count = read_count(&mut r)?;
+        let region_count = budget.count(&mut r)?;
         let mut regions = Vec::with_capacity(region_count);
         for _ in 0..region_count {
             let parent = r.read_uleb128_u32()?.checked_sub(1).map(RegionId);
-            let clause_count = read_count(&mut r)?;
+            let clause_count = budget.count(&mut r)?;
             let mut clauses = Vec::with_capacity(clause_count);
             for _ in 0..clause_count {
                 clauses.push(match r.read_u8()? {
@@ -3448,7 +3489,7 @@ fn decode_regions(payload: &[u8]) -> Result<Vec<DecodedProtection>, DecodeError>
             }
             regions.push(RegionDef { parent, clauses });
         }
-        let run_count = read_count(&mut r)?;
+        let run_count = budget.count(&mut r)?;
         let mut runs = Vec::with_capacity(run_count);
         for _ in 0..run_count {
             runs.push(RegionRun {
@@ -3475,14 +3516,24 @@ struct FunctionTableEntry<'a> {
     register_types: &'a [u8],
 }
 
-fn decode_function_table(payload: &[u8]) -> Result<Vec<FunctionTableEntry<'_>>, DecodeError> {
+fn decode_function_table<'a>(
+    payload: &'a [u8],
+    budget: &mut DecodeBudget,
+) -> Result<Vec<FunctionTableEntry<'a>>, DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
+    check_count(n, budget.limits.max_functions, Resource::Functions)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let arg_count = r.read_uleb128_u32()?;
         let ret_count = r.read_uleb128_u32()?;
         let reg_count = r.read_uleb128_u32()?;
+        check_count(
+            reg_count as usize,
+            budget.limits.max_regs_per_function,
+            Resource::Registers,
+        )?;
+        budget.charge(reg_count as usize)?;
         // Every kind requires at least one byte. Reject hostile counts before iterating.
         if reg_count as usize > payload.len().saturating_sub(r.offset()) {
             return Err(DecodeError::OutOfBounds);
@@ -3511,9 +3562,12 @@ fn decode_function_table(payload: &[u8]) -> Result<Vec<FunctionTableEntry<'_>>, 
 
 // Decode directly into the final arenas. Ranges stay indexed by encoded blob order so
 // function tables can share blobs or refer to them in any order.
-fn decode_bytecode_blobs(payload: &[u8]) -> Result<(Vec<u8>, Vec<ByteRange>), DecodeError> {
+fn decode_bytecode_blobs(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<(Vec<u8>, Vec<ByteRange>), DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut data = Vec::new();
     let mut ranges = Vec::with_capacity(n);
     for _ in 0..n {
@@ -3527,13 +3581,16 @@ fn decode_bytecode_blobs(payload: &[u8]) -> Result<(Vec<u8>, Vec<ByteRange>), De
     Ok((data, ranges))
 }
 
-fn decode_span_tables(payload: &[u8]) -> Result<(Vec<SpanEntry>, Vec<ByteRange>), DecodeError> {
+fn decode_span_tables(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<(Vec<SpanEntry>, Vec<ByteRange>), DecodeError> {
     let mut r = Reader::new(payload);
-    let n = read_count(&mut r)?;
+    let n = budget.count(&mut r)?;
     let mut spans = Vec::new();
     let mut ranges = Vec::with_capacity(n);
     for _ in 0..n {
-        let span_count = read_count(&mut r)?;
+        let span_count = budget.count(&mut r)?;
         let offset = u32::try_from(spans.len()).map_err(|_| DecodeError::OutOfBounds)?;
         let len = u32::try_from(span_count).map_err(|_| DecodeError::OutOfBounds)?;
         spans.reserve(span_count);
@@ -3546,6 +3603,64 @@ fn decode_span_tables(payload: &[u8]) -> Result<(Vec<SpanEntry>, Vec<ByteRange>)
         ranges.push(ByteRange { offset, len });
     }
     Ok((spans, ranges))
+}
+
+/// Limits on serialized input and expanded table counts. Defaults preserve
+/// unrestricted loading. These are logical sizes, not allocator byte limits.
+#[derive(Clone, Copy, Debug)]
+pub struct DecodeLimits {
+    /// Maximum serialized length, including unknown sections and data.
+    pub max_bytes: usize,
+    /// Combined count of all length-prefixed tables (including nested
+    /// signatures, fields and span records) plus register declarations.
+    pub max_entries: usize,
+    /// Maximum length of either function table.
+    pub max_functions: usize,
+    /// Maximum number of constant literals.
+    pub max_constants: usize,
+    /// Maximum declared register count per function.
+    pub max_regs_per_function: usize,
+}
+
+impl Default for DecodeLimits {
+    fn default() -> Self {
+        Self {
+            max_bytes: usize::MAX,
+            max_entries: usize::MAX,
+            max_functions: usize::MAX,
+            max_constants: usize::MAX,
+            max_regs_per_function: usize::MAX,
+        }
+    }
+}
+
+fn check_count(count: usize, limit: usize, resource: Resource) -> Result<(), DecodeError> {
+    if count > limit {
+        Err(DecodeError::Limit { resource, limit })
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct DecodeBudget {
+    limits: DecodeLimits,
+    entries: usize,
+}
+
+impl DecodeBudget {
+    fn charge(&mut self, n: usize) -> Result<(), DecodeError> {
+        self.entries = self
+            .entries
+            .checked_add(n)
+            .ok_or(DecodeError::OutOfBounds)?;
+        check_count(self.entries, self.limits.max_entries, Resource::Entries)
+    }
+    fn count(&mut self, r: &mut Reader<'_>) -> Result<usize, DecodeError> {
+        let count = read_count(r)?;
+        self.charge(count)?;
+        Ok(count)
+    }
 }
 
 // Every counted entry consumes at least one byte. Reject impossible counts before reserving
@@ -3617,9 +3732,12 @@ fn encode_contracts(w: &mut Writer, table: &ContractTable) {
     }
 }
 
-fn decode_contracts(payload: &[u8]) -> Result<(ContractTable, Vec<ContractId>), DecodeError> {
+fn decode_contracts(
+    payload: &[u8],
+    budget: &mut DecodeBudget,
+) -> Result<(ContractTable, Vec<ContractId>), DecodeError> {
     let mut r = Reader::new(payload);
-    let count = read_count(&mut r)?;
+    let count = budget.count(&mut r)?;
     let mut builder = ContractTableBuilder::default();
     let mut remap = Vec::with_capacity(count);
     let mut tuples = Vec::new();
@@ -3633,7 +3751,7 @@ fn decode_contracts(payload: &[u8]) -> Result<(ContractTable, Vec<ContractId>), 
         let contract = match tag {
             0 => Contract::Kind(decode_value_type(&mut r)?),
             1 => {
-                let count = read_count(&mut r)?;
+                let count = budget.count(&mut r)?;
                 tuples.reserve(count);
                 for _ in 0..count {
                     tuples.push(match r.read_u8()? {
@@ -3650,7 +3768,7 @@ fn decode_contracts(payload: &[u8]) -> Result<(ContractTable, Vec<ContractId>), 
             }
             2 => {
                 let type_id = TypeId(r.read_uleb128_u32()?);
-                let count = read_count(&mut r)?;
+                let count = budget.count(&mut r)?;
                 fields.reserve(count);
                 for _ in 0..count {
                     fields.push(
@@ -3666,7 +3784,7 @@ fn decode_contracts(payload: &[u8]) -> Result<(ContractTable, Vec<ContractId>), 
             }
             4 | 5 => {
                 for values in [&mut fields, &mut results] {
-                    let count = read_count(&mut r)?;
+                    let count = budget.count(&mut r)?;
                     values.reserve(count);
                     for _ in 0..count {
                         values.push(
@@ -3715,6 +3833,24 @@ mod tests {
 
     fn sid(v: u64) -> SpanId {
         SpanId::new(v)
+    }
+
+    #[test]
+    fn name_indices_reject_ambiguous_encodings_and_impossible_counts() {
+        let decode =
+            |bytes: &[u8]| read_index(&mut DecodeBudget::default(), Reader::new(bytes), FuncId);
+        for bytes in [
+            &[1, 0, 0][..],
+            &[2, 1, b'a', 0, 1, b'a', 1],
+            &[2, 1, b'b', 0, 1, b'a', 1],
+        ] {
+            assert_eq!(decode(bytes), Err(DecodeError::InvalidNameOrder));
+        }
+        assert_eq!(decode(&[0, 1]), Err(DecodeError::OutOfBounds));
+        assert_eq!(
+            decode(&[0xff, 0xff, 0xff, 0xff, 0x0f]),
+            Err(DecodeError::UnexpectedEof)
+        );
     }
 
     #[test]
@@ -4149,17 +4285,20 @@ mod tests {
         p.write_uleb128_u64(1); // field_name_id (OOB; valid is only 0)
         encode_value_type(&mut p, ValueType::I64);
         p.write_uleb128_u64(0); // array elem_count
-        assert_eq!(decode_types(p.as_slice()), Err(DecodeError::OutOfBounds));
+        assert_eq!(
+            decode_types(p.as_slice(), &mut DecodeBudget::default()),
+            Err(DecodeError::OutOfBounds)
+        );
     }
 
     #[test]
     fn tag_result_entries_are_canonical() {
         // count 1: tag 0 with no results, which the encoder never writes.
-        assert!(decode_tag_results(&[1, 0, 0]).is_err());
+        assert!(decode_tag_results(&[1, 0, 0], &mut DecodeBudget::default()).is_err());
         // Tags must be strictly increasing.
-        assert!(decode_tag_results(&[2, 1, 1, 0, 0, 1, 0]).is_err());
+        assert!(decode_tag_results(&[2, 1, 1, 0, 0, 1, 0], &mut DecodeBudget::default()).is_err());
         assert_eq!(
-            decode_tag_results(&[1, 0, 1, 7]).unwrap(),
+            decode_tag_results(&[1, 0, 1, 7], &mut DecodeBudget::default()).unwrap(),
             vec![(TagId(0), vec![ContractId(7)])]
         );
     }
