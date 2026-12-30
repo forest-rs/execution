@@ -448,6 +448,7 @@ Callbacks and recording are opt-in; source lookup is separate optional metadata.
 - `17 = links` (optional)
 - `18 = link_guards` (optional)
 - `19 = exports` (optional)
+- `20 = data` (optional)
 
 Sections `1..=8` and `12` are required; `9 = names`, `10 = call_sigs`, `13 = tags`,
 `14 = regions`, `15 = tag_imports`, `16 = tag_results`, `17 = links` and `18 = link_guards` are
@@ -462,6 +463,13 @@ increasing bytewise name order. Counts, lengths and IDs are unsigned LEB128.
 All function indices must exist. Several names may select one function.
 Exports and the optional entry survive stripping debug names. Neither implies
 execution at install or restricts explicit calls by function ID.
+
+## Named data
+
+Section 20 is a separate name index referencing byte constants. Borrowing
+the bytes leaves the constant pool intact. Frontends define payload semantics.
+Named bytes participate in module identity and are visible to guest code
+through ordinary constant instructions.
 
 ## Symbols
 The symbol table stores UTF-8 strings used by the program, including host-call targets and optional debug metadata:

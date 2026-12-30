@@ -11,6 +11,29 @@ mod tests {
     use crate::verifier::{verify_module, verify_module_owned};
 
     #[test]
+    fn named_bytes_do_not_depend_on_markers_or_pool_order() {
+        let mut b = ModuleBuilder::new();
+        b.const_bytes(b"TINYC\0\0\0ordinary literal");
+        let id = b.define_data("memory", b"image").unwrap();
+        assert!(b.define_data("memory", b"replacement").is_err());
+        b.define_data("empty", b"").unwrap();
+        let wrong = b.constant(crate::module::Const::I64(42));
+        let mut raw = b.build();
+        let encoded = raw.encode();
+        let v =
+            verify_module_owned(Module::decode(&encoded).unwrap(), &Default::default()).unwrap();
+        assert_eq!(v.data("memory"), Some(&b"image"[..]));
+        assert_eq!(v.data("empty"), Some(&b""[..]));
+        assert_eq!(v.data("missing"), None);
+        assert_eq!(
+            v.data("memory").unwrap().as_ptr(),
+            v.module().const_bytes(id).unwrap().as_ptr()
+        );
+        raw.data.insert("memory".into(), wrong);
+        assert!(verify_module(&raw, &Default::default()).is_err());
+    }
+
+    #[test]
     fn stripping_debug_names_preserves_the_explicit_entry() {
         let mut b = ModuleBuilder::new();
         for (name, n) in [("helper", 7), ("main", 42)] {

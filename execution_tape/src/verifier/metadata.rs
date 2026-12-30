@@ -31,6 +31,8 @@ pub enum MetadataTable {
     ModuleName,
     /// Default entry function.
     Entry,
+    /// Named byte constants in name order.
+    Data,
     /// Exported functions in name order.
     Exports,
     /// Function name entries.
@@ -74,6 +76,14 @@ pub(super) fn verify(program: &Module) -> Result<(), VerifyError> {
         if program.function(*func).is_none() {
             return Err(invalid(T::Exports, i, DecodeError::OutOfBounds));
         }
+    }
+    for (i, (name, id)) in program.data.iter().enumerate() {
+        if name.is_empty() {
+            return Err(invalid(T::Data, i, DecodeError::InvalidNameOrder));
+        }
+        program
+            .const_bytes(*id)
+            .map_err(|error| invalid(T::Data, i, error))?;
     }
     for (index, constant) in program.const_pool.iter().enumerate() {
         let id = ConstId(

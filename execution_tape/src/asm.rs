@@ -504,6 +504,7 @@ pub struct ModuleBuilder {
     functions: Vec<GuestFunctionDef>,
     contracts: ContractTableBuilder,
     entry: Option<FuncId>,
+    data: BTreeMap<String, ConstId>,
     exports: BTreeMap<String, FuncId>,
     module_name: Option<SymbolId>,
     function_names: Vec<FunctionNameEntry>,
@@ -571,6 +572,17 @@ impl ModuleBuilder {
         let sym = self.symbol(name);
         self.module_name = Some(sym);
         sym
+    }
+
+    /// Publishes immutable bytes under a nonempty name in the data namespace.
+    /// Returns the constant ID so guest code can also use the same bytes.
+    pub fn define_data(&mut self, name: &str, bytes: &[u8]) -> Result<ConstId, BuildError> {
+        if name.is_empty() || self.data.contains_key(name) {
+            return Err(BuildError::InvalidName(name.into()));
+        }
+        let id = self.const_bytes(bytes);
+        self.data.insert(name.into(), id);
+        Ok(id)
     }
 
     /// Selects the default entry without exporting it or changing any debug name.
@@ -1028,6 +1040,7 @@ impl ModuleBuilder {
             });
         }
         p.links = self.links;
+        p.data = self.data;
         p.entry = self.entry;
         p.exports = self.exports;
         p.module_name = self.module_name;

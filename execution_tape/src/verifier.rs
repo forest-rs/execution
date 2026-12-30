@@ -144,6 +144,14 @@ fn global_count(functions: &[ExecFunc]) -> u32 {
 }
 
 impl VerifiedModule {
+    /// Borrows named application data. The frontend specifies its contents and version.
+    #[must_use]
+    pub fn data(&self, name: &str) -> Option<&[u8]> {
+        self.module()
+            .const_bytes(*self.module().data.get(name)?)
+            .ok()
+    }
+
     /// The declared default entry. Modules can be libraries without a default.
     #[must_use]
     pub fn entry(&self) -> Option<FuncId> {
