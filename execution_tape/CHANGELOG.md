@@ -18,8 +18,9 @@ This release has an [MSRV][] of 1.88.
 
 - Declare typed guest imports with `ModuleBuilder::import_function` and supply
   their targets to `Vm::install_with_imports`. `LinkEntry::target` is now optional.
-- Preview native and delegated imports with `HostFunctions::resolve` and bind
-  exact external signatures with `bind_with_fallback`. Native names take precedence.
+- Configure external signatures with `HostFunctions::set_fallback` and
+  `clear_fallback`. Mark runtime overloads with `mark_synchronous_by_signature`.
+  `resolve`, `catalog`, `bind` and `bind_checked` share native name precedence.
 - Start with `DecodeLimits::bounded()` and `VerifyConfig::bounded()` for external
   modules. Tune budgets with `const` methods such as `with_max_work` or set fields directly.
 - Inspect exports, typed requirements and data with `VerifiedModule::interface`
@@ -33,7 +34,7 @@ This release has an [MSRV][] of 1.88.
   source breakpoints, including self-loops.
 - Extend `HostFunctions::catalog()` with runtime host declarations and validate
   them with `VerifiedModule::check_host_catalog`.
-  Checked bindings and validation report reachable uses of rejected imports in
+  Both binding and validation report reachable uses of rejected imports in
   `ImportError::sites`. Existing static declarations still work unchanged.
 - `Turn::drive_until` supports bounded breakpoint checks and activation-aware
   stepping with structured stop reasons.
@@ -53,6 +54,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Changed
 
+- `Host::is_synchronous` takes `HostCallInfo` so dispatch can distinguish an
+  import from the same operation bound in another module.
 - Use `module.encode()?` on raw modules to handle `format::EncodeError`.
   `VerifiedModule::encode()` returns bytes directly.
 - Configure verification by updating fields on `VerifyConfig::default()` or

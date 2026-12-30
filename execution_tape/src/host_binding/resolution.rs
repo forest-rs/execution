@@ -53,15 +53,25 @@ impl HostResolution<'_> {
 }
 
 impl<S> HostFunctions<S> {
-    /// Preview [`Self::bind_with_fallback`] without installing a module or invoking a host.
+    /// Register a dispatcher for an exact set of external declarations.
+    /// Native names always take precedence, even when registered later. Replacing
+    /// this catalog affects future bindings only. Delegated imports yield in a
+    /// yielding turn. Dispatchers can inspect [`HostContext::host_sig_id`].
+    pub fn set_fallback(&mut self, catalog: HostCatalog, callback: HostCallback<S>) {
+        self.fallback = Some((catalog, callback));
+    }
+
+    /// Removes the external catalog and dispatcher for future bindings.
+    /// Previously bound modules keep their dispatchers.
+    pub fn clear_fallback(&mut self) {
+        self.fallback = None;
+    }
+
+    /// Preview [`Self::bind`] without installing a module or invoking a host.
     /// A registered symbol owns every overload of that name. Only names absent from
     /// the registry can be delegated, and each needs an exact external declaration.
     #[must_use]
-    pub fn resolve<'a>(
-        &self,
-        module: &'a VerifiedModule,
-        external: &HostCatalog,
-    ) -> HostResolution<'a> {
+    pub fn resolve<'a>(&self, module: &'a VerifiedModule) -> HostResolution<'a> {
         let mut imports: Vec<_> = module
             .interface()
             .host_imports()
@@ -71,20 +81,13 @@ impl<S> HostFunctions<S> {
                     .host_sig(requirement.id)
                     .expect("verified import")
                     .sig_hash;
-                let route = match self.select(
-                    requirement.symbol,
-                    hash,
-                    requirement.args,
-                    requirement.rets,
-                    Some(external),
-                ) {
-                    Ok(Some(op)) => HostRoute::Native {
-                        synchronous: op.synchronous,
-                    },
-                    Ok(None) => HostRoute::Deferred,
-                    Err(None) => HostRoute::Missing,
-                    Err(Some(available)) => HostRoute::Incompatible(available),
-                };
+                let route =
+                    match self.select(requirement.symbol, hash, requirement.args, requirement.rets)
+                    {
+                        Ok((_, route)) => route,
+                        Err(None) => HostRoute::Missing,
+                        Err(Some(available)) => HostRoute::Incompatible(available),
+                    };
                 ResolvedImport {
                     requirement,
                     route,
@@ -101,58 +104,30 @@ impl<S> HostFunctions<S> {
         HostResolution { imports }
     }
 
-    /// Bind native operations and explicitly declared external signatures.
-    /// The fallback receives [`HostContext::host_sig_id`] and [`HostContext::module`].
-    /// Delegated operations can yield and each still uses the normal host ABI.
-    /// A missing or mismatched declaration rejects the entire binding.
-    pub fn bind_with_fallback(
-        &self,
-        module: &Arc<VerifiedModule>,
-        external: &HostCatalog,
-        fallback: HostCallback<S>,
-    ) -> Result<HostBindings<S>, BindingError> {
-        Ok(HostBindings {
-            tables: Arc::from([self.mixed_table(module, external, fallback)?]),
-        })
-    }
-
-    fn mixed_table(
-        &self,
-        module: &Arc<VerifiedModule>,
-        external: &HostCatalog,
-        fallback: HostCallback<S>,
-    ) -> Result<Table<S>, BindingError> {
-        let callbacks = resolve_imports(module.module(), |name, hash, args, rets| {
-            self.select(name, hash, args, rets, Some(external))
-                .map(|operation| operation.map_or(fallback, |op| op.callback))
-        })
-        .map_err(|mut error| {
-            check_calls(module, &mut error.imports, |_| Ok::<(), &str>(()));
-            error
-        })?;
-        Ok(self.make_table(module, callbacks))
-    }
-
     pub(super) fn select(
         &self,
         name: &str,
         hash: SigHash,
         args: &[ValueType],
         rets: &[ValueType],
-        delegated: Option<&HostCatalog>,
-    ) -> Result<Option<&Operation<S>>, Option<Vec<HostSig>>> {
+    ) -> Result<(HostCallback<S>, HostRoute), Option<Vec<HostSig>>> {
         if let Some(overloads) = self.operations.get(name) {
             if let Some(op) = overloads.get(&hash)
                 && op.signature.args == args
                 && op.signature.rets == rets
             {
-                return Ok(Some(op));
+                return Ok((
+                    op.callback,
+                    HostRoute::Native {
+                        synchronous: op.synchronous,
+                    },
+                ));
             }
             return Err(Some(
                 overloads.values().map(|op| op.signature.clone()).collect(),
             ));
         }
-        let Some(catalog) = delegated else {
+        let Some((catalog, fallback)) = &self.fallback else {
             return Err(None);
         };
         let candidates = catalog.iter().filter(|spec| spec.symbol.as_ref() == name);
@@ -160,7 +135,7 @@ impl<S> HostFunctions<S> {
             .clone()
             .any(|spec| spec.args.as_ref() == args && spec.rets.as_ref() == rets)
         {
-            return Ok(None);
+            return Ok((*fallback, HostRoute::Deferred));
         }
         let available: Vec<_> = candidates
             .map(|spec| HostSig {
@@ -169,19 +144,5 @@ impl<S> HostFunctions<S> {
             })
             .collect();
         Err((!available.is_empty()).then_some(available))
-    }
-}
-
-impl<S> HostBindings<S> {
-    /// Add or replace one module's mixed binding. Failure leaves all tables unchanged.
-    pub fn bind_with_fallback(
-        &mut self,
-        functions: &HostFunctions<S>,
-        module: &Arc<VerifiedModule>,
-        external: &HostCatalog,
-        fallback: HostCallback<S>,
-    ) -> Result<(), BindingError> {
-        self.replace_table(functions.mixed_table(module, external, fallback)?);
-        Ok(())
     }
 }

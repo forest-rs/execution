@@ -20,6 +20,11 @@ Inspect `VerifiedModule::interface()` before installation. A declared import rem
 requirement even when no instruction uses it. Host resolution reports reachable call
 sites within each function separately from whether a call ever executed.
 
+For a mixed host, call `HostFunctions::set_fallback(external, callback)` before
+preflight. Native registrations own all overloads of their names. `resolve` reports
+the effective routes, including missing signatures. Both `bind` and `bind_checked`
+use that policy. A flat catalog alone cannot describe which host owns a name.
+
 The embedding chooses a provider for each imported function. `Vm::install_with_imports`
 checks its canonical contracts and creates a unit without executing the entry.
 Install providers first. Linking by explicit function reference leaves naming, version

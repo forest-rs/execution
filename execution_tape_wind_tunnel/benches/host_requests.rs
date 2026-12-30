@@ -236,7 +236,7 @@ impl<const SYNC: bool> Host for Increment<SYNC> {
         rets[0] = Value::I64(n + 1);
         Ok(0)
     }
-    fn is_synchronous(&self, _: &str, _: SigHash) -> bool {
+    fn is_synchronous(&self, _: execution_tape::host::HostCallInfo<'_>) -> bool {
         SYNC
     }
 }
