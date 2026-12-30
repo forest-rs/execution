@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Preview native and delegated imports with `HostFunctions::resolve` and bind
+  exact external signatures with `bind_with_fallback`. Native names take precedence.
 - Set `DecodeLimits` with `Module::decode_with_limits` to cap input bytes,
   table entries, functions, constants and register declarations before allocation.
 - Use `Module::try_encode` when working with editable raw modules. Invalid
