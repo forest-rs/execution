@@ -101,7 +101,7 @@ impl HostCatalog {
     }
 
     /// Iterate over all specs.
-    pub fn iter(&self) -> impl Iterator<Item = &HostSpec> {
+    pub fn iter(&self) -> impl Iterator<Item = &HostSpec> + Clone {
         self.specs.iter()
     }
 

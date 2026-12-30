@@ -16,6 +16,9 @@
 //! for a host that dispatches without registered callbacks. For declarations loaded at
 //! runtime use [`VerifiedModule::check_host_catalog`] with an owned [`HostCatalog`].
 
+mod resolution;
+pub use resolution::{HostResolution, HostRoute, ResolvedImport};
+
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -458,14 +461,17 @@ impl<S> HostFunctions<S> {
 
     fn table(&self, program: &Arc<VerifiedModule>) -> Result<Table<S>, BindingError> {
         let callbacks = resolve_imports(program.module(), |symbol, hash, args, rets| {
-            let overloads = self.operations.get(symbol);
-            match overloads.and_then(|s| s.get(&hash)) {
-                Some(op) if op.signature.args == args && op.signature.rets == rets => {
-                    Ok(op.callback)
-                }
-                _ => Err(overloads.map(|s| s.values().map(|op| op.signature.clone()).collect())),
-            }
+            self.select(symbol, hash, args, rets, None)
+                .map(|op| op.expect("delegation disabled").callback)
         })?;
+        Ok(self.make_table(program, callbacks))
+    }
+
+    fn make_table(
+        &self,
+        program: &Arc<VerifiedModule>,
+        callbacks: Vec<HostCallback<S>>,
+    ) -> Table<S> {
         // Already ordered by symbol and signature hash, as the registry is.
         let synchronous = self
             .operations
@@ -477,11 +483,11 @@ impl<S> HostFunctions<S> {
                     .map(|(&hash, _)| (symbol.clone(), hash))
             })
             .collect();
-        Ok(Table {
+        Table {
             program: Arc::clone(program),
             callbacks: callbacks.into_boxed_slice(),
             synchronous,
-        })
+        }
     }
 }
 
@@ -732,7 +738,11 @@ impl<S> HostBindings<S> {
         functions: &HostFunctions<S>,
         program: &Arc<VerifiedModule>,
     ) -> Result<(), BindingError> {
-        let table = functions.table(program)?;
+        self.replace_table(functions.table(program)?);
+        Ok(())
+    }
+
+    fn replace_table(&mut self, table: Table<S>) {
         let mut tables = self.tables.to_vec();
         match tables
             .iter_mut()
@@ -742,7 +752,6 @@ impl<S> HostBindings<S> {
             None => tables.push(table),
         }
         self.tables = tables.into();
-        Ok(())
     }
 
     /// Creates a host instance with independent mutable state, sharing these binding tables.
@@ -1135,6 +1144,86 @@ mod tests {
         )
         .unwrap();
         Arc::new(pb.build_verified().unwrap())
+    }
+
+    #[test]
+    fn mixed_dispatch_and_resolution_agree_without_masking_native_errors() {
+        use crate::host_catalog::HostSpec;
+        use ValueType::I64;
+        let mut b = ModuleBuilder::new();
+        let local = HostImport::new("local", &[I64], &[I64]);
+        let native = b.host_import(local);
+        let external = b.host_sig_for("bundle", signature());
+        let f = b
+            .declare_function(FunctionSig {
+                arg_types: vec![I64],
+                ret_types: vec![I64],
+            })
+            .unwrap();
+        let mut a = b.function_asm(f).unwrap();
+        let [x] = b.emit_call(&mut a, native, &[Reg(1)]).unwrap();
+        let [y] = b.emit_call(&mut a, external, &[x]).unwrap();
+        a.ret(Reg::EFFECT, &[y]);
+        b.define_function(f, a).unwrap();
+        let m = Arc::new(b.build_verified().unwrap());
+        let mut functions = HostFunctions::new();
+        functions.implement(local, increment).unwrap();
+        assert!(functions.mark_synchronous(local));
+        let mut js = HostCatalog::new();
+        let report = functions.resolve(&m, &js);
+        assert!(!report.can_bind());
+        assert_eq!(
+            report.imports[0].route,
+            HostRoute::Native { synchronous: true }
+        );
+        assert_eq!(report.imports[1].route, HostRoute::Missing);
+        assert_eq!(report.imports[1].sites.len(), 1);
+        js.push(HostSpec::new("bundle", &[I64], &[I64]));
+        let report = functions.resolve(&m, &js);
+        assert!(report.can_bind());
+        assert_eq!(report.imports[1].route, HostRoute::Deferred);
+        let mut bindings = functions
+            .bind_with_fallback(&m, &js, |state, args, out, ctx| {
+                assert_eq!(ctx.host_sig_id(), HostSigId(1));
+                *state += 10;
+                let [ValueRef::I64(x)] = args else {
+                    return Err(HostError::Failed);
+                };
+                out[0] = Value::I64(*x * 2);
+                Ok(0)
+            })
+            .unwrap();
+        functions
+            .register(
+                "bundle",
+                HostSig {
+                    args: vec![],
+                    rets: vec![],
+                },
+                increment,
+            )
+            .unwrap();
+        assert!(matches!(
+            functions.resolve(&m, &js).imports[1].route,
+            HostRoute::Incompatible(_)
+        ));
+        let error = bindings
+            .bind_with_fallback(&functions, &m, &js, increment)
+            .unwrap_err();
+        assert_eq!(error.imports[0].sites, report.imports[1].sites);
+        let mut vm = Vm::new(bindings.with_state(0), Limits::default());
+        let unit = vm.install(m).unwrap();
+        assert_eq!(
+            vm.run(
+                FuncRef::new(unit, f),
+                &[Value::I64(20)],
+                TraceMask::NONE,
+                None
+            )
+            .unwrap(),
+            [Value::I64(42)]
+        );
+        assert_eq!(*vm.host().state(), 11);
     }
 
     #[test]
