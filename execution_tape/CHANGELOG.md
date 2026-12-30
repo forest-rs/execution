@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Use `Module::try_encode` when working with editable raw modules. Invalid
+  arena ranges now fail encoding instead of silently dropping payloads.
 - Inspect exports, typed requirements and data with `VerifiedModule::interface`
   and count declarations and prepared instructions with `summary`.
 - Publish immutable bytes with `ModuleBuilder::define_data` and borrow them
