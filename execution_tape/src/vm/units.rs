@@ -51,7 +51,7 @@ impl ListId {
 }
 
 /// Store-wide canonical forms shared by every unit of one VM.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Canon {
     signatures: BTreeMap<SignatureKey, SigId>,
     lists: BTreeMap<Box<[ContractId]>, ListId>,
@@ -473,20 +473,13 @@ impl UnitTable {
         self.tags.get(tag.0 as usize)
     }
 
-    /// Installs `program`, requiring every imported tag to be defined.
-    pub(crate) fn install(
-        &mut self,
-        program: Arc<VerifiedModule>,
-        heap: &mut AggHeap,
+    /// Check the complete binding domain before interning any module types.
+    fn guest_bindings(
+        &self,
+        program: &VerifiedModule,
         bindings: &[(LinkId, FuncRef)],
-    ) -> Result<UnitId, InstallError> {
-        let id = u32::try_from(self.units.len())
-            .ok()
-            .filter(|&id| id < u32::MAX)
-            .map(UnitId)
-            .ok_or(InstallError::CapacityExceeded)?;
-        let mut unit = Unit::new(program, heap, &mut self.canon)?;
-        let links = &unit.program.module().links;
+    ) -> Result<Vec<(LinkId, FuncRef)>, InstallError> {
+        let links = &program.module().links;
         let mut imports = bindings.to_vec();
         imports.sort_unstable_by_key(|&(link, _)| link);
         for (i, &(link, target)) in imports.iter().enumerate() {
@@ -499,34 +492,66 @@ impl UnitTable {
             if i > 0 && imports[i - 1].0 == link {
                 return Err(InstallError::DuplicateBinding(link));
             }
-            let callee = self
-                .get(target.unit)
+            self.get(target.unit)
                 .filter(|u| (target.func.0 as usize) < u.direct.len())
                 .ok_or(InstallError::UnknownTarget { link, target })?;
+        }
+        let mut sorted = imports.iter();
+        for (index, slot) in links.iter().enumerate() {
+            if slot.target.is_none()
+                && sorted.next().map(|(link, _)| link.0 as usize) != Some(index)
+            {
+                return Err(InstallError::MissingImport(LinkId(
+                    u32::try_from(index).expect("verified link index"),
+                )));
+            }
+        }
+        Ok(imports)
+    }
+
+    fn check_targets(
+        &self,
+        unit: &Unit,
+        imports: &[(LinkId, FuncRef)],
+    ) -> Result<(), InstallError> {
+        for &(link, target) in imports {
+            let callee = self.unit(target.unit);
             if callee.direct[target.func.0 as usize] != unit.link_sigs[link.0 as usize] {
                 return Err(InstallError::SignatureMismatch {
                     link,
                     target,
-                    difference: link_difference(&unit, link, callee, target.func),
+                    difference: link_difference(unit, link, callee, target.func),
                 });
             }
         }
-        let mut selected = imports.iter().copied().peekable();
-        let mut targets = Vec::with_capacity(links.len());
-        for (i, slot) in links.iter().enumerate() {
-            targets.push(match slot.target {
+        Ok(())
+    }
+
+    /// Installs `program`, requiring every imported tag to be defined.
+    pub(crate) fn install(
+        &mut self,
+        program: Arc<VerifiedModule>,
+        heap: &mut AggHeap,
+        bindings: &[(LinkId, FuncRef)],
+    ) -> Result<UnitId, InstallError> {
+        let id = u32::try_from(self.units.len())
+            .ok()
+            .filter(|&id| id < u32::MAX)
+            .map(UnitId)
+            .ok_or(InstallError::CapacityExceeded)?;
+        let imports = self.guest_bindings(&program, bindings)?;
+        let mut unit = Unit::new(program, heap, &mut self.canon)?;
+        self.check_targets(&unit, &imports)?;
+        let links = &unit.program.module().links;
+        let mut selected = imports.iter();
+        unit.links = links
+            .iter()
+            .map(|slot| match slot.target {
                 Some(func) => FuncRef::new(id, func),
-                None => {
-                    let link = LinkId(u32::try_from(i).expect("verified link index"));
-                    selected
-                        .next_if(|&(key, _)| key == link)
-                        .ok_or(InstallError::MissingImport(link))?
-                        .1
-                }
-            });
-        }
+                None => selected.next().expect("validated import in link order").1,
+            })
+            .collect();
         unit.guest_imports = imports.into();
-        unit.links = targets.into();
         unit.tags = self.bind_tags(id, &unit)?;
         unit.guards = links
             .iter()
@@ -1290,12 +1315,36 @@ impl<H: Host> Vm<H> {
         self.install_with_imports(program, &[])
     }
 
+    /// Checks every required guest binding without installing the module or
+    /// retaining new shapes, contracts or tags. This uses temporary copies of
+    /// canonical type indexes to apply exactly the installation rules. It does
+    /// not check tag imports or guarantee capacity for a later install.
+    ///
+    /// Prefer [`Self::install_with_imports`] directly when installation is wanted.
+    pub fn check_guest_imports(
+        &self,
+        module: &Arc<VerifiedModule>,
+        bindings: &[(LinkId, FuncRef)],
+    ) -> Result<(), InstallError> {
+        let imports = self.units.guest_bindings(module, bindings)?;
+        if imports.is_empty() {
+            return Ok(());
+        }
+        let mut shapes = self.memory.aggs().empty_with_shapes();
+        let mut canon = self.units.canon.clone();
+        let unit = Unit::new(module.clone(), &mut shapes, &mut canon)?;
+        self.units.check_targets(&unit, &imports)
+    }
+
     /// Installs a module with one explicit target per required guest import.
     ///
     /// Resolve [`crate::verifier::ModuleInterface::guest_imports`] against already
     /// installed functions, for example via [`Units::export`]. Order is immaterial.
     /// The VM checks exact canonical signatures, including contracts, before publishing
-    /// the unit or its tags. [`Self::relink`] can later change individual targets.
+    /// the unit or its tags. Missing, duplicate and unknown bindings fail before
+    /// interning. A signature or tag mismatch can retain interned types. Use
+    /// [`Self::check_guest_imports`] to preview guest bindings without retaining types.
+    /// [`Self::relink`] can later change individual targets.
     pub fn install_with_imports(
         &mut self,
         program: impl Into<Arc<VerifiedModule>>,

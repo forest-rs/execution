@@ -99,7 +99,8 @@
 //!    [`asm::ModuleBuilder::set_entry`] selects a default entry.
 //! 3. Resolve host signatures with [`host_binding::HostFunctions::resolve`]. Bind
 //!    callbacks separately. For each guest import, choose an installed function,
-//!    for example via [`vm::Units::export`]. Pass the link IDs and targets to
+//!    for example via [`vm::Units::export`]. Preview the chosen links and targets
+//!    with [`vm::Vm::check_guest_imports`] or pass them directly to
 //!    [`vm::Vm::install_with_imports`]. Installation runs no code.
 //! 4. Run the entry or a selected export. [`vm::Vm::relink`] affects future calls.
 //!    Existing frames continue with the code they entered.

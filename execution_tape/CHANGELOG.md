@@ -16,6 +16,8 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
+- Preview guest signatures with `Vm::check_guest_imports` without publishing a
+  unit or retaining interned types.
 - Name global slots with `ModuleBuilder::set_global_name` and display them in
   disassembly. `Module::strip_debug_names` keeps exports and source spans.
 - Return control after a successful host operation with `HostContext::request_yield`.
