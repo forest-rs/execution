@@ -607,6 +607,125 @@ impl From<ResourceKeyRef<'_>> for ResourceKey {
     }
 }
 
+/// Translates tape host access events into graph dependency recording.
+struct TapeAccessSink<'a, 'b, V> {
+    access: &'a mut NodeAccess<'b, V>,
+    /// Shared with [`StrictDepsTrace`] so strict-deps validation can verify that each host call
+    /// reported at least one usable key.
+    counter: &'a Cell<usize>,
+}
+
+impl<V> AccessSink for TapeAccessSink<'_, '_, V> {
+    fn read(&mut self, key: ResourceKeyRef<'_>) {
+        self.counter.set(self.counter.get().saturating_add(1));
+        self.access.read(key.into());
+    }
+
+    fn write(&mut self, key: ResourceKeyRef<'_>) {
+        // Graph inputs belong to the graph. Counting a host write to one would
+        // hide missing accesses and strip the binding's own read dependency.
+        if !matches!(key, ResourceKeyRef::Input(_)) {
+            self.counter.set(self.counter.get().saturating_add(1));
+            self.access.write(key.into());
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StrictDepsViolation {
+    symbol: Box<str>,
+    sig_hash: SigHash,
+}
+
+/// Trace sink for strict dependency tracking: requires each host call to record at least one
+/// access key.
+#[derive(Debug)]
+struct StrictDepsTrace<'a> {
+    counter: &'a Cell<usize>,
+    stack: Vec<(usize, execution_tape::module::SymbolId, SigHash)>,
+    violation: Option<StrictDepsViolation>,
+}
+
+impl<'a> StrictDepsTrace<'a> {
+    #[must_use]
+    #[inline]
+    const fn new(counter: &'a Cell<usize>) -> Self {
+        Self {
+            counter,
+            stack: Vec::new(),
+            violation: None,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    fn violation(&self) -> Option<&StrictDepsViolation> {
+        self.violation.as_ref()
+    }
+}
+
+impl TraceSink for StrictDepsTrace<'_> {
+    fn mask(&self) -> TraceMask {
+        TraceMask::HOST
+    }
+
+    fn scope_enter(
+        &mut self,
+        _program: &execution_tape::module::Module,
+        kind: ScopeKind,
+        _depth: usize,
+        _location: TraceLocation,
+        _span_id: Option<SpanId>,
+    ) {
+        let ScopeKind::HostCall {
+            symbol, sig_hash, ..
+        } = kind
+        else {
+            return;
+        };
+        self.stack.push((self.counter.get(), symbol, sig_hash));
+    }
+
+    fn scope_exit(
+        &mut self,
+        program: &execution_tape::module::Module,
+        kind: ScopeKind,
+        _depth: usize,
+        _location: TraceLocation,
+        _span_id: Option<SpanId>,
+        outcome: execution_tape::trace::TraceOutcome<'_>,
+    ) {
+        let ScopeKind::HostCall { .. } = kind else {
+            return;
+        };
+
+        let Some((start, symbol, sig_hash)) = self.stack.pop() else {
+            return;
+        };
+
+        if matches!(outcome, execution_tape::trace::TraceOutcome::Trap(_)) {
+            return;
+        }
+        if self.violation.is_some() {
+            return;
+        }
+        if self.counter.get() != start {
+            return;
+        }
+
+        let sym = program
+            .symbol_str(symbol)
+            .unwrap_or("<invalid symbol>")
+            .to_string()
+            .into_boxed_str();
+
+        self.violation = Some(StrictDepsViolation {
+            symbol: sym,
+            sig_hash,
+        });
+    }
+}
+
 #[cfg(test)]
 mod memory_tests {
     use super::*;
@@ -967,124 +1086,5 @@ mod memory_tests {
                 1
             );
         }
-    }
-}
-
-/// Translates tape host access events into graph dependency recording.
-struct TapeAccessSink<'a, 'b, V> {
-    access: &'a mut NodeAccess<'b, V>,
-    /// Shared with [`StrictDepsTrace`] so strict-deps validation can verify that each host call
-    /// reported at least one usable key.
-    counter: &'a Cell<usize>,
-}
-
-impl<V> AccessSink for TapeAccessSink<'_, '_, V> {
-    fn read(&mut self, key: ResourceKeyRef<'_>) {
-        self.counter.set(self.counter.get().saturating_add(1));
-        self.access.read(key.into());
-    }
-
-    fn write(&mut self, key: ResourceKeyRef<'_>) {
-        // Graph inputs belong to the graph. Counting a host write to one would
-        // hide missing accesses and strip the binding's own read dependency.
-        if !matches!(key, ResourceKeyRef::Input(_)) {
-            self.counter.set(self.counter.get().saturating_add(1));
-            self.access.write(key.into());
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct StrictDepsViolation {
-    symbol: Box<str>,
-    sig_hash: SigHash,
-}
-
-/// Trace sink for strict dependency tracking: requires each host call to record at least one
-/// access key.
-#[derive(Debug)]
-struct StrictDepsTrace<'a> {
-    counter: &'a Cell<usize>,
-    stack: Vec<(usize, execution_tape::module::SymbolId, SigHash)>,
-    violation: Option<StrictDepsViolation>,
-}
-
-impl<'a> StrictDepsTrace<'a> {
-    #[must_use]
-    #[inline]
-    const fn new(counter: &'a Cell<usize>) -> Self {
-        Self {
-            counter,
-            stack: Vec::new(),
-            violation: None,
-        }
-    }
-
-    #[must_use]
-    #[inline]
-    fn violation(&self) -> Option<&StrictDepsViolation> {
-        self.violation.as_ref()
-    }
-}
-
-impl TraceSink for StrictDepsTrace<'_> {
-    fn mask(&self) -> TraceMask {
-        TraceMask::HOST
-    }
-
-    fn scope_enter(
-        &mut self,
-        _program: &execution_tape::module::Module,
-        kind: ScopeKind,
-        _depth: usize,
-        _location: TraceLocation,
-        _span_id: Option<SpanId>,
-    ) {
-        let ScopeKind::HostCall {
-            symbol, sig_hash, ..
-        } = kind
-        else {
-            return;
-        };
-        self.stack.push((self.counter.get(), symbol, sig_hash));
-    }
-
-    fn scope_exit(
-        &mut self,
-        program: &execution_tape::module::Module,
-        kind: ScopeKind,
-        _depth: usize,
-        _location: TraceLocation,
-        _span_id: Option<SpanId>,
-        outcome: execution_tape::trace::TraceOutcome<'_>,
-    ) {
-        let ScopeKind::HostCall { .. } = kind else {
-            return;
-        };
-
-        let Some((start, symbol, sig_hash)) = self.stack.pop() else {
-            return;
-        };
-
-        if matches!(outcome, execution_tape::trace::TraceOutcome::Trap(_)) {
-            return;
-        }
-        if self.violation.is_some() {
-            return;
-        }
-        if self.counter.get() != start {
-            return;
-        }
-
-        let sym = program
-            .symbol_str(symbol)
-            .unwrap_or("<invalid symbol>")
-            .to_string()
-            .into_boxed_str();
-
-        self.violation = Some(StrictDepsViolation {
-            symbol: sym,
-            sig_hash,
-        });
     }
 }

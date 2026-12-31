@@ -7,12 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# Keep the default Rust and Clippy lints for this unpublished benchmark crate.
+[lints]
+
 [dependencies]
 execution_tape = { workspace = true, features = ["std"] }
-execution_tape_jit.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+execution_tape_jit.workspace = true
 
 [[bench]]
 name = "vm"

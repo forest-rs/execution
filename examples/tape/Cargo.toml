@@ -8,6 +8,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# Keep the default Rust and Clippy lints for this unpublished example crate.
+[lints]
+
 [dependencies]
 execution_tape = { workspace = true, features = ["std"] }
 execution_tape_observatory.workspace = true

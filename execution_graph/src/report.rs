@@ -187,46 +187,6 @@ pub struct RunDetailReport {
     pub remaining_nodes: usize,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ReportDetailMask;
-
-    #[test]
-    fn report_detail_mask_composes_with_methods_and_operators() {
-        const FULL_FROM_UNION: ReportDetailMask = ReportDetailMask::BECAUSE_OF
-            .union(ReportDetailMask::WHY_PATH)
-            .union(ReportDetailMask::NODE_LABEL)
-            .union(ReportDetailMask::CHANGED_OUTPUTS);
-
-        assert_eq!(ReportDetailMask::default(), ReportDetailMask::NONE);
-        assert!(ReportDetailMask::NONE.is_empty());
-        assert_eq!(FULL_FROM_UNION, ReportDetailMask::FULL);
-        assert_eq!(
-            ReportDetailMask::BECAUSE_OF
-                | ReportDetailMask::WHY_PATH
-                | ReportDetailMask::NODE_LABEL
-                | ReportDetailMask::CHANGED_OUTPUTS,
-            ReportDetailMask::FULL
-        );
-        assert_eq!(
-            ReportDetailMask::FULL & ReportDetailMask::BECAUSE_OF,
-            ReportDetailMask::BECAUSE_OF
-        );
-
-        let mut mask = ReportDetailMask::BECAUSE_OF;
-        mask |= ReportDetailMask::WHY_PATH;
-        assert_eq!(
-            mask,
-            ReportDetailMask::BECAUSE_OF | ReportDetailMask::WHY_PATH
-        );
-        mask |= ReportDetailMask::NODE_LABEL;
-        mask |= ReportDetailMask::CHANGED_OUTPUTS;
-        assert_eq!(mask, ReportDetailMask::FULL);
-        mask &= ReportDetailMask::WHY_PATH;
-        assert_eq!(mask, ReportDetailMask::WHY_PATH);
-    }
-}
-
 /// Live graph counts and reusable storage capacities. No executor payload bytes are inferred.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GraphStorageStats {
@@ -288,4 +248,44 @@ pub enum NodeStatus {
     Pending,
     /// The last committed outputs have been verified against reported changes.
     Current,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReportDetailMask;
+
+    #[test]
+    fn report_detail_mask_composes_with_methods_and_operators() {
+        const FULL_FROM_UNION: ReportDetailMask = ReportDetailMask::BECAUSE_OF
+            .union(ReportDetailMask::WHY_PATH)
+            .union(ReportDetailMask::NODE_LABEL)
+            .union(ReportDetailMask::CHANGED_OUTPUTS);
+
+        assert_eq!(ReportDetailMask::default(), ReportDetailMask::NONE);
+        assert!(ReportDetailMask::NONE.is_empty());
+        assert_eq!(FULL_FROM_UNION, ReportDetailMask::FULL);
+        assert_eq!(
+            ReportDetailMask::BECAUSE_OF
+                | ReportDetailMask::WHY_PATH
+                | ReportDetailMask::NODE_LABEL
+                | ReportDetailMask::CHANGED_OUTPUTS,
+            ReportDetailMask::FULL
+        );
+        assert_eq!(
+            ReportDetailMask::FULL & ReportDetailMask::BECAUSE_OF,
+            ReportDetailMask::BECAUSE_OF
+        );
+
+        let mut mask = ReportDetailMask::BECAUSE_OF;
+        mask |= ReportDetailMask::WHY_PATH;
+        assert_eq!(
+            mask,
+            ReportDetailMask::BECAUSE_OF | ReportDetailMask::WHY_PATH
+        );
+        mask |= ReportDetailMask::NODE_LABEL;
+        mask |= ReportDetailMask::CHANGED_OUTPUTS;
+        assert_eq!(mask, ReportDetailMask::FULL);
+        mask &= ReportDetailMask::WHY_PATH;
+        assert_eq!(mask, ReportDetailMask::WHY_PATH);
+    }
 }
